@@ -4,6 +4,7 @@
 #include "Renderer.h"
 #include "TutorialGame.h"
 #include "ProceduralWorld.h"
+#include "CityGenerator.h"
 #include <algorithm>
 #include <cmath>
 #include <cctype>
@@ -38,8 +39,8 @@ bool Blocked(float x,float z) {
         float nx=Clamp(x,b.x-b.w*.5f,b.x+b.w*.5f), nz=Clamp(z,b.z-b.d*.5f,b.z+b.d*.5f);
         if(Dist(x,z,nx,nz)<radius) return true;
     }
-    return (currentMap==MapId::City && Dist(x,z,0,1)<.55f)
-        || (currentMap==MapId::Workshop && Dist(x,z,12,0)<.55f);
+    const auto* building=InteriorBuilding();
+    return currentMap==MapId::Interior && building && building->use!=BuildingUse::Apartment && Dist(x,z,0,0)<.55f;
 }
 bool Visible(float x,float z) {
     for(int i=1;i<10;++i) {
@@ -57,9 +58,15 @@ Target Nearby() {
         if(d<best && Visible(x,z)) { best=d; result=id; }
     };
     for(const auto& portal:portals) offer(Target::Portal,portal.x,portal.z);
-    if(currentMap==MapId::Apartment) offer(Target::Terminal,-10,-1.8f);
-    if(currentMap==MapId::City) offer(Target::Fixer,0,1);
-    if(currentMap==MapId::Workshop) offer(Target::Mechanic,12,0);
+    if(currentMap==MapId::Interior) {
+        const auto* building=InteriorBuilding();
+        if(building) switch(building->use) {
+        case BuildingUse::Apartment: offer(Target::Terminal,4,-1.8f); break;
+        case BuildingUse::ContractOffice: offer(Target::Fixer,0,0); break;
+        case BuildingUse::Workshop: offer(Target::Mechanic,0,0); break;
+        default: offer(Target::CityService,0,0); break;
+        }
+    }
     return result;
 }
 void Interact() {
@@ -69,22 +76,24 @@ void Interact() {
         int index=NearbyPortal();
         if(index>=0) {
             const Portal portal=portals[index]; // Copy before EnterMap rebuilds the vector.
-            if(currentMap==MapId::Apartment && stage==Stage::Home) { doorOpen=true; stage=Stage::Fixer; }
-            EnterMap(portal.destination,portal.arrivalX,portal.arrivalZ);
+            if(currentMap==MapId::Interior && stage==Stage::Home) { doorOpen=true; stage=Stage::Fixer; }
+            if(portal.destination==MapId::Interior) OpenBuilding(portal.buildingId);
+            else EnterMap(portal.destination,portal.arrivalX,portal.arrivalZ);
         }
         break;
     }
     case Target::Terminal: dialog=Dialog::Terminal; break;
+    case Target::CityService: SetCityServiceDialog(); break;
     case Target::Fixer:
         if(stage==Stage::Fixer) dialog=Dialog::Intro;
-        else if(stage==Stage::Return && hasModule && !rewarded) {
+        else if(stage==Stage::Return && hasModule && !rewarded && CanDeliverContract()) {
             hasModule=false; rewarded=true; credits+=300; ++reputation;
             stage=Stage::Done; dialog=Dialog::Payment;
         } else if(stage==Stage::Done) dialog=Dialog::Result;
         else dialog=Dialog::Reminder;
         break;
     case Target::Mechanic:
-        if(stage==Stage::Module) dialog=Dialog::Mechanic;
+        if(stage==Stage::Module && IsContractCity()) dialog=Dialog::Mechanic;
         else if(method==Method::Paid) dialog=Dialog::Thanks;
         else if(method==Method::Forced) dialog=Dialog::Angry;
         else dialog=Dialog::Reminder;
@@ -112,7 +121,7 @@ void KeyDown(unsigned char k,int,int) {
     case Dialog::None: if(k=='e') Interact(); break;
     case Dialog::Intro: if(k=='e') dialog=Dialog::Offer; break;
     case Dialog::Offer:
-        if(k=='1') { stage=Stage::Module; dialog=Dialog::None; }
+        if(k=='1') { BindContract(); stage=Stage::Module; dialog=Dialog::None; }
         if(k=='2') dialog=Dialog::None;
         break;
     case Dialog::Mechanic:

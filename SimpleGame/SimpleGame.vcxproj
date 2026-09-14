@@ -167,6 +167,7 @@
     <ClInclude Include="TutorialGame.h" />
     <ClInclude Include="MapSystem.h" />
     <ClInclude Include="ProceduralWorld.h" />
+    <ClInclude Include="CityGenerator.h" />
     <ClInclude Include="stdafx.h" />
     <ClInclude Include="targetver.h" />
   </ItemGroup>
@@ -175,6 +176,7 @@
     <ClCompile Include="TutorialGame.cpp" />
     <ClCompile Include="MapSystem.cpp" />
     <ClCompile Include="ProceduralWorld.cpp" />
+    <ClCompile Include="CityGenerator.cpp" />
     <ClCompile Include="SimpleGame.cpp" />
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

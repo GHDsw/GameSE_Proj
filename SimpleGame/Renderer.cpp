@@ -3,6 +3,7 @@
 #include "Renderer.h"
 #include "TutorialGame.h"
 #include "ProceduralWorld.h"
+#include "CityGenerator.h"
 #include "Dependencies/freeglut.h"
 #include <cmath>
 #include <cstring>
@@ -21,13 +22,12 @@ void Ring(float x,float z,Color c,float radius) {
     glEnd(); glLineWidth(1); glEnable(GL_LIGHTING);
 }
 // Roles differ in silhouette, accessories and material, not only their tint.
-void Person(float x,float z,Color c,bool player) {
+void Person(float x,float z,Color c,bool player,bool mechanic=false) {
     glDisable(GL_LIGHTING); glColor3f(.025f,.03f,.05f);
     glBegin(GL_TRIANGLE_FAN); glVertex3f(x,.025f,z);
     for(int i=0;i<=24;++i) { float a=i*6.2831853f/24; glVertex3f(x+.43f*std::cos(a),.025f,z+.3f*std::sin(a)); }
     glEnd(); glEnable(GL_LIGHTING);
     glPushMatrix(); glTranslatef(x,0,z); if(player) glRotatef(facing,0,1,0);
-    bool mechanic=!player && x>5;
     float step=player && dialog==Dialog::None && (keys['w']||keys['a']||keys['s']||keys['d'])?std::sin(walk)*.12f:0;
     Cube(-.14f,.24f,step,.2f,.46f,.22f,{.09f,.12f,.16f});
     Cube(.14f,.24f,-step,.2f,.46f,.22f,{.09f,.12f,.16f});
@@ -128,15 +128,39 @@ void World() {
         if(currentMap==MapId::World && (std::fabs(b.x-cx)>drawReach+b.w || std::fabs(b.z-cz)>drawReach+b.d)) continue;
         Cube(b.x,b.y,b.z,b.w,b.h,b.d,b.c,b.glow);
     }
-    if(currentMap==MapId::City) Person(0,1,Pink,false);
-    if(currentMap==MapId::Workshop) {
-        Person(12,0,Gold,false);
-        if(method==Method::None) Cube(12,1.12f,-1.8f,.5f,.28f,.35f,Cyan,true);
+    if(currentMap==MapId::City) {
+        for(const auto& citizen:CityPopulation()) {
+            glPushMatrix(); glTranslatef(citizen.x,0,citizen.z); glRotatef(citizen.facing,0,1,0);
+            const bool robot=citizen.role==CitizenRole::Robot;
+            const bool soldier=citizen.role==CitizenRole::Soldier;
+            Color coat=robot?Color{.55f,.62f,.67f}:soldier?Color{.23f,.25f,.27f}:Color{.32f,.45f,.52f};
+            Cube(0,.85f,0,soldier?.65f:.5f,.65f,.35f,coat);
+            Cube(0,1.35f,0,.32f,.34f,.32f,robot?coat:Color{.62f,.45f,.34f});
+            for(int side=-1;side<=1;side+=2) {
+                Cube(side*.14f,.25f,0,.2f,.5f,.22f,coat);
+                Cube(side*.36f,.85f,0,.15f,.5f,.2f,coat);
+            }
+            if(robot) {
+                Cube(0,1.35f,.18f,.26f,.08f,.05f,Cyan,true);
+                Cube(0,1.64f,0,.06f,.25f,.06f,coat);
+            } else if(soldier) {
+                Cube(0,1.53f,0,.42f,.17f,.4f,coat);
+                Cube(.35f,.75f,.2f,.12f,.65f,.15f,{.07f,.08f,.09f});
+            }
+            glPopMatrix();
+        }
+    }
+    if(currentMap==MapId::Interior) {
+        const auto* building=InteriorBuilding();
+        if(building && building->use!=BuildingUse::Apartment)
+            Person(0,0,building->use==BuildingUse::Workshop?Gold:Cyan,false,building->use==BuildingUse::Workshop);
+        if(building && building->use==BuildingUse::Workshop && method==Method::None && IsContractCity())
+            Cube(0,1.18f,-2.5f,.6f,.3f,.4f,Cyan,true);
     }
     Person(px,pz,{.1f,.48f,.55f},true); Ring(px,pz,Cyan,.44f);
     for(const auto& portal:portals) {
         Ring(portal.x,portal.z,Cyan,.5f);
-        Label(portal.x,1.9f,portal.z,portal.label,Cyan);
+        Label(portal.x,1.9f,portal.z,portal.label.c_str(),Cyan);
     }
     float gx=0,gz=0;
     if(QuestMarker(gx,gz)) {
@@ -144,12 +168,8 @@ void World() {
         float dist=Dist(px,pz,gx,gz);
         for(float t=1;t<Min(dist,5);t+=.7f) Cube(px+(gx-px)*t/dist,.04f,pz+(gz-pz)*t/dist,.075f,.025f,.075f,Gold,true);
     }
-    if(currentMap==MapId::Apartment) Label(-13,2,-3,L"09호 / 관리비 연체",Gold);
-    if(currentMap==MapId::City) {
-        Label(-.8f,2.85f,-1,L"픽서 / 의뢰 중개",Pink);
-        Label(6.5f,5,-7.2f,L"당신의 신체, 우리의 미래.",{.04f,.09f,.15f});
-    }
-    if(currentMap==MapId::Workshop) Label(10.5f,2.25f,-3,L"임플란트 수리",Cyan);
+    if(currentMap==MapId::Interior) Label(0,2.8f,-5.8f,CityInteriorName().c_str(),Cyan);
+    if(currentMap==MapId::City) Label(0,3,0,Profile(CurrentCity().site.corporation).name,Gold);
     if(currentMap==MapId::World) {
         for(const auto& site:ActiveWorldSites()) {
             if(Dist(px,pz,site.x,site.z)>45) continue;
@@ -176,7 +196,7 @@ void Text(float x,float y,const std::wstring& text,Color c=Cyan) {
 std::wstring Objective() {
     switch(stage) {
     case Stage::Home: return L"집을 나가 픽서를 만나세요";
-    case Stage::Fixer: return L"분홍색 간판 아래 픽서와 대화하세요";
+    case Stage::Fixer: return L"의뢰소에 들어가 픽서와 대화하세요";
     case Stage::Module: return L"수리공에게서 회수 모듈을 확보하세요";
     case Stage::Return: return L"픽서에게 돌아가 모듈을 전달하세요";
     default: return L"의뢰 완료";
@@ -206,7 +226,8 @@ void HUD() {
     if(dialog==Dialog::None) {
         std::wstring hint;
         switch(Nearby()) {
-        case Target::WorldSite: hint=L"[E] 거점 정보 확인 / 야영지 정찰"; break;
+        case Target::WorldSite: hint=L"[E] 도시 입장 / 야영지 정찰"; break;
+        case Target::CityService: hint=L"[E] 시설 안내"; break;
         case Target::Portal: {
             int index=NearbyPortal();
             if(index>=0) hint=std::wstring(L"[E] ")+portals[index].label;
@@ -223,9 +244,10 @@ void HUD() {
         std::vector<std::wstring> lines;
         switch(dialog) {
         case Dialog::WorldSite: lines=WorldSiteDescription(); break;
+        case Dialog::CityService: lines=CityServiceText(); break;
         case Dialog::Terminal: lines={L"주거 관리 단말기",L"관리비가 연체되었습니다. 임플란트 보장 계약은 내일 만료됩니다.",L"아래층 픽서가 일거리를 찾습니다. 오늘 벌면 내일은 살 수 있겠죠.",L"[E] 닫기"}; break;
-        case Dialog::Intro: lines={L"픽서",L"첫 일이지? 건너편 수리공이 회수 모듈을 가지고 있어.",L"고객이 돌려받고 싶대. 어디에 쓰였는지는 묻지 말고.",L"[E] 의뢰 내용 확인"}; break;
-        case Dialog::Offer: lines={L"의뢰 / 첫 회수",L"회수 모듈 한 개를 전달하세요. 보상: 300크레딧.",L"[1] 의뢰 수락",L"[2] 나중에"}; break;
+        case Dialog::Intro: lines={L"픽서",L"이 도시의 임플란트 공방에 회수 모듈이 있어.",L"고객이 돌려받고 싶대. 어디에 쓰였는지는 묻지 말고.",L"[E] 의뢰 내용 확인"}; break;
+        case Dialog::Offer: lines={L"의뢰 / 첫 회수",ContractSummary(),L"회수 모듈 전달 / 보상 300크레딧",L"[1] 의뢰 수락   [2] 나중에"}; break;
         case Dialog::Mechanic: lines={L"수리공",L"그 모듈? 내가 고쳤어. 네 고객은 수리비도 안 줬다고.",L"120크레딧은 주고 가져가.",L"[1] 120 지불   [2] 강제 회수   [3] 그만두기"}; break;
         case Dialog::Confirm: lines={L"강제 회수 확인",L"죄 없는 수리공에게 값을 치르지 않고 물품을 빼앗습니다.",L"지금 돈은 들지 않지만 수리공의 신뢰를 잃습니다.",L"[1] 강제 회수 진행   [2] 돌아가기"}; break;
         case Dialog::Thanks: lines={L"수리공",L"적어도 일한 값은 치르는군. 기억해 둘게.",L"모듈을 확보했습니다. 픽서에게 돌아가세요.",L"[E] 닫기"}; break;

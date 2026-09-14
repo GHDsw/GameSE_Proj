@@ -12,12 +12,6 @@ struct WorldSite {
     std::uint32_t seed;
     Corporation corporation;
 };
-// Reserved requirements for the next city-layout generator, not constructed facilities.
-struct CityRequirements {
-    int contractOffices=3;
-    int hospitals=1;
-    int departmentStores=1;
-};
 struct CorporationProfile {
     const wchar_t* name;
     const wchar_t* inhabitants;
@@ -26,6 +20,7 @@ struct CorporationProfile {
 };
 const CorporationProfile& Profile(Corporation corporation);
 void InitializeWorld();
+WorldSite GetCitySite(int cellX,int cellZ);
 void RefreshWorld(bool force=false);
 void LeaveWorld();
 void SaveWorld();

@@ -24,7 +24,7 @@ int main(int argc,char** argv) {
     glutInitDisplayMode(GLUT_RGBA|GLUT_DOUBLE|GLUT_DEPTH);
     glutInitWindowSize(1280,800);
     if(glutCreateWindow("District 09")<=0) return 1;
-    SetWindowTextW(WindowFromDC(wglGetCurrentDC()),L"제9구역 - 첫 회수");
+    SetWindowTextW(WindowFromDC(wglGetCurrentDC()),L"기업 도시 - 절차적 생성 프로토타입");
     GLenum status=glewInit();
     if(status!=GLEW_OK || !GLEW_VERSION_3_0) {
         MessageBoxW(nullptr,L"OpenGL 3.0 이상을 지원하는 그래픽 드라이버가 필요합니다.",L"그래픽 초기화 오류",MB_OK|MB_ICONERROR);
@@ -37,7 +37,7 @@ int main(int argc,char** argv) {
         MessageBoxW(nullptr,L"한글 표시용 그래픽 리소스를 생성하지 못했습니다.",L"초기화 오류",MB_OK|MB_ICONERROR);
         CloseGame(); glutDestroyWindow(glutGetWindow()); return 1;
     }
-    Tutorial::BuildLevel(); Tutorial::Reset();
+    Tutorial::Reset();
     glutDisplayFunc(Tutorial::Render); glutReshapeFunc(Tutorial::Reshape);
     glutKeyboardFunc(Tutorial::KeyDown); glutKeyboardUpFunc(Tutorial::KeyUp);
     glutEntryFunc(Tutorial::Entry); glutCloseFunc(CloseGame);

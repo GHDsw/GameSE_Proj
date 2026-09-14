@@ -3,7 +3,7 @@
 #include <vector>
 
 namespace Tutorial {
-enum class MapId { None=-1,World,City,Apartment,Workshop };
+enum class MapId { None=-1,World,City,Interior };
 enum class MapLayer { World,City,Interior };
 struct MapInfo {
     MapId id,parent;
@@ -13,10 +13,11 @@ struct MapInfo {
     bool rain;
 };
 struct Portal {
-    const wchar_t* label;
+    std::wstring label;
     float x,z;
     MapId destination;
     float arrivalX,arrivalZ;
+    int buildingId=-1;
 };
 extern MapId currentMap;
 extern std::vector<Portal> portals;

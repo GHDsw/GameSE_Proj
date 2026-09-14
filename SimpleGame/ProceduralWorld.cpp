@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "CityGenerator.h"
 #include <windows.h>
 #include "TutorialGame.h"
 #include "ProceduralWorld.h"
@@ -174,16 +175,15 @@ void RefreshWorld(bool force) {
         scene.insert(scene.end(),pair.second.geometry.begin(),pair.second.geometry.end());
         sites.insert(sites.end(),pair.second.sites.begin(),pair.second.sites.end());
     }
-    portals.push_back({L"제9도시로 들어가기",16,6,MapId::City,14,5});
     SaveWorld();
 }
 void LeaveWorld() { SaveWorld(); chunks.clear(); sites.clear(); centerX=centerZ=100000; }
 const std::vector<WorldSite>& ActiveWorldSites() { return sites; }
+WorldSite GetCitySite(int cellX,int cellZ) { InitializeWorld(); return City(cellX,cellZ); }
 int NearbyWorldSite() {
     int result=-1; float best=2.5f;
     for(size_t i=0;i<sites.size();++i) {
         const auto& s=sites[i];
-        if(s.kind==WorldSiteKind::City && s.cellX==0 && s.cellZ==0) continue;
         float distance=Dist(px,pz,s.x,s.kind==WorldSiteKind::City?s.z-10:s.z-4);
         if(distance<best) { best=distance; result=int(i); }
     }
@@ -193,10 +193,8 @@ void InspectWorldSite() {
     int index=NearbyWorldSite(); if(index<0) return;
     const auto& s=sites[index]; description.clear();
     if(s.kind==WorldSiteKind::City) {
-        const auto& p=Profile(s.corporation);
-        description={std::wstring(L"도시 (")+std::to_wstring(s.cellX)+L", "+std::to_wstring(s.cellZ)+L") / "+p.name,
-            std::wstring(L"주민 구상: ")+p.inhabitants,std::wstring(L"의뢰 구상: ")+p.contracts,
-            L"도시 시드 "+std::to_wstring(s.seed)+L" / 내부 생성은 다음 단계입니다.",L"[E] 닫기"};
+        OpenCity(s);
+        return;
     } else {
         bool first=scouted.insert({s.cellX,s.cellZ}).second;
         if(first) { dirty=true; SaveWorld(); }
@@ -213,5 +211,5 @@ std::wstring WorldStatus() {
         return L"주의: 근처에 무법자 군집이 있습니다";
     return L"시드 "+std::to_wstring(seed)+L" / 탐색 청크 "+std::to_wstring(explored.size())+L" / 도로를 따라 도시를 찾으세요";
 }
-bool WorldQuestMarker(float& x,float& z) { x=16; z=6; return true; }
+bool WorldQuestMarker(float& x,float& z) { return ContractWorldGoal(x,z); }
 }

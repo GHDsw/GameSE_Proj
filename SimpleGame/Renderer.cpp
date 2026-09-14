@@ -2,6 +2,7 @@
 #include <windows.h>
 #include "Renderer.h"
 #include "TutorialGame.h"
+#include "ProceduralWorld.h"
 #include "Dependencies/freeglut.h"
 #include <cmath>
 #include <cstring>
@@ -99,7 +100,8 @@ void Rain() {
     }
     glEnd();
     // Sparse expanding splash rings on exposed street pavement.
-    for(int ix=int(std::ceil(map.minX));ix<map.maxX;++ix) for(int iz=int(std::ceil(map.minZ));iz<map.maxZ;++iz) {
+    for(int ix=int(Max(map.minX,std::floor(cx-20)));ix<Min(map.maxX,cx+20);++ix)
+    for(int iz=int(Max(map.minZ,std::floor(cz-20)));iz<Min(map.maxZ,cz+20);++iz) {
         unsigned seed=Hash(ix,iz); if(seed%3 || Sheltered(ix+.5f,iz+.5f)) continue;
         float phase=std::fmod(clockTime*1.6f+(seed%97)*.17f,1.f);
         glColor4f(.23f,.52f,.65f,(1-phase)*.3f);
@@ -121,7 +123,11 @@ void World() {
     glLightModelfv(GL_LIGHT_MODEL_AMBIENT,ambient); glLightfv(GL_LIGHT0,GL_DIFFUSE,key); glLightfv(GL_LIGHT0,GL_POSITION,pos);
     GLfloat neon[]={.9f,.04f,.3f,1}, neonPos[]={0,3,0,1};
     glLightfv(GL_LIGHT1,GL_DIFFUSE,neon); glLightfv(GL_LIGHT1,GL_POSITION,neonPos); glLightf(GL_LIGHT1,GL_QUADRATIC_ATTENUATION,.08f);
-    for(const auto& b:scene) Cube(b.x,b.y,b.z,b.w,b.h,b.d,b.c,b.glow);
+    float drawReach=float(span)*(1+float(aspect))+12;
+    for(const auto& b:scene) {
+        if(currentMap==MapId::World && (std::fabs(b.x-cx)>drawReach+b.w || std::fabs(b.z-cz)>drawReach+b.d)) continue;
+        Cube(b.x,b.y,b.z,b.w,b.h,b.d,b.c,b.glow);
+    }
     if(currentMap==MapId::City) Person(0,1,Pink,false);
     if(currentMap==MapId::Workshop) {
         Person(12,0,Gold,false);
@@ -144,7 +150,19 @@ void World() {
         Label(6.5f,5,-7.2f,L"당신의 신체, 우리의 미래.",{.04f,.09f,.15f});
     }
     if(currentMap==MapId::Workshop) Label(10.5f,2.25f,-3,L"임플란트 수리",Cyan);
-    if(currentMap==MapId::World) Label(-8,4.5f,0,L"제9도시 진입 관문",Gold);
+    if(currentMap==MapId::World) {
+        for(const auto& site:ActiveWorldSites()) {
+            if(Dist(px,pz,site.x,site.z)>45) continue;
+            if(site.kind==WorldSiteKind::City) {
+                const auto& profile=Profile(site.corporation);
+                Label(site.x,4,site.z-10,profile.name,{profile.r,profile.g,profile.b});
+                Ring(site.x,site.z-10,Cyan,.65f);
+            } else {
+                Label(site.x,2.5f,site.z,L"무법자 야영지",Pink);
+                Ring(site.x,site.z-4,Pink,.6f);
+            }
+        }
+    }
     Rain();
 }
 
@@ -181,9 +199,14 @@ void HUD() {
     int seconds=int(elapsed); wchar_t time[80];
     swprintf_s(time,80,L"시간 %02d:%02d / 명성 %d",seconds/60,seconds%60,reputation);
     Text(1000,83,time,{.65f,.75f,.8f});
+    if(currentMap==MapId::World) {
+        Rect(24,140,1000,42,{.015f,.025f,.055f},.92f);
+        Text(44,168,WorldStatus(),Gold);
+    }
     if(dialog==Dialog::None) {
         std::wstring hint;
         switch(Nearby()) {
+        case Target::WorldSite: hint=L"[E] 거점 정보 확인 / 야영지 정찰"; break;
         case Target::Portal: {
             int index=NearbyPortal();
             if(index>=0) hint=std::wstring(L"[E] ")+portals[index].label;
@@ -199,6 +222,7 @@ void HUD() {
         Rect(100,500,1080,274,{.015f,.025f,.05f},.98f); Rect(100,500,4,274,Pink);
         std::vector<std::wstring> lines;
         switch(dialog) {
+        case Dialog::WorldSite: lines=WorldSiteDescription(); break;
         case Dialog::Terminal: lines={L"주거 관리 단말기",L"관리비가 연체되었습니다. 임플란트 보장 계약은 내일 만료됩니다.",L"아래층 픽서가 일거리를 찾습니다. 오늘 벌면 내일은 살 수 있겠죠.",L"[E] 닫기"}; break;
         case Dialog::Intro: lines={L"픽서",L"첫 일이지? 건너편 수리공이 회수 모듈을 가지고 있어.",L"고객이 돌려받고 싶대. 어디에 쓰였는지는 묻지 말고.",L"[E] 의뢰 내용 확인"}; break;
         case Dialog::Offer: lines={L"의뢰 / 첫 회수",L"회수 모듈 한 개를 전달하세요. 보상: 300크레딧.",L"[1] 의뢰 수락",L"[2] 나중에"}; break;

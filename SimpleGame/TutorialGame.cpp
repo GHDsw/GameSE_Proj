@@ -3,6 +3,7 @@
 #include "Dependencies/freeglut.h"
 #include "Renderer.h"
 #include "TutorialGame.h"
+#include "ProceduralWorld.h"
 #include <algorithm>
 #include <cmath>
 #include <cctype>
@@ -49,6 +50,7 @@ bool Visible(float x,float z) {
     return true;
 }
 Target Nearby() {
+    if(currentMap==MapId::World && NearbyWorldSite()>=0) return Target::WorldSite;
     Target result=Target::None; float best=1.65f;
     auto offer=[&](Target id,float x,float z) {
         float d=Dist(px,pz,x,z);
@@ -62,6 +64,7 @@ Target Nearby() {
 }
 void Interact() {
     switch(Nearby()) {
+    case Target::WorldSite: InspectWorldSite(); break;
     case Target::Portal: {
         int index=NearbyPortal();
         if(index>=0) {
@@ -158,6 +161,7 @@ void Update(int) {
         }
     }
     float follow=1-std::exp(-7*dt); cx+=(px-cx)*follow; cz+=(pz-cz)*follow;
+    if(currentMap==MapId::World) RefreshWorld();
     glutPostRedisplay(); glutTimerFunc(16,Update,0);
 }
 

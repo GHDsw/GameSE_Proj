@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "TutorialGame.h"
 #include "MapSystem.h"
+#include "ProceduralWorld.h"
 #include <cmath>
 #include <algorithm>
 namespace Tutorial {
@@ -8,7 +9,7 @@ MapId currentMap=MapId::Apartment;
 std::vector<Portal> portals;
 namespace {
 const MapInfo maps[]={
-    {MapId::World,MapId::None,MapLayer::World,L"월드", -18,18,-12,12,13,true},
+    {MapId::World,MapId::None,MapLayer::World,L"월드", -32700,32700,-32700,32700,13,true},
     {MapId::City,MapId::World,MapLayer::City,L"제9도시", -2.7f,16.7f,-6.7f,6.7f,9.2f,true},
     {MapId::Apartment,MapId::City,MapLayer::Interior,L"아파트 09호", -14.7f,-7.3f,-3.2f,3.2f,5.5f,false},
     {MapId::Workshop,MapId::City,MapLayer::Interior,L"임플란트 수리점",8.7f,15.3f,-3.2f,3.2f,5.5f,false}
@@ -92,7 +93,7 @@ void BuildCity() {
     Add(12,1,-.75f,1.2f,2,.06f,Cyan,false,true);
     portals.push_back({L"아파트 09호로 들어가기",-1,4,MapId::Apartment,-8.5f,0});
     portals.push_back({L"임플란트 수리점으로 들어가기",12,.6f,MapId::Workshop,12,1.7f});
-    portals.push_back({L"월드로 나가기",15,5,MapId::World,-7,0});
+    portals.push_back({L"월드로 나가기",15,5,MapId::World,16,4});
 }
 void BuildWorkshop() {
     Add(12,-.18f,0,7,.3f,7,{.13f,.18f,.23f},false);
@@ -108,17 +109,7 @@ void BuildWorkshop() {
     portals.push_back({L"제9도시로 나가기",12,2.8f,MapId::City,12,1.8f});
 }
 void BuildWorld() {
-    Add(0,-.2f,0,38,.35f,26,{.065f,.09f,.13f},false);
-    Add(0,.005f,0,34,.025f,3,{.2f,.23f,.25f},false);
-    for(int i=-16;i<=16;i+=2) Add(float(i),.03f,0,.7f,.02f,.08f,Gold,false,true);
-    Building(-10,-7,5,4,7,2,true); Building(-4,-7,4,4,5,0,true);
-    Add(-8,2,-2,.3f,4,.3f,Wall);
-    Add(-8,2,2,.3f,4,.3f,Wall);
-    Add(-8,4,0,.3f,.3f,4,Cyan,false,true);
-    // Sparse outer-world landmarks, leaving the road and spawn unobstructed.
-    Add(8,1.2f,5,4,2.4f,3,{.25f,.19f,.15f});
-    Add(12,.5f,-5,3,1,2,{.2f,.24f,.18f});
-    portals.push_back({L"제9도시로 들어가기",-8,0,MapId::City,14,5});
+    RefreshWorld(true);
 }
 }
 const MapInfo& GetMapInfo(MapId id) {
@@ -141,8 +132,10 @@ void BuildLevel() {
     }
 }
 void EnterMap(MapId id,float x,float z) {
-    currentMap=id; BuildLevel();
+    if(currentMap==MapId::World && id!=MapId::World) LeaveWorld();
+    currentMap=id;
     px=cx=x; pz=cz=z; walk=0; dialog=Dialog::None;
+    BuildLevel();
     // Keep the E key latched until release, avoiding repeated transitions on held input.
     keys['w']=keys['a']=keys['s']=keys['d']=false;
 }
@@ -157,6 +150,7 @@ int NearbyPortal() {
 }
 bool QuestMarker(float& x,float& z) {
     if(stage==Stage::Done) return false;
+    if(currentMap==MapId::World) return WorldQuestMarker(x,z);
     MapId target=stage==Stage::Module?MapId::Workshop:MapId::City;
     if(currentMap==target) {
         x=target==MapId::Workshop?12.f:0.f; z=target==MapId::Workshop?0.f:1.f; return true;

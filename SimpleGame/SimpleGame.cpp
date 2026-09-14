@@ -6,12 +6,14 @@
 #include "Dependencies/freeglut.h"
 #include "Renderer.h"
 #include "TutorialGame.h"
+#include "ProceduralWorld.h"
 #include <cstdio>
 #pragma comment(lib,"opengl32.lib")
 #pragma comment(lib,"gdi32.lib")
 
 namespace Tutorial { Renderer* renderer=nullptr; }
 void CloseGame() {
+    Tutorial::SaveWorld();
     delete Tutorial::renderer;
     Tutorial::renderer=nullptr;
 }

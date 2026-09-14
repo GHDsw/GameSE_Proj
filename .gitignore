@@ -21,6 +21,7 @@
 
 # Scratch work and original-file backups
 /work/
+**/Saves/
 
 # Project-local compiler output
 /SimpleGame/Debug/

@@ -1,0 +1,164 @@
+#include "stdafx.h"
+#include "Dependencies/glew.h"
+#include "Dependencies/freeglut.h"
+#include "Renderer.h"
+#include "TutorialGame.h"
+#include <algorithm>
+#include <cmath>
+#include <cctype>
+namespace Tutorial {
+std::vector<Box> scene;
+bool keys[256]={};
+int width=1280,height=800,lastTime=0,credits=200,reputation=0,relation=0;
+float px=-12,pz=0,cx=-12,cz=0,elapsed=0,clockTime=0,facing=0,walk=0;
+bool doorOpen=false,hasModule=false,rewarded=false,moved=false;
+Stage stage=Stage::Home;
+Dialog dialog=Dialog::None;
+Method method=Method::None;
+float Min(float a,float b) { return a<b?a:b; }
+float Max(float a,float b) { return a>b?a:b; }
+float Clamp(float v,float a,float b) { return Max(a,Min(b,v)); }
+float Dist(float x,float z,float a,float b) { return std::sqrt((x-a)*(x-a)+(z-b)*(z-b)); }
+void Reset() {
+    std::fill(keys,keys+256,false);
+    px=cx=-12; pz=cz=0; stage=Stage::Home; dialog=Dialog::None; method=Method::None;
+    credits=200; reputation=relation=0; elapsed=walk=0;
+    doorOpen=hasModule=rewarded=moved=false; lastTime=glutGet(GLUT_ELAPSED_TIME);
+    ResetMaps();
+}
+bool InWalkArea(float x,float z) {
+    const auto& map=GetMapInfo(currentMap);
+    return x>map.minX && x<map.maxX && z>map.minZ && z<map.maxZ;
+}
+bool Blocked(float x,float z) {
+    const float radius=.25f;
+    if(!InWalkArea(x,z)) return true;
+    for(const auto& b:scene) if(b.solid) {
+        float nx=Clamp(x,b.x-b.w*.5f,b.x+b.w*.5f), nz=Clamp(z,b.z-b.d*.5f,b.z+b.d*.5f);
+        if(Dist(x,z,nx,nz)<radius) return true;
+    }
+    return (currentMap==MapId::City && Dist(x,z,0,1)<.55f)
+        || (currentMap==MapId::Workshop && Dist(x,z,12,0)<.55f);
+}
+bool Visible(float x,float z) {
+    for(int i=1;i<10;++i) {
+        float t=i/10.f, sx=px+(x-px)*t, sz=pz+(z-pz)*t;
+        for(const auto& b:scene) if(b.solid && b.h>1.1f &&
+            std::fabs(sx-b.x)<b.w*.5f && std::fabs(sz-b.z)<b.d*.5f) return false;
+    }
+    return true;
+}
+Target Nearby() {
+    Target result=Target::None; float best=1.65f;
+    auto offer=[&](Target id,float x,float z) {
+        float d=Dist(px,pz,x,z);
+        if(d<best && Visible(x,z)) { best=d; result=id; }
+    };
+    for(const auto& portal:portals) offer(Target::Portal,portal.x,portal.z);
+    if(currentMap==MapId::Apartment) offer(Target::Terminal,-10,-1.8f);
+    if(currentMap==MapId::City) offer(Target::Fixer,0,1);
+    if(currentMap==MapId::Workshop) offer(Target::Mechanic,12,0);
+    return result;
+}
+void Interact() {
+    switch(Nearby()) {
+    case Target::Portal: {
+        int index=NearbyPortal();
+        if(index>=0) {
+            const Portal portal=portals[index]; // Copy before EnterMap rebuilds the vector.
+            if(currentMap==MapId::Apartment && stage==Stage::Home) { doorOpen=true; stage=Stage::Fixer; }
+            EnterMap(portal.destination,portal.arrivalX,portal.arrivalZ);
+        }
+        break;
+    }
+    case Target::Terminal: dialog=Dialog::Terminal; break;
+    case Target::Fixer:
+        if(stage==Stage::Fixer) dialog=Dialog::Intro;
+        else if(stage==Stage::Return && hasModule && !rewarded) {
+            hasModule=false; rewarded=true; credits+=300; ++reputation;
+            stage=Stage::Done; dialog=Dialog::Payment;
+        } else if(stage==Stage::Done) dialog=Dialog::Result;
+        else dialog=Dialog::Reminder;
+        break;
+    case Target::Mechanic:
+        if(stage==Stage::Module) dialog=Dialog::Mechanic;
+        else if(method==Method::Paid) dialog=Dialog::Thanks;
+        else if(method==Method::Forced) dialog=Dialog::Angry;
+        else dialog=Dialog::Reminder;
+        break;
+    default: break;
+    }
+}
+void Acquire(Method value) {
+    if(stage!=Stage::Module || hasModule) return;
+    if(value==Method::Paid) { if(credits<120) return; credits-=120; relation=1; }
+    else relation=-1;
+    method=value; hasModule=true; stage=Stage::Return;
+    dialog=value==Method::Paid?Dialog::Thanks:Dialog::Angry;
+}
+void KeyDown(unsigned char k,int,int) {
+    k=static_cast<unsigned char>(std::tolower(k));
+    if(keys[k]) return;
+    keys[k]=true;
+    if(k=='p' && dialog==Dialog::None && renderer) { renderer->TogglePost(); return; }
+    if(k==27) {
+        if(dialog==Dialog::Result || dialog==Dialog::Payment) return;
+        dialog=dialog==Dialog::None?Dialog::Pause:Dialog::None; return;
+    }
+    switch(dialog) {
+    case Dialog::None: if(k=='e') Interact(); break;
+    case Dialog::Intro: if(k=='e') dialog=Dialog::Offer; break;
+    case Dialog::Offer:
+        if(k=='1') { stage=Stage::Module; dialog=Dialog::None; }
+        if(k=='2') dialog=Dialog::None;
+        break;
+    case Dialog::Mechanic:
+        if(k=='1') Acquire(Method::Paid);
+        if(k=='2') dialog=Dialog::Confirm;
+        if(k=='3') dialog=Dialog::None;
+        break;
+    case Dialog::Confirm:
+        if(k=='1') Acquire(Method::Forced);
+        if(k=='2') dialog=Dialog::Mechanic;
+        break;
+    case Dialog::Payment: if(k=='e') dialog=Dialog::Result; break;
+    case Dialog::Result:
+        if(k=='1') Reset();
+        if(k=='2') glutLeaveMainLoop();
+        break;
+    case Dialog::Pause:
+        if(k=='1') dialog=Dialog::None;
+        if(k=='2') Reset();
+        if(k=='3') glutLeaveMainLoop();
+        break;
+    default: if(k=='e') dialog=Dialog::None; break;
+    }
+}
+void KeyUp(unsigned char k,int,int) { keys[static_cast<unsigned char>(std::tolower(k))]=false; }
+void Entry(int state) { if(state==GLUT_LEFT) std::fill(keys,keys+256,false); }
+void Update(int) {
+    int now=glutGet(GLUT_ELAPSED_TIME);
+    float realDt=Max((now-lastTime)*.001f,0);
+    float dt=Min(realDt,.05f); lastTime=now;
+    // Physics is capped after a hitch; the play-time counter measures actual time.
+    if(dialog!=Dialog::Pause && stage!=Stage::Done) elapsed+=realDt;
+    if(dialog!=Dialog::Pause) clockTime+=dt;
+    if(dialog==Dialog::None && stage!=Stage::Done) {
+        float side=float(keys['d'])-float(keys['a']), forward=float(keys['w'])-float(keys['s']);
+        float len=std::sqrt(side*side+forward*forward);
+        if(len>0) {
+            // Ground-plane directions derived from the fixed -45 degree camera yaw.
+            float dx=(side-forward)*.70710678f/len, dz=(-side-forward)*.70710678f/len;
+            facing=std::atan2(dx,dz)*57.29578f;
+            for(int i=0;i<4;++i) {
+                float nx=px+dx*3.2f*dt/4; if(!Blocked(nx,pz)) px=nx;
+                float nz=pz+dz*3.2f*dt/4; if(!Blocked(px,nz)) pz=nz;
+            }
+            moved=true; walk+=dt*10;
+        }
+    }
+    float follow=1-std::exp(-7*dt); cx+=(px-cx)*follow; cz+=(pz-cz)*follow;
+    glutPostRedisplay(); glutTimerFunc(16,Update,0);
+}
+
+}

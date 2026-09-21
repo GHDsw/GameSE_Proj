@@ -3,7 +3,8 @@
 #include "ProceduralWorld.h"
 
 namespace Tutorial {
-enum class BuildingUse { ContractOffice,Hospital,DepartmentStore,Apartment,Workshop,Scenery };
+enum class BuildingUse { ContractOffice,Hospital,DepartmentStore,Apartment,Workshop,Scenery,Park,Government,CorporateFacility,Headquarters };
+enum class DistrictKind { Wealthy,Slum,Government,Corporate };
 enum class CitizenRole { Civilian,Soldier,Robot };
 struct CityBuilding {
     int id;
@@ -11,6 +12,7 @@ struct CityBuilding {
     float x,z,width,depth,height;
     int style;
     std::wstring name;
+    DistrictKind district=DistrictKind::Slum;
     float DoorX() const { return x; }
     float DoorZ() const { return z+depth*.5f+1; }
 };
@@ -20,8 +22,12 @@ struct CityState {
     std::wstring name;
     std::vector<CityBuilding> buildings;
     int interiorId=-1;
+    bool wealthyNorth=true;
 };
 const CityState& CurrentCity();
+bool HasInterior(BuildingUse use);
+const wchar_t* DistrictName(DistrictKind district);
+DistrictKind DistrictAt(float x,float z);
 const CityBuilding* InteriorBuilding();
 void PrepareCity(const WorldSite& site);
 void OpenCity(const WorldSite& site);

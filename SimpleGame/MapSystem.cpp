@@ -8,7 +8,7 @@ std::vector<Portal> portals;
 namespace {
 const MapInfo maps[]={
     {MapId::World,MapId::None,MapLayer::World,L"월드",-32700,32700,-32700,32700,13,true},
-    {MapId::City,MapId::World,MapLayer::City,L"기업 도시",-47,47,-47,47,12,true},
+    {MapId::City,MapId::World,MapLayer::City,L"기업 도시",-47,47,-47,47,17,true},
     {MapId::Interior,MapId::City,MapLayer::Interior,L"건물 내부",-6.7f,6.7f,-5.7f,5.7f,7,false}
 };
 }
@@ -19,6 +19,7 @@ const MapInfo& GetMapInfo(MapId id) {
 std::wstring MapPath() {
     if(currentMap==MapId::World) return L"월드";
     std::wstring path=L"월드 > "+CurrentCity().name;
+    if(currentMap==MapId::City) path+=L" > "+std::wstring(DistrictName(DistrictAt(PlayerX(),PlayerZ())));
     if(currentMap==MapId::Interior) path+=L" > "+CityInteriorName();
     return path;
 }

@@ -38,6 +38,8 @@ public:
     bool collisionEnabled=true;
     bool solid=false;
     bool glow=false;
+    bool flicker=false;
+    unsigned flickerSeed=0;
     Color color={1,1,1};
     float width=1,height=1,depth=1;
     int role=0;

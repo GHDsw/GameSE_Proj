@@ -158,7 +158,17 @@ void World() {
         glScalef(transform.scale,transform.scale,transform.scale);
         switch(actor.kind) {
         case ActorKind::Box:
-            Cube(0,0,0,actor.width,actor.height,actor.depth,actor.color,actor.glow); break;
+        {
+            Color color=actor.color;
+            if(actor.flicker) {
+                // Short, irregular dropouts; never hide the collision or parent Actor.
+                unsigned phase=static_cast<unsigned>(clockTime*7)+actor.flickerSeed;
+                phase=(phase^(phase>>13))*1274126177u;
+                const float brightness=phase%11<3?.12f:1.f;
+                color={color.r*brightness,color.g*brightness,color.b*brightness};
+            }
+            Cube(0,0,0,actor.width,actor.height,actor.depth,color,actor.glow); break;
+        }
         case ActorKind::Person:
             Person(0,0,actor.color,actor.role==0,actor.role==2); break;
         case ActorKind::Citizen:

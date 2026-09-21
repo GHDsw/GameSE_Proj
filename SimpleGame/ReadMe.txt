@@ -6,6 +6,8 @@
 모든 월드 도시 거점에서 E로 입장할 수 있습니다.
 
 코드 구성
+- Actor.cpp/.h, SceneGraph.cpp/.h: 오브젝트 소유, 부모·자식 변환, 순회와 충돌.
+- SceneActors.cpp: 캐릭터·표시·효과의 Actor 상태 동기화. Doc/ACTOR_SCENE_GRAPH.txt 참고.
 - ProceduralWorld.cpp/.h: 타일 월드, 청크 스트리밍과 탐색 기록.
 - CityGenerator.cpp/.h: 도시 배치, 시설, 외관, 실내, 거리 인구와 의뢰 소속.
 - MapSystem.cpp/.h: 맵 계층과 출입.

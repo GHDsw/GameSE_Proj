@@ -2,19 +2,20 @@
 #include <string>
 #include <vector>
 #include "MapSystem.h"
+#include "SceneGraph.h"
 class Renderer;
 namespace Tutorial {
-struct Color { float r,g,b; };
 static const Color Cyan={.08f,.9f,1}, Pink={1,.12f,.48f}, Gold={1,.63f,.19f}, Wall={.13f,.18f,.24f};
-struct Box { float x,y,z,w,h,d; Color c; bool solid,glow; };
 enum class Stage { Home,Fixer,Module,Return,Done };
 enum class Dialog { None,Terminal,Intro,Offer,Mechanic,Confirm,Thanks,Angry,Reminder,Payment,Result,Pause,WorldSite,CityService };
 enum class Method { None,Paid,Forced };
 enum class Target { None,Portal,Terminal,Fixer,Mechanic,WorldSite,CityService };
-extern std::vector<Box> scene;
 extern bool keys[256];
 extern int width,height,lastTime,credits,reputation,relation;
-extern float px,pz,cx,cz,elapsed,clockTime,facing,walk;
+inline float& PlayerX() { return PlayerActor().local.x; }
+inline float& PlayerZ() { return PlayerActor().local.z; }
+inline float& PlayerFacing() { return PlayerActor().local.yaw; }
+extern float cx,cz,elapsed,clockTime,walk;
 extern bool doorOpen,hasModule,rewarded,moved;
 extern Stage stage;
 extern Dialog dialog;

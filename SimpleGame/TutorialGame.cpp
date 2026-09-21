@@ -9,10 +9,9 @@
 #include <cmath>
 #include <cctype>
 namespace Tutorial {
-std::vector<Box> scene;
 bool keys[256]={};
 int width=1280,height=800,lastTime=0,credits=200,reputation=0,relation=0;
-float px=-12,pz=0,cx=-12,cz=0,elapsed=0,clockTime=0,facing=0,walk=0;
+float cx=-12,cz=0,elapsed=0,clockTime=0,walk=0;
 bool doorOpen=false,hasModule=false,rewarded=false,moved=false;
 Stage stage=Stage::Home;
 Dialog dialog=Dialog::None;
@@ -23,7 +22,7 @@ float Clamp(float v,float a,float b) { return Max(a,Min(b,v)); }
 float Dist(float x,float z,float a,float b) { return std::sqrt((x-a)*(x-a)+(z-b)*(z-b)); }
 void Reset() {
     std::fill(keys,keys+256,false);
-    px=cx=-12; pz=cz=0; stage=Stage::Home; dialog=Dialog::None; method=Method::None;
+    PlayerX()=cx=-12; PlayerZ()=cz=0; stage=Stage::Home; dialog=Dialog::None; method=Method::None;
     credits=200; reputation=relation=0; elapsed=walk=0;
     doorOpen=hasModule=rewarded=moved=false; lastTime=glutGet(GLUT_ELAPSED_TIME);
     ResetMaps();
@@ -35,18 +34,12 @@ bool InWalkArea(float x,float z) {
 bool Blocked(float x,float z) {
     const float radius=.25f;
     if(!InWalkArea(x,z)) return true;
-    for(const auto& b:scene) if(b.solid) {
-        float nx=Clamp(x,b.x-b.w*.5f,b.x+b.w*.5f), nz=Clamp(z,b.z-b.d*.5f,b.z+b.d*.5f);
-        if(Dist(x,z,nx,nz)<radius) return true;
-    }
-    const auto* building=InteriorBuilding();
-    return currentMap==MapId::Interior && building && building->use!=BuildingUse::Apartment && Dist(x,z,0,0)<.55f;
+    return GetScene().Intersects(x,z,radius);
 }
 bool Visible(float x,float z) {
     for(int i=1;i<10;++i) {
-        float t=i/10.f, sx=px+(x-px)*t, sz=pz+(z-pz)*t;
-        for(const auto& b:scene) if(b.solid && b.h>1.1f &&
-            std::fabs(sx-b.x)<b.w*.5f && std::fabs(sz-b.z)<b.d*.5f) return false;
+        float t=i/10.f, sx=PlayerX()+(x-PlayerX())*t, sz=PlayerZ()+(z-PlayerZ())*t;
+        if(GetScene().Intersects(sx,sz,0,true)) return false;
     }
     return true;
 }
@@ -54,17 +47,30 @@ Target Nearby() {
     if(currentMap==MapId::World && NearbyWorldSite()>=0) return Target::WorldSite;
     Target result=Target::None; float best=1.65f;
     auto offer=[&](Target id,float x,float z) {
-        float d=Dist(px,pz,x,z);
+        float d=Dist(PlayerX(),PlayerZ(),x,z);
         if(d<best && Visible(x,z)) { best=d; result=id; }
     };
-    for(const auto& portal:portals) offer(Target::Portal,portal.x,portal.z);
+    for(const auto& portal:portals) {
+        if(portal.actor && portal.actorLifetime.expired()) continue;
+        if(portal.actor && !portal.actor->IsActive()) continue;
+        const auto position=portal.actor?portal.actor->WorldTransform():Transform{};
+        offer(Target::Portal,portal.actor?position.x:portal.x,portal.actor?position.z:portal.z);
+    }
     if(currentMap==MapId::Interior) {
         const auto* building=InteriorBuilding();
+        const Actor* characters=GetScene().Presentation().FindChild("Characters");
+        const Actor* service=characters?characters->FindChild("Service"):nullptr;
+        const Actor* terminal=characters?characters->FindChild("Terminal"):nullptr;
+        auto offerActor=[&](Target target,const Actor* actor) {
+            if(!actor || !actor->IsActive()) return;
+            const auto position=actor->WorldTransform();
+            offer(target,position.x,position.z);
+        };
         if(building) switch(building->use) {
-        case BuildingUse::Apartment: offer(Target::Terminal,4,-1.8f); break;
-        case BuildingUse::ContractOffice: offer(Target::Fixer,0,0); break;
-        case BuildingUse::Workshop: offer(Target::Mechanic,0,0); break;
-        default: offer(Target::CityService,0,0); break;
+        case BuildingUse::Apartment: offerActor(Target::Terminal,terminal); break;
+        case BuildingUse::ContractOffice: offerActor(Target::Fixer,service); break;
+        case BuildingUse::Workshop: offerActor(Target::Mechanic,service); break;
+        default: offerActor(Target::CityService,service); break;
         }
     }
     return result;
@@ -161,16 +167,17 @@ void Update(int) {
         if(len>0) {
             // Ground-plane directions derived from the fixed -45 degree camera yaw.
             float dx=(side-forward)*.70710678f/len, dz=(-side-forward)*.70710678f/len;
-            facing=std::atan2(dx,dz)*57.29578f;
+            PlayerFacing()=std::atan2(dx,dz)*57.29578f;
             for(int i=0;i<4;++i) {
-                float nx=px+dx*3.2f*dt/4; if(!Blocked(nx,pz)) px=nx;
-                float nz=pz+dz*3.2f*dt/4; if(!Blocked(px,nz)) pz=nz;
+                float nx=PlayerX()+dx*3.2f*dt/4; if(!Blocked(nx,PlayerZ())) PlayerX()=nx;
+                float nz=PlayerZ()+dz*3.2f*dt/4; if(!Blocked(PlayerX(),nz)) PlayerZ()=nz;
             }
             moved=true; walk+=dt*10;
         }
     }
-    float follow=1-std::exp(-7*dt); cx+=(px-cx)*follow; cz+=(pz-cz)*follow;
+    float follow=1-std::exp(-7*dt); cx+=(PlayerX()-cx)*follow; cz+=(PlayerZ()-cz)*follow;
     if(currentMap==MapId::World) RefreshWorld();
+    SyncSceneActors();
     glutPostRedisplay(); glutTimerFunc(16,Update,0);
 }
 

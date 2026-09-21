@@ -23,7 +23,7 @@ std::wstring MapPath() {
     return path;
 }
 void BuildLevel() {
-    scene.clear(); portals.clear();
+    GetScene().ClearGeometry(); portals.clear();
     switch(currentMap) {
     case MapId::Interior: BuildCityInterior(); break;
     case MapId::City: BuildCityExterior(); break;
@@ -33,8 +33,9 @@ void BuildLevel() {
 void EnterMap(MapId id,float x,float z) {
     if(currentMap==MapId::World && id!=MapId::World) LeaveWorld();
     currentMap=id;
-    px=cx=x; pz=cz=z; walk=0; dialog=Dialog::None;
+    PlayerX()=cx=x; PlayerZ()=cz=z; walk=0; dialog=Dialog::None;
     BuildLevel();
+    SyncSceneActors();
     // Keep interaction latched until release to prevent repeated transitions.
     keys['w']=keys['a']=keys['s']=keys['d']=false;
 }
@@ -42,8 +43,13 @@ void ResetMaps() { ResetCity(); EnterMap(MapId::Interior,0,4); }
 int NearbyPortal() {
     int result=-1; float best=1.65f;
     for(size_t i=0;i<portals.size();++i) {
-        float distance=Dist(px,pz,portals[i].x,portals[i].z);
-        if(distance<best && Visible(portals[i].x,portals[i].z)) { best=distance; result=int(i); }
+        if(portals[i].actor && portals[i].actorLifetime.expired()) continue;
+        const auto position=portals[i].actor?portals[i].actor->WorldTransform():Transform{};
+        const float x=portals[i].actor?position.x:portals[i].x;
+        const float z=portals[i].actor?position.z:portals[i].z;
+        if(portals[i].actor && !portals[i].actor->IsActive()) continue;
+        float distance=Dist(PlayerX(),PlayerZ(),x,z);
+        if(distance<best && Visible(x,z)) { best=distance; result=int(i); }
     }
     return result;
 }

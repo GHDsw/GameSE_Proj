@@ -27,7 +27,7 @@ void Person(float x,float z,Color c,bool player,bool mechanic=false) {
     glBegin(GL_TRIANGLE_FAN); glVertex3f(x,.025f,z);
     for(int i=0;i<=24;++i) { float a=i*6.2831853f/24; glVertex3f(x+.43f*std::cos(a),.025f,z+.3f*std::sin(a)); }
     glEnd(); glEnable(GL_LIGHTING);
-    glPushMatrix(); glTranslatef(x,0,z); if(player) glRotatef(facing,0,1,0);
+    glPushMatrix(); glTranslatef(x,0,z);
     float step=player && dialog==Dialog::None && (keys['w']||keys['a']||keys['s']||keys['d'])?std::sin(walk)*.12f:0;
     Cube(-.14f,.24f,step,.2f,.46f,.22f,{.09f,.12f,.16f});
     Cube(.14f,.24f,-step,.2f,.46f,.22f,{.09f,.12f,.16f});
@@ -111,6 +111,24 @@ void Rain() {
     }
     glPopAttrib();
 }
+void Citizen(int role) {
+    const bool robot=role==static_cast<int>(CitizenRole::Robot);
+    const bool soldier=role==static_cast<int>(CitizenRole::Soldier);
+    Color coat=robot?Color{.55f,.62f,.67f}:soldier?Color{.23f,.25f,.27f}:Color{.32f,.45f,.52f};
+    Cube(0,.85f,0,soldier?.65f:.5f,.65f,.35f,coat);
+    Cube(0,1.35f,0,.32f,.34f,.32f,robot?coat:Color{.62f,.45f,.34f});
+    for(int side=-1;side<=1;side+=2) {
+        Cube(side*.14f,.25f,0,.2f,.5f,.22f,coat);
+        Cube(side*.36f,.85f,0,.15f,.5f,.2f,coat);
+    }
+    if(robot) {
+        Cube(0,1.35f,.18f,.26f,.08f,.05f,Cyan,true);
+        Cube(0,1.64f,0,.06f,.25f,.06f,coat);
+    } else if(soldier) {
+        Cube(0,1.53f,0,.42f,.17f,.4f,coat);
+        Cube(.35f,.75f,.2f,.12f,.65f,.15f,{.07f,.08f,.09f});
+    }
+}
 void World() {
     glEnable(GL_DEPTH_TEST); glEnable(GL_LIGHTING); glEnable(GL_LIGHT0); glEnable(GL_LIGHT1);
     glEnable(GL_COLOR_MATERIAL); glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE); glEnable(GL_NORMALIZE);
@@ -123,67 +141,36 @@ void World() {
     glLightModelfv(GL_LIGHT_MODEL_AMBIENT,ambient); glLightfv(GL_LIGHT0,GL_DIFFUSE,key); glLightfv(GL_LIGHT0,GL_POSITION,pos);
     GLfloat neon[]={.9f,.04f,.3f,1}, neonPos[]={0,3,0,1};
     glLightfv(GL_LIGHT1,GL_DIFFUSE,neon); glLightfv(GL_LIGHT1,GL_POSITION,neonPos); glLightf(GL_LIGHT1,GL_QUADRATIC_ATTENUATION,.08f);
-    float drawReach=float(span)*(1+float(aspect))+12;
-    for(const auto& b:scene) {
-        if(currentMap==MapId::World && (std::fabs(b.x-cx)>drawReach+b.w || std::fabs(b.z-cz)>drawReach+b.d)) continue;
-        Cube(b.x,b.y,b.z,b.w,b.h,b.d,b.c,b.glow);
-    }
-    if(currentMap==MapId::City) {
-        for(const auto& citizen:CityPopulation()) {
-            glPushMatrix(); glTranslatef(citizen.x,0,citizen.z); glRotatef(citizen.facing,0,1,0);
-            const bool robot=citizen.role==CitizenRole::Robot;
-            const bool soldier=citizen.role==CitizenRole::Soldier;
-            Color coat=robot?Color{.55f,.62f,.67f}:soldier?Color{.23f,.25f,.27f}:Color{.32f,.45f,.52f};
-            Cube(0,.85f,0,soldier?.65f:.5f,.65f,.35f,coat);
-            Cube(0,1.35f,0,.32f,.34f,.32f,robot?coat:Color{.62f,.45f,.34f});
-            for(int side=-1;side<=1;side+=2) {
-                Cube(side*.14f,.25f,0,.2f,.5f,.22f,coat);
-                Cube(side*.36f,.85f,0,.15f,.5f,.2f,coat);
-            }
-            if(robot) {
-                Cube(0,1.35f,.18f,.26f,.08f,.05f,Cyan,true);
-                Cube(0,1.64f,0,.06f,.25f,.06f,coat);
-            } else if(soldier) {
-                Cube(0,1.53f,0,.42f,.17f,.4f,coat);
-                Cube(.35f,.75f,.2f,.12f,.65f,.15f,{.07f,.08f,.09f});
-            }
-            glPopMatrix();
+    const float drawReach=float(span)*(1+float(aspect))+12;
+    // Draw opaque models first, then world labels, then the transparent weather effect.
+    for(int pass=0;pass<3;++pass)
+    GetScene().Visit([&](const Actor& actor,const Transform& transform) {
+        if(actor.kind==ActorKind::Group || actor.kind==ActorKind::Hud) return;
+        const int actorPass=actor.kind==ActorKind::Rain?2:actor.kind==ActorKind::Label?1:0;
+        if(actorPass!=pass) return;
+        if(actor.kind==ActorKind::Rain) { Rain(); return; }
+        const float bounds=(actor.width+actor.depth)*std::fabs(transform.scale);
+        if(currentMap==MapId::World && actor.kind==ActorKind::Box &&
+            (std::fabs(transform.x-cx)>drawReach+bounds || std::fabs(transform.z-cz)>drawReach+bounds)) return;
+        glPushMatrix();
+        glTranslatef(transform.x,transform.y,transform.z);
+        glRotatef(transform.yaw,0,1,0);
+        glScalef(transform.scale,transform.scale,transform.scale);
+        switch(actor.kind) {
+        case ActorKind::Box:
+            Cube(0,0,0,actor.width,actor.height,actor.depth,actor.color,actor.glow); break;
+        case ActorKind::Person:
+            Person(0,0,actor.color,actor.role==0,actor.role==2); break;
+        case ActorKind::Citizen:
+            Citizen(actor.role); break;
+        case ActorKind::Ring:
+            Ring(0,0,actor.color,actor.width); break;
+        case ActorKind::Label:
+            Label(0,0,0,actor.text.c_str(),actor.color); break;
+        default: break;
         }
-    }
-    if(currentMap==MapId::Interior) {
-        const auto* building=InteriorBuilding();
-        if(building && building->use!=BuildingUse::Apartment)
-            Person(0,0,building->use==BuildingUse::Workshop?Gold:Cyan,false,building->use==BuildingUse::Workshop);
-        if(building && building->use==BuildingUse::Workshop && method==Method::None && IsContractCity())
-            Cube(0,1.18f,-2.5f,.6f,.3f,.4f,Cyan,true);
-    }
-    Person(px,pz,{.1f,.48f,.55f},true); Ring(px,pz,Cyan,.44f);
-    for(const auto& portal:portals) {
-        Ring(portal.x,portal.z,Cyan,.5f);
-        Label(portal.x,1.9f,portal.z,portal.label.c_str(),Cyan);
-    }
-    float gx=0,gz=0;
-    if(QuestMarker(gx,gz)) {
-        Ring(gx,gz,Gold,.7f+std::sin(clockTime*3)*.08f);
-        float dist=Dist(px,pz,gx,gz);
-        for(float t=1;t<Min(dist,5);t+=.7f) Cube(px+(gx-px)*t/dist,.04f,pz+(gz-pz)*t/dist,.075f,.025f,.075f,Gold,true);
-    }
-    if(currentMap==MapId::Interior) Label(0,2.8f,-5.8f,CityInteriorName().c_str(),Cyan);
-    if(currentMap==MapId::City) Label(0,3,0,Profile(CurrentCity().site.corporation).name,Gold);
-    if(currentMap==MapId::World) {
-        for(const auto& site:ActiveWorldSites()) {
-            if(Dist(px,pz,site.x,site.z)>45) continue;
-            if(site.kind==WorldSiteKind::City) {
-                const auto& profile=Profile(site.corporation);
-                Label(site.x,4,site.z-10,profile.name,{profile.r,profile.g,profile.b});
-                Ring(site.x,site.z-10,Cyan,.65f);
-            } else {
-                Label(site.x,2.5f,site.z,L"무법자 야영지",Pink);
-                Ring(site.x,site.z-4,Pink,.6f);
-            }
-        }
-    }
-    Rain();
+        glPopMatrix();
+    });
 }
 
 void Rect(float x,float y,float w,float h,Color c,float alpha=1) {
@@ -268,7 +255,11 @@ void HUD() {
 }
 void Render() {
     if(!renderer || width<16 || height<16) return;
-    renderer->BeginScene(); World(); renderer->Composite(); HUD(); glutSwapBuffers();
+    renderer->BeginScene(); World(); renderer->Composite();
+    GetScene().Visit([](const Actor& actor,const Transform&) {
+        if(actor.kind==ActorKind::Hud) HUD();
+    });
+    glutSwapBuffers();
 }
 void Reshape(int w,int h) {
     width=w>0?w:1; height=h>0?h:1;

@@ -156,7 +156,7 @@ void SaveWorld() {
 }
 void RefreshWorld(bool force) {
     InitializeWorld();
-    int x=int(std::floor(px/ChunkSize)),z=int(std::floor(pz/ChunkSize));
+    int x=int(std::floor(PlayerX()/ChunkSize)),z=int(std::floor(PlayerZ()/ChunkSize));
     int radius=int(std::ceil((13*(1+float(width)/Max(1,float(height))))/ChunkSize))+1;
     radius=static_cast<int>(Clamp(float(radius),2,4));
     if(!force && x==centerX && z==centerZ && radius==activeRadius) return;
@@ -170,9 +170,10 @@ void RefreshWorld(bool force) {
         if(chunks.find(key)==chunks.end()) chunks.emplace(key,Generate(key.first,key.second));
     }
     if(explored.insert({x,z}).second) dirty=true;
-    scene.clear(); portals.clear(); sites.clear();
+    GetScene().ClearGeometry(); portals.clear(); sites.clear();
     for(const auto& pair:chunks) {
-        scene.insert(scene.end(),pair.second.geometry.begin(),pair.second.geometry.end());
+        Actor& chunk=GetScene().Geometry().AddChild("Chunk_"+std::to_string(pair.first.first)+"_"+std::to_string(pair.first.second));
+        for(const auto& box:pair.second.geometry) GetScene().AddBox(box,&chunk);
         sites.insert(sites.end(),pair.second.sites.begin(),pair.second.sites.end());
     }
     SaveWorld();
@@ -184,7 +185,7 @@ int NearbyWorldSite() {
     int result=-1; float best=2.5f;
     for(size_t i=0;i<sites.size();++i) {
         const auto& s=sites[i];
-        float distance=Dist(px,pz,s.x,s.kind==WorldSiteKind::City?s.z-10:s.z-4);
+        float distance=Dist(PlayerX(),PlayerZ(),s.x,s.kind==WorldSiteKind::City?s.z-10:s.z-4);
         if(distance<best) { best=distance; result=int(i); }
     }
     return result;
@@ -207,7 +208,7 @@ const std::vector<std::wstring>& WorldSiteDescription() { return description; }
 std::wstring WorldStatus() {
     if(loadError) return L"월드 기록 형식 오류: 기존 파일을 보존하고 임시 월드로 진행합니다";
     if(saveError) return L"월드 탐색 기록 저장 실패: 실행 폴더의 쓰기 권한을 확인하세요";
-    for(const auto& s:sites) if(s.kind==WorldSiteKind::OutlawCamp && Dist(px,pz,s.x,s.z)<18)
+    for(const auto& s:sites) if(s.kind==WorldSiteKind::OutlawCamp && Dist(PlayerX(),PlayerZ(),s.x,s.z)<18)
         return L"주의: 근처에 무법자 군집이 있습니다";
     return L"시드 "+std::to_wstring(seed)+L" / 탐색 청크 "+std::to_wstring(explored.size())+L" / 도로를 따라 도시를 찾으세요";
 }

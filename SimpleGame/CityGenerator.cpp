@@ -12,6 +12,18 @@ WorldSite contractCity={};
 int issuingOffice=-1;
 bool contractBound=false;
 std::vector<std::wstring> serviceText;
+Actor* placementParent=nullptr;
+class BuildingPlacement {
+public:
+    explicit BuildingPlacement(const CityBuilding& building):previous_(placementParent) {
+        placementParent=&GetScene().Geometry().AddChild("Building"+std::to_string(building.id));
+        placementParent->local.x=building.x;
+        placementParent->local.z=building.z;
+    }
+    ~BuildingPlacement() { placementParent=previous_; }
+private:
+    Actor* previous_;
+};
 unsigned Mix(unsigned value) {
     value^=value>>16; value*=0x7feb352du; value^=value>>15;
     value*=0x846ca68bu; return value^(value>>16);
@@ -21,13 +33,15 @@ Color Accent() {
     return {profile.r,profile.g,profile.b};
 }
 void Add(float x,float y,float z,float w,float h,float d,Color color,bool solid=false,bool glow=false) {
-    scene.push_back({x,y,z,w,h,d,color,solid,glow});
+    if(placementParent) { x-=placementParent->local.x; z-=placementParent->local.z; }
+    GetScene().AddBox({x,y,z,w,h,d,color,solid,glow},placementParent);
 }
 int FindBuilding(BuildingUse use) {
     for(const auto& building:city.buildings) if(building.use==use) return building.id;
     return -1;
 }
 void Exterior(const CityBuilding& building) {
+    const BuildingPlacement placement(building);
     const auto& b=building;
     Color accent=Accent();
     Color wall=city.site.corporation==Corporation::Medical?Color{.68f,.76f,.77f}:
@@ -60,6 +74,11 @@ void Exterior(const CityBuilding& building) {
         Add(b.x,1.2f,b.z+b.depth*.5f+.1f,1.5f,2.3f,.12f,{.08f,.12f,.16f});
         Add(b.x,2.55f,b.z+b.depth*.5f+.5f,3,.15f,1.1f,accent,false,true);
         portals.push_back({b.name+L" 입장",b.DoorX(),b.DoorZ(),MapId::Interior,0,4,b.id});
+        Actor& entrance=placementParent->AddChild("Entrance");
+        entrance.local.x=b.DoorX()-b.x;
+        entrance.local.z=b.DoorZ()-b.z;
+        portals.back().actor=&entrance;
+        portals.back().actorLifetime=entrance.Lifetime();
     }
 }
 }

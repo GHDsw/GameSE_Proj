@@ -131,8 +131,8 @@ void World() {
         const int actorPass=actor.kind==ActorKind::Rain?2:actor.kind==ActorKind::Label?1:0;
         if(actorPass!=pass) return;
         if(actor.kind==ActorKind::Rain) { Rain(); return; }
-        const float bounds=(actor.width+actor.depth)*std::fabs(transform.scale);
-        if(currentMap==MapId::World && actor.kind==ActorKind::Box &&
+        const float bounds=(actor.width+actor.depth+actor.height)*std::fabs(transform.scale);
+        if(currentMap!=MapId::Interior && actor.kind==ActorKind::Box &&
             (std::fabs(transform.x-cx)>drawReach+bounds || std::fabs(transform.z-cz)>drawReach+bounds)) return;
         glPushMatrix();
         glTranslatef(transform.x,transform.y,transform.z);

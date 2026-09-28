@@ -13,14 +13,17 @@ struct CityBuilding {
     int style;
     std::wstring name;
     DistrictKind district=DistrictKind::Slum;
+    int blockId=-1;
     float DoorX() const { return x; }
     float DoorZ() const { return z+depth*.5f+1; }
 };
 struct CityCitizen { float x,z,facing; CitizenRole role; };
+struct CityBlock { int id; float x,z; DistrictKind district; };
 struct CityState {
     WorldSite site;
     std::wstring name;
     std::vector<CityBuilding> buildings;
+    std::vector<CityBlock> blocks;
     int interiorId=-1;
     bool wealthyNorth=true;
 };

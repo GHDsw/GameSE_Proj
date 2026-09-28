@@ -5,7 +5,9 @@
 
 namespace Tutorial {
 namespace {
-constexpr float CityHalfSize=48;
+constexpr float CityHalfSize=100;
+constexpr float BlockSize=32;
+constexpr float CityGateZ=97;
 constexpr float ResidentSpeed=.65f;
 CityState city;
 WorldSite contractCity={};
@@ -13,11 +15,17 @@ int issuingOffice=-1;
 bool contractBound=false;
 std::vector<std::wstring> serviceText;
 Actor* placementParent=nullptr;
+Actor& DistrictActor(DistrictKind district) {
+    Actor& geometry=GetScene().Geometry();
+    if(district==DistrictKind::Corporate)
+        return DistrictActor(DistrictKind::Wealthy).EnsureChild("CorporateEnclave",ActorKind::Group);
+    return geometry.EnsureChild("District"+std::to_string(static_cast<int>(district)),ActorKind::Group);
+}
 class BuildingPlacement {
 public:
     explicit BuildingPlacement(const CityBuilding& building):previous_(placementParent) {
-        Actor& district=GetScene().Geometry().EnsureChild("District"+std::to_string(static_cast<int>(building.district)),ActorKind::Group);
-        placementParent=&district.AddChild("Building"+std::to_string(building.id));
+        Actor& block=DistrictActor(building.district).EnsureChild("Block"+std::to_string(building.blockId),ActorKind::Group);
+        placementParent=&block.AddChild("Building"+std::to_string(building.id));
         placementParent->local.x=building.x;
         placementParent->local.z=building.z;
     }
@@ -42,16 +50,16 @@ int FindBuilding(BuildingUse use) {
     return -1;
 }
 void Park(const CityBuilding& b) {
-    Add(b.x,.08f,b.z,17,.12f,17,{.23f,.48f,.31f});
-    Add(b.x,.16f,b.z,3,.05f,17,{.72f,.75f,.7f});
-    Add(b.x,.17f,b.z,17,.05f,3,{.72f,.75f,.7f});
-    for(int dx=-1;dx<=1;dx+=2) for(int dz=-1;dz<=1;dz+=2) {
-        Add(b.x+dx*5,.8f,b.z+dz*5,.5f,1.6f,.5f,{.35f,.26f,.18f},true);
-        Add(b.x+dx*5,2.2f,b.z+dz*5,2.5f,2.2f,2.5f,{.25f,.6f,.37f});
+    const bool poor=b.district==DistrictKind::Slum;
+    const float size=poor?6.f:9.f;
+    Add(b.x,.08f,b.z,size,.12f,size,poor?Color{.19f,.27f,.19f}:Color{.23f,.48f,.31f});
+    Add(b.x,.16f,b.z,1.2f,.05f,size,{.5f,.55f,.51f});
+    for(int side=-1;side<=1;side+=2) {
+        const float x=b.x+side*size*.3f;
+        Add(x,.6f,b.z-1,.35f,1.2f,.35f,{.35f,.26f,.18f},true);
+        Add(x,1.7f,b.z-1,1.4f,1.6f,1.4f,{.25f,.5f,.3f});
     }
-    Add(b.x+4,.45f,b.z,2.5f,.6f,.7f,{.7f,.65f,.5f},true);
-    Actor& sign=placementParent->AddChild("ParkSign",ActorKind::Label);
-    sign.local.z=8; sign.local.y=1.5f; sign.text=L"시민 정원 / 부촌"; sign.color=Gold;
+    Add(b.x+size*.3f,.35f,b.z+1.3f,1.4f,.5f,.5f,{.52f,.48f,.36f},true);
 }
 void Exterior(const CityBuilding& building) {
     const BuildingPlacement placement(building);
@@ -100,10 +108,12 @@ void Exterior(const CityBuilding& building) {
         Add(b.x,b.height*.5f,b.z+b.depth*.5f+.1f,.35f,b.height,.12f,Accent(),false,true);
         Add(b.x,b.height+2.8f,b.z,4,.35f,4,Accent(),false,true);
     }
-    Actor& sign=placementParent->AddChild("BuildingSign",ActorKind::Label);
-    sign.local.y=3; sign.local.z=b.depth*.5f+1;
-    sign.text=std::wstring(DistrictName(b.district))+L" / "+b.name;
-    sign.color=wealthy?Gold:accent;
+    if(b.use!=BuildingUse::Scenery) {
+        Actor& sign=placementParent->AddChild("BuildingSign",ActorKind::Label);
+        sign.local.y=3; sign.local.z=b.depth*.5f+1;
+        sign.text=std::wstring(DistrictName(b.district))+L" / "+b.name;
+        sign.color=wealthy?Gold:accent;
+    }
     if(HasInterior(b.use)) {
         Add(b.x,1.2f,b.z+b.depth*.5f+.1f,1.5f,2.3f,.12f,{.08f,.12f,.16f});
         Add(b.x,2.55f,b.z+b.depth*.5f+.5f,3,.15f,1.1f,accent,false,true);
@@ -135,68 +145,86 @@ const wchar_t* DistrictName(DistrictKind district) {
     }
 }
 DistrictKind DistrictAt(float x,float z) {
-    if(std::fabs(x)<23 && std::fabs(z)<23)
-        return x<0?DistrictKind::Government:DistrictKind::Corporate;
-    return (city.wealthyNorth?z:-z)<0?DistrictKind::Wealthy:DistrictKind::Slum;
+    const float canonicalZ=city.wealthyNorth?z:-z;
+    // Civic buildings straddle the border; corporate land is wholly inside the wealthy half.
+    if(std::fabs(x)<32 && std::fabs(z)<32) return DistrictKind::Government;
+    if(std::fabs(x)<32 && canonicalZ>-64 && canonicalZ<-32) return DistrictKind::Corporate;
+    return canonicalZ<0?DistrictKind::Wealthy:DistrictKind::Slum;
 }
 void PrepareCity(const WorldSite& site) {
     city={}; city.site=site; city.interiorId=-1;
     city.wealthyNorth=(Mix(site.seed)&1u)==0;
     city.name=std::wstring(Profile(site.corporation).name)+L" / "+std::to_wstring(site.cellX)+L":"+std::to_wstring(site.cellZ);
-    std::vector<BuildingUse> rich={BuildingUse::Park,BuildingUse::Hospital,BuildingUse::DepartmentStore,
-        BuildingUse::ContractOffice,BuildingUse::Scenery,BuildingUse::Scenery};
-    std::vector<BuildingUse> poor={BuildingUse::Apartment,BuildingUse::Workshop,
-        BuildingUse::ContractOffice,BuildingUse::ContractOffice,BuildingUse::Scenery,BuildingUse::Scenery};
-    unsigned state=Mix(site.seed^0xC170B10Cu);
-    for(int i=5;i>0;--i) {
-        state=Mix(state+unsigned(i)); std::swap(rich[i],rich[state%unsigned(i+1)]);
-        state=Mix(state+unsigned(i)); std::swap(poor[i],poor[state%unsigned(i+1)]);
-    }
-    const float centers[]={-34,-12,12,34};
-    int richIndex=0,poorIndex=0,office=0,headquarters=-1;
-    float highestRoof=0;
-    for(int z=0;z<4;++z) for(int x=0;x<4;++x) {
-        const int id=z*4+x;
-        const unsigned hash=Mix(site.seed^unsigned(id*7919+17));
-        const DistrictKind district=DistrictAt(centers[x],centers[z]);
-        BuildingUse use;
-        if(district==DistrictKind::Wealthy) use=rich[richIndex++];
-        else if(district==DistrictKind::Slum) use=poor[poorIndex++];
-        else if(district==DistrictKind::Government) use=BuildingUse::Government;
-        else use=z==1?BuildingUse::Headquarters:BuildingUse::CorporateFacility;
-        std::wstring name;
-        switch(use) {
-        case BuildingUse::ContractOffice: name=L"의뢰소 "+std::to_wstring(++office); break;
-        case BuildingUse::Hospital: name=L"프리미엄 종합병원"; break;
-        case BuildingUse::DepartmentStore: name=L"센트럴 백화점"; break;
-        case BuildingUse::Apartment: name=L"외곽 임대 주거동"; break;
-        case BuildingUse::Workshop: name=L"뒷골목 임플란트 공방"; break;
-        case BuildingUse::Park: name=L"시민 정원"; break;
-        case BuildingUse::Government: name=z==1?L"도시 행정청":L"공공 치안청"; break;
-        case BuildingUse::Headquarters: name=std::wstring(Profile(site.corporation).name)+L" 본사"; break;
-        case BuildingUse::CorporateFacility: name=L"기업 연구·관리동"; break;
-        default: name=district==DistrictKind::Wealthy?L"고급 주상복합":L"노후 다세대 건물"; break;
+    std::vector<int> wealthyLots,slumLots,corporateLots;
+    // Six-by-six city blocks; each block is subdivided, not treated as one building.
+    for(int row=0;row<6;++row) for(int col=0;col<6;++col) {
+        const int blockId=row*6+col;
+        const float x=-80+col*BlockSize,z=-80+row*BlockSize;
+        const DistrictKind district=DistrictAt(x,z);
+        city.blocks.push_back({blockId,x,z,district});
+        const bool poor=district==DistrictKind::Slum;
+        const int side=poor?3:2;
+        for(int rz=0;rz<side;++rz) for(int rx=0;rx<side;++rx) {
+            const int id=static_cast<int>(city.buildings.size());
+            const unsigned hash=Mix(site.seed^unsigned(id*7919+17));
+            const float spacing=poor?9.f:12.f;
+            const float bx=x+(rx-(side-1)*.5f)*spacing;
+            const float bz=z+(rz-(side-1)*.5f)*spacing;
+            const float width=(poor?5.f:8.f)+float(hash%3)*.5f;
+            const float depth=(poor?5.f:8.f)+float((hash>>4)%3)*.5f;
+            const float height=poor?3+float((hash>>8)%5):10+float((hash>>8)%9);
+            const BuildingUse use=district==DistrictKind::Government?BuildingUse::Government:
+                district==DistrictKind::Corporate?BuildingUse::CorporateFacility:BuildingUse::Scenery;
+            city.buildings.push_back({id,use,bx,bz,width,depth,height,int((hash>>12)%4),L"",district,blockId});
+            if(district==DistrictKind::Wealthy) wealthyLots.push_back(id);
+            if(district==DistrictKind::Slum) slumLots.push_back(id);
+            if(district==DistrictKind::Corporate) corporateLots.push_back(id);
         }
-        const float w=10+float(hash%3),d=10+float((hash>>4)%3);
-        float height=district==DistrictKind::Wealthy?12+float((hash>>8)%7):
-            district==DistrictKind::Slum?3+float((hash>>8)%4):9+float((hash>>8)%5);
-        if(use==BuildingUse::Park) height=0;
-        // Include rooftop decorations when establishing the skyline maximum.
-        if(use==BuildingUse::Headquarters) headquarters=id;
-        else highestRoof=Max(highestRoof,height+3.1f);
-        city.buildings.push_back({id,use,centers[x],centers[z],w,d,height,int((hash>>12)%4),name,district});
     }
-    if(headquarters>=0) city.buildings[headquarters].height=highestRoof+8;
+    // Both residential districts receive the same facility mix, regardless of their look.
+    auto facilities=[&](std::vector<int>& lots,unsigned salt) {
+        unsigned state=Mix(site.seed^salt);
+        for(int i=static_cast<int>(lots.size())-1;i>0;--i) {
+            state=Mix(state+unsigned(i)); std::swap(lots[i],lots[state%unsigned(i+1)]);
+        }
+        const BuildingUse required[]={BuildingUse::Hospital,BuildingUse::DepartmentStore,
+            BuildingUse::ContractOffice,BuildingUse::ContractOffice,BuildingUse::Apartment,
+            BuildingUse::Workshop,BuildingUse::Park};
+        for(size_t i=0;i<sizeof(required)/sizeof(required[0]);++i) city.buildings[lots[i]].use=required[i];
+    };
+    facilities(wealthyLots,0xA11CEu); facilities(slumLots,0xB10Cu);
+    const int headquarters=corporateLots[Mix(site.seed)%corporateLots.size()];
+    city.buildings[headquarters].use=BuildingUse::Headquarters;
+    float highestRoof=0;
+    int office=0;
+    for(auto& b:city.buildings) {
+        const bool poor=b.district==DistrictKind::Slum;
+        switch(b.use) {
+        case BuildingUse::Hospital: b.name=poor?L"골목 의원":L"프리미엄 종합병원"; break;
+        case BuildingUse::DepartmentStore: b.name=poor?L"재생장비 백화점":L"센트럴 백화점"; break;
+        case BuildingUse::ContractOffice: b.name=L"의뢰소 "+std::to_wstring(++office); break;
+        case BuildingUse::Apartment: b.name=poor?L"임대 주거동":L"고급 주거동"; break;
+        case BuildingUse::Workshop: b.name=poor?L"뒷골목 공방":L"인증 정비공방"; break;
+        case BuildingUse::Park: b.name=poor?L"동네 쉼터":L"주민 정원"; b.height=0; break;
+        case BuildingUse::Government: b.name=L"경계 행정시설"; break;
+        case BuildingUse::CorporateFacility: b.name=L"기업 업무동"; break;
+        case BuildingUse::Headquarters: b.name=std::wstring(Profile(site.corporation).name)+L" 본사"; break;
+        default: b.name=poor?L"노후 주상복합":L"고급 주상복합"; break;
+        }
+        if(b.id!=headquarters) highestRoof=Max(highestRoof,b.height+3.1f);
+    }
+    city.buildings[headquarters].height=highestRoof+8;
 }
 void OpenCity(const WorldSite& site) {
     const WorldSite copy=site; // Streaming teardown must not invalidate the source site.
     PrepareCity(copy); // Layout, facilities and style exist before entering the city map.
-    EnterMap(MapId::City,0,43);
+    EnterMap(MapId::City,0,CityGateZ-2);
 }
 void ResetCity() {
     contractBound=false; issuingOffice=-1;
     PrepareCity(GetCitySite(0,0));
-    city.interiorId=FindBuilding(BuildingUse::Apartment);
+    for(const auto& b:city.buildings)
+        if(b.use==BuildingUse::Apartment && b.district==DistrictKind::Slum) { city.interiorId=b.id; break; }
 }
 void OpenBuilding(int id) {
     if(id<0 || id>=static_cast<int>(city.buildings.size()) || !HasInterior(city.buildings[id].use)) return;
@@ -204,49 +232,33 @@ void OpenBuilding(int id) {
 }
 void BuildCityExterior() {
     Add(0,-.22f,0,CityHalfSize*2,.4f,CityHalfSize*2,{.12f,.16f,.2f});
-    // District surfaces are children of the same groups as their buildings.
-    for(const auto& b:city.buildings) {
-        Actor& district=GetScene().Geometry().EnsureChild("District"+std::to_string(static_cast<int>(b.district)),ActorKind::Group);
-        const Color paving=b.district==DistrictKind::Wealthy?Color{.53f,.59f,.61f}:
-            b.district==DistrictKind::Slum?Color{.12f,.13f,.145f}:Color{.3f,.35f,.39f};
-        GetScene().AddBox({b.x,-.015f,b.z,20,.02f,20,paving,false,false},&district);
+    for(const auto& block:city.blocks) {
+        Actor& owner=DistrictActor(block.district).EnsureChild("Block"+std::to_string(block.id),ActorKind::Group);
+        const Color paving=block.district==DistrictKind::Slum?Color{.12f,.13f,.145f}:Color{.48f,.53f,.55f};
+        GetScene().AddBox({block.x,-.015f,block.z,26,.02f,26,paving,false,false},&owner);
+        // Internal lanes link every parcel to the surrounding city street network.
+        const int count=block.district==DistrictKind::Slum?2:1;
+        for(int lane=0;lane<count;++lane) {
+            const float offset=count==1?0.f:(lane==0?-4.5f:4.5f);
+            const float width=count==1?2.f:1.8f;
+            const Color asphalt={.095f,.1f,.11f};
+            GetScene().AddBox({block.x+offset,.008f,block.z,width,.025f,32,asphalt,false,false},&owner);
+            GetScene().AddBox({block.x,.009f,block.z+offset,32,.025f,width,asphalt,false,false},&owner);
+        }
     }
-    auto road=[&](float x,float z,float w,float d,bool alley,bool horizontal) {
-        const DistrictKind kind=DistrictAt(x,z);
-        Actor& district=GetScene().Geometry().EnsureChild("District"+std::to_string(static_cast<int>(kind)),ActorKind::Group);
-        const bool poor=kind==DistrictKind::Slum;
-        const Color asphalt=poor?Color{.065f,.065f,.075f}:Color{.23f,.28f,.32f};
-        GetScene().AddBox({x,.005f,z,w,.02f,d,asphalt,false,false},&district);
-        if(!alley && !poor)
-            GetScene().AddBox({x,.025f,z,horizontal?1.4f:.1f,.02f,horizontal?.1f:1.4f,{.68f,.72f,.7f},false,false},&district);
-        if(poor)
-            GetScene().AddBox({x+.4f,.023f,z+.2f,1.3f,.015f,.45f,{.1f,.085f,.075f},false,false},&district);
-    };
-    const float streets[]={-23,0,23};
-    for(float lane:streets) for(int offset=-46;offset<=46;offset+=4) {
-        const float width=lane==0?10.f:6.f;
-        road(lane,float(offset),width,4,false,false);
-        road(float(offset),lane,4,width,false,true);
-    }
-    // Narrow outer service lanes connect to the main streets, outside all footprints.
-    for(int offset=-42;offset<=42;offset+=4) for(int side=-1;side<=1;side+=2) {
-        if(DistrictAt(side*43.f,float(offset))==DistrictKind::Slum)
-            road(side*43.f,float(offset),2.4f,4,true,false);
-        if(DistrictAt(float(offset),side*43.f)==DistrictKind::Slum)
-            road(float(offset),side*43.f,4,2.4f,true,true);
-    }
-    // Central plaza with four unobstructed approaches and offset monuments.
-    Add(0,.04f,0,16,.07f,16,{.24f,.29f,.33f});
-    for(int sign=-1;sign<=1;sign+=2) {
-        Add(sign*5, .4f,5,2,.8f,2,{.22f,.3f,.27f},true);
-        Add(sign*5,1.35f,5,.2f,1.9f,.2f,Accent(),false,true);
+    for(int lane=-96;lane<=96;lane+=32) for(int offset=-98;offset<=98;offset+=4) {
+        auto road=[&](float x,float z,bool horizontal) {
+            const auto district=DistrictAt(x,z);
+            const bool poor=district==DistrictKind::Slum;
+            GetScene().AddBox({x,.006f,z,horizontal?4.f:6.f,.02f,horizontal?6.f:4.f,
+                poor?Color{.065f,.065f,.075f}:Color{.23f,.28f,.32f},false,false},&DistrictActor(district));
+        };
+        road(float(lane),float(offset),false);
+        road(float(offset),float(lane),true);
     }
     for(const auto& b:city.buildings) Exterior(b);
-    for(int z=-40;z<=40;z+=16) {
-        Add(5.5f,1.7f,float(z),.15f,3.4f,.15f,Wall,true);
-        Add(5.5f,3.5f,float(z),.8f,.15f,.5f,Accent(),false,true);
-    }
-    portals.push_back({L"월드로 나가기",0,45,MapId::World,city.site.x,city.site.z-12});
+    // Gate corridor is on the continuous central avenue, outside all building footprints.
+    portals.push_back({L"월드로 나가기",0,CityGateZ,MapId::World,city.site.x,city.site.z-12});
 }
 void BuildCityInterior() {
     const auto* b=InteriorBuilding(); if(!b) return;
@@ -287,18 +299,18 @@ std::vector<CityCitizen> CityPopulation() {
     for(int i=0;i<24;++i) {
         unsigned h=Mix(city.site.seed+unsigned(i)*991);
         const int district=i%4;
-        const float halfLength=district<2?35.f:17.f;
+        const float halfLength=district<2?88.f:25.f;
         const float t=std::fmod(clockTime*ResidentSpeed+(h%140),halfLength*4);
         const float position=t<halfLength*2?-halfLength+t:halfLength*3-t;
-        const float outerLane=(city.wealthyNorth?-43.f:43.f)*(district==0?1.f:-1.f);
+        const float outerLane=(city.wealthyNorth?-64.f:64.f)*(district==0?1.f:-1.f);
         CitizenRole role=CitizenRole::Civilian;
         if(city.site.corporation==Corporation::Military && i%4!=0) role=CitizenRole::Soldier;
         if(city.site.corporation==Corporation::Electronics && i%4!=0) role=CitizenRole::Robot;
         if(city.site.corporation==Corporation::Logistics && i%3==0) role=CitizenRole::Robot;
         if(district==2) role=CitizenRole::Soldier;
-        people.push_back({district<2?position:district==2?-3.f:3.f,
-            district<2?outerLane:position,
-            district<2?(t<halfLength*2?90.f:-90.f):(t<halfLength*2?0.f:180.f),role});
+        people.push_back({district==2?0.f:position,
+            district<2?outerLane:district==2?position:(city.wealthyNorth?-48.f:48.f),
+            district==2?(t<halfLength*2?0.f:180.f):(t<halfLength*2?90.f:-90.f),role});
     }
     return people;
 }
@@ -312,7 +324,7 @@ bool CityQuestMarker(float& x,float& z) {
     if(currentMap==MapId::Interior) {
         if(IsContractCity() && target==city.interiorId && stage!=Stage::Home) { x=0; z=0; }
         else { x=0; z=5; }
-    } else if(!IsContractCity()) { x=0; z=45; }
+    } else if(!IsContractCity()) { x=0; z=CityGateZ; }
     else if(target>=0) { x=city.buildings[target].DoorX(); z=city.buildings[target].DoorZ(); }
     else return false;
     return true;

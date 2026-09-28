@@ -14,6 +14,7 @@ struct CityBuilding {
     std::wstring name;
     DistrictKind district=DistrictKind::Slum;
     int blockId=-1;
+    bool reserved=false;
     float DoorX() const { return x; }
     float DoorZ() const { return z+depth*.5f+1; }
 };

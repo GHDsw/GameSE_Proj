@@ -25,9 +25,12 @@ class BuildingPlacement {
 public:
     explicit BuildingPlacement(const CityBuilding& building):previous_(placementParent) {
         Actor& block=DistrictActor(building.district).EnsureChild("Block"+std::to_string(building.blockId),ActorKind::Group);
-        placementParent=&block.AddChild("Building"+std::to_string(building.id));
-        placementParent->local.x=building.x;
-        placementParent->local.z=building.z;
+        Actor& root=block.AddChild("Building"+std::to_string(building.id));
+        root.local.x=building.x;
+        root.local.z=building.z;
+        placementParent=&root.AddChild("Structure",building.use==BuildingUse::Park?ActorKind::Group:ActorKind::Building);
+        placementParent->width=building.width;
+        placementParent->depth=building.depth;
     }
     ~BuildingPlacement() { placementParent=previous_; }
 private:
@@ -42,7 +45,10 @@ Color Accent() {
     return {profile.r,profile.g,profile.b};
 }
 Actor& Add(float x,float y,float z,float w,float h,float d,Color color,bool solid=false,bool glow=false) {
-    if(placementParent) { x-=placementParent->local.x; z-=placementParent->local.z; }
+    if(placementParent) {
+        const auto origin=placementParent->WorldTransform();
+        x-=origin.x; z-=origin.z;
+    }
     return GetScene().AddBox({x,y,z,w,h,d,color,solid,glow},placementParent);
 }
 int FindBuilding(BuildingUse use) {
@@ -51,15 +57,28 @@ int FindBuilding(BuildingUse use) {
 }
 void Park(const CityBuilding& b) {
     const bool poor=b.district==DistrictKind::Slum;
-    const float size=poor?6.f:9.f;
+    const float size=poor?6.f:b.width;
     Add(b.x,.08f,b.z,size,.12f,size,poor?Color{.19f,.27f,.19f}:Color{.23f,.48f,.31f});
-    Add(b.x,.16f,b.z,1.2f,.05f,size,{.5f,.55f,.51f});
-    for(int side=-1;side<=1;side+=2) {
+    const float pathWidth=poor?1.2f:4.f;
+    Add(b.x,.16f,b.z,pathWidth,.05f,size,{.5f,.55f,.51f});
+    if(!poor) Add(b.x,.17f,b.z,size,.05f,pathWidth,{.68f,.73f,.68f});
+    if(poor) for(int side=-1;side<=1;side+=2) {
         const float x=b.x+side*size*.3f;
         Add(x,.6f,b.z-1,.35f,1.2f,.35f,{.35f,.26f,.18f},true);
         Add(x,1.7f,b.z-1,1.4f,1.6f,1.4f,{.25f,.5f,.3f});
     }
-    Add(b.x+size*.3f,.35f,b.z+1.3f,1.4f,.5f,.5f,{.52f,.48f,.36f},true);
+    Add(b.x+size*.3f,.35f,b.z+(poor?1.3f:5.f),1.4f,.5f,.5f,{.52f,.48f,.36f},true);
+    if(!poor) {
+        for(int dx=-1;dx<=1;dx+=2) for(int dz=-1;dz<=1;dz+=2) {
+            const float x=b.x+dx*8,z=b.z+dz*8;
+            Add(x,.8f,z,.5f,1.6f,.5f,{.35f,.26f,.18f},true);
+            Add(x,2.4f,z,3,2.5f,3,{.22f,.54f,.32f});
+            Add(b.x+dx*5,.35f,b.z+dz*6,2.5f,.5f,.65f,{.64f,.65f,.52f},true);
+        }
+        Actor& sign=placementParent->AddChild("ParkSign",ActorKind::Label);
+        sign.local.y=1.6f; sign.local.z=size*.5f;
+        sign.text=L"주민 공원"; sign.color=Gold;
+    }
 }
 void Exterior(const CityBuilding& building) {
     const BuildingPlacement placement(building);
@@ -118,7 +137,7 @@ void Exterior(const CityBuilding& building) {
         Add(b.x,1.2f,b.z+b.depth*.5f+.1f,1.5f,2.3f,.12f,{.08f,.12f,.16f});
         Add(b.x,2.55f,b.z+b.depth*.5f+.5f,3,.15f,1.1f,accent,false,true);
         portals.push_back({b.name+L" 입장",b.DoorX(),b.DoorZ(),MapId::Interior,0,4,b.id});
-        Actor& entrance=placementParent->AddChild("Entrance");
+        Actor& entrance=placementParent->Parent()->AddChild("Entrance");
         entrance.local.x=b.DoorX()-b.x;
         entrance.local.z=b.DoorZ()-b.z;
         portals.back().actor=&entrance;
@@ -193,11 +212,30 @@ void PrepareCity(const WorldSite& site) {
         for(size_t i=0;i<sizeof(required)/sizeof(required[0]);++i) city.buildings[lots[i]].use=required[i];
     };
     facilities(wealthyLots,0xA11CEu); facilities(slumLots,0xB10Cu);
+    // Reserve a complete wealthy block for the park; keep parcel IDs stable by
+    // moving their uses onto vacant parcels before suppressing the other park lots.
+    const int parkId=wealthyLots[6];
+    auto& park=city.buildings[parkId];
+    const auto& parkBlock=city.blocks[park.blockId];
+    for(auto& b:city.buildings) {
+        if(b.blockId!=park.blockId || b.id==parkId) continue;
+        if(b.use!=BuildingUse::Scenery) {
+            const auto vacant=std::find_if(city.buildings.begin(),city.buildings.end(),[&](const CityBuilding& candidate) {
+                return candidate.district==DistrictKind::Wealthy && candidate.blockId!=park.blockId &&
+                    !candidate.reserved && candidate.use==BuildingUse::Scenery;
+            });
+            if(vacant!=city.buildings.end()) vacant->use=b.use;
+        }
+        b.reserved=true;
+        b.use=BuildingUse::Scenery;
+    }
+    park.x=parkBlock.x; park.z=parkBlock.z; park.width=park.depth=26;
     const int headquarters=corporateLots[Mix(site.seed)%corporateLots.size()];
     city.buildings[headquarters].use=BuildingUse::Headquarters;
     float highestRoof=0;
     int office=0;
     for(auto& b:city.buildings) {
+        if(b.reserved) continue;
         const bool poor=b.district==DistrictKind::Slum;
         switch(b.use) {
         case BuildingUse::Hospital: b.name=poor?L"골목 의원":L"프리미엄 종합병원"; break;
@@ -256,7 +294,7 @@ void BuildCityExterior() {
         road(float(lane),float(offset),false);
         road(float(offset),float(lane),true);
     }
-    for(const auto& b:city.buildings) Exterior(b);
+    for(const auto& b:city.buildings) if(!b.reserved) Exterior(b);
     // Gate corridor is on the continuous central avenue, outside all building footprints.
     portals.push_back({L"월드로 나가기",0,CityGateZ,MapId::World,city.site.x,city.site.z-12});
 }

@@ -5,11 +5,12 @@
 
 namespace Tutorial {
 namespace {
-void Traverse(const Actor& actor,const Transform& parent,const SceneGraph::Visitor& visitor,bool collision) {
+void Traverse(const Actor& actor,const Transform& parent,const SceneGraph::Visitor& visitor,bool collision,const SceneGraph::Filter& filter) {
     if(!actor.enabled || !actor.present || (collision?!actor.collisionEnabled:!actor.visible)) return;
     const Transform world=Compose(parent,actor.local);
+    if(filter && !filter(actor,world)) return;
     visitor(actor,world);
-    for(const auto& child:actor.Children()) Traverse(*child,world,visitor,collision);
+    for(const auto& child:actor.Children()) Traverse(*child,world,visitor,collision,filter);
 }
 }
 SceneGraph::SceneGraph():root_("Scene") {
@@ -29,8 +30,8 @@ Actor& SceneGraph::AddBox(const Box& box,Actor* parent) {
     actor.color=box.c; actor.solid=box.solid; actor.glow=box.glow;
     return actor;
 }
-void SceneGraph::Visit(const Visitor& visitor,bool collision) const {
-    Traverse(root_,Transform{},visitor,collision);
+void SceneGraph::Visit(const Visitor& visitor,bool collision,const Filter& filter) const {
+    Traverse(root_,Transform{},visitor,collision,filter);
 }
 bool SceneGraph::Intersects(float x,float z,float radius,bool occlusion) const {
     bool hit=false;

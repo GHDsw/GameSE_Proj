@@ -12,7 +12,7 @@ struct Transform {
     float yaw=0;
     float scale=1;
 };
-enum class ActorKind { Group,Box,Person,Citizen,Ring,Label,Rain,Hud };
+enum class ActorKind { Group,Box,Person,Citizen,Ring,Label,Rain,Hud,Building };
 // Actors own their children; parent links are non-owning and cannot form cycles.
 class Actor {
 public:

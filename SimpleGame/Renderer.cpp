@@ -124,10 +124,17 @@ void World() {
     GLfloat neon[]={.9f,.04f,.3f,1}, neonPos[]={0,3,0,1};
     glLightfv(GL_LIGHT1,GL_DIFFUSE,neon); glLightfv(GL_LIGHT1,GL_POSITION,neonPos); glLightf(GL_LIGHT1,GL_QUADRATIC_ATTENUATION,.08f);
     const float drawReach=float(span)*(1+float(aspect))+12;
+    const auto playerPosition=PlayerActor().WorldTransform();
+    const SceneGraph::Filter buildingFilter=[&](const Actor& actor,const Transform& world) {
+        // With a -45 degree camera yaw, increasing x+z moves toward the camera.
+        // Prune only the structure subtree; entrance markers remain available.
+        return currentMap!=MapId::City || actor.kind!=ActorKind::Building ||
+            world.x+world.z<=playerPosition.x+playerPosition.z;
+    };
     // Draw opaque models first, then world labels, then the transparent weather effect.
     for(int pass=0;pass<3;++pass)
     GetScene().Visit([&](const Actor& actor,const Transform& transform) {
-        if(actor.kind==ActorKind::Group || actor.kind==ActorKind::Hud) return;
+        if(actor.kind==ActorKind::Group || actor.kind==ActorKind::Building || actor.kind==ActorKind::Hud) return;
         const int actorPass=actor.kind==ActorKind::Rain?2:actor.kind==ActorKind::Label?1:0;
         if(actorPass!=pass) return;
         if(actor.kind==ActorKind::Rain) { Rain(); return; }
@@ -165,7 +172,7 @@ void World() {
         default: break;
         }
         glPopMatrix();
-    });
+    },false,buildingFilter);
 }
 
 void Rect(float x,float y,float w,float h,Color c,float alpha=1) {

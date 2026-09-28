@@ -35,6 +35,14 @@ void SyncSceneActors() {
             const auto& citizen=citizens[i];
             Actor& actor=Place(characters,"Citizen"+std::to_string(i),ActorKind::Citizen,citizen.x,0,citizen.z,Cyan);
             actor.role=static_cast<int>(citizen.role); actor.local.yaw=citizen.facing;
+            const DistrictKind district=DistrictAt(citizen.x,citizen.z);
+            OutfitGroup outfit=district==DistrictKind::Corporate?OutfitGroup::Corporate:
+                district==DistrictKind::Government?OutfitGroup::Security:
+                district==DistrictKind::Slum?OutfitGroup::Outlaw:OutfitGroup::Civilian;
+            if(district==DistrictKind::Corporate && CurrentCity().site.corporation==Corporation::Military)
+                outfit=OutfitGroup::Security;
+            actor.appearance=MakeNpcAppearance(CurrentCity().site.seed+unsigned(i)*991,outfit,citizen.role==CitizenRole::Robot);
+            actor.spriteWalking=true; actor.spritePhase=float(i);
         }
     }
     if(currentMap==MapId::Interior) {
@@ -43,8 +51,12 @@ void SyncSceneActors() {
             Place(characters,"Terminal",ActorKind::Group,4,0,-1.8f,Cyan);
         if(building && building->use!=BuildingUse::Apartment) {
             const bool mechanic=building->use==BuildingUse::Workshop;
-            Actor& actor=Place(characters,"Service",ActorKind::Person,0,0,0,mechanic?Gold:Cyan);
+            Actor& actor=Place(characters,"Service",ActorKind::Citizen,0,0,0,mechanic?Gold:Cyan);
             actor.role=mechanic?2:1;
+            const OutfitGroup outfit=building->use==BuildingUse::Hospital?OutfitGroup::Medical:
+                building->district==DistrictKind::Slum?OutfitGroup::Outlaw:OutfitGroup::Corporate;
+            actor.appearance=MakeNpcAppearance(CurrentCity().site.seed+unsigned(building->id)*997,outfit);
+            actor.spriteWalking=false; actor.local.yaw=0;
             actor.solid=true; actor.width=actor.depth=.6f;
         }
         if(building && building->use==BuildingUse::Workshop && method==Method::None && IsContractCity()) {
@@ -80,7 +92,15 @@ void SyncSceneActors() {
     }
     if(currentMap==MapId::World) {
         size_t index=0;
+        size_t campNpc=0;
         for(const auto& site:ActiveWorldSites()) {
+            if(site.kind==WorldSiteKind::OutlawCamp) for(int i=0;i<2;++i) {
+                Actor& actor=Place(characters,"CampNpc"+std::to_string(campNpc++),ActorKind::Citizen,
+                    site.x-1+i*2,0,site.z-2,Pink);
+                actor.appearance=MakeNpcAppearance(site.seed+unsigned(i),OutfitGroup::Outlaw);
+                actor.local.yaw=i?180.f:0.f; actor.spriteWalking=false;
+                actor.solid=true; actor.width=.45f; actor.depth=.4f;
+            }
             if(Dist(PlayerX(),PlayerZ(),site.x,site.z)>45) continue;
             const std::string name="Site"+std::to_string(index++);
             if(site.kind==WorldSiteKind::City) {

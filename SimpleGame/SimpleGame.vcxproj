@@ -169,6 +169,7 @@
     <ClInclude Include="ProceduralWorld.h" />
     <ClInclude Include="CityGenerator.h" />
     <ClInclude Include="Actor.h" />
+    <ClInclude Include="NpcSprite.h" />
     <ClInclude Include="SceneGraph.h" />
     <ClInclude Include="stdafx.h" />
     <ClInclude Include="targetver.h" />
@@ -180,6 +181,7 @@
     <ClCompile Include="ProceduralWorld.cpp" />
     <ClCompile Include="CityGenerator.cpp" />
     <ClCompile Include="Actor.cpp" />
+    <ClCompile Include="NpcSprite.cpp" />
     <ClCompile Include="SceneGraph.cpp" />
     <ClCompile Include="SceneActors.cpp" />
     <ClCompile Include="SimpleGame.cpp" />

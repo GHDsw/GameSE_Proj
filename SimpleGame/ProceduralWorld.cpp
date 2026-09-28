@@ -110,13 +110,7 @@ Chunk Generate(int chunkX,int chunkZ) {
         BoxIn(chunk,site.x-3,.7f,site.z,3,1.4f,3,{.29f,.16f,.1f},true);
         BoxIn(chunk,site.x+3,.55f,site.z+2,2.5f,1.1f,3,{.18f,.24f,.17f},true);
         BoxIn(chunk,site.x,.22f,site.z,.65f,.44f,.65f,{1,.25f,.06f},false,true);
-        // Two stationary outlaw silhouettes, distinct from the city civilians.
-        for(int i=0;i<2;++i) {
-            float nx=site.x-1+i*2,nz=site.z-2;
-            BoxIn(chunk,nx,.55f,nz,.45f,1.1f,.4f,{.32f,.07f,.055f},true);
-            BoxIn(chunk,nx,1.25f,nz,.32f,.3f,.32f,{.16f,.14f,.12f});
-            BoxIn(chunk,nx,1.3f,nz+.17f,.25f,.07f,.03f,Pink,false,true);
-        }
+        // Camp occupants are sprite Actors, populated by SyncSceneActors.
     }
     return chunk;
 }

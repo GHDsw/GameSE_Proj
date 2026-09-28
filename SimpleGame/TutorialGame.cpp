@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include <windows.h>
 #include "Dependencies/glew.h"
 #include "Dependencies/freeglut.h"
 #include "Renderer.h"
@@ -158,6 +159,10 @@ void Update(int) {
     int now=glutGet(GLUT_ELAPSED_TIME);
     float realDt=Max((now-lastTime)*.001f,0);
     float dt=Min(realDt,.05f); lastTime=now;
+    const bool focused=GetActiveWindow()!=nullptr && GetActiveWindow()==GetForegroundWindow();
+    if(!focused) std::fill(keys,keys+256,false);
+    const bool running=focused && (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0;
+    const float moveSpeed=running?6.4f:3.2f;
     // Physics is capped after a hitch; the play-time counter measures actual time.
     if(dialog!=Dialog::Pause && stage!=Stage::Done) elapsed+=realDt;
     if(dialog!=Dialog::Pause) clockTime+=dt;
@@ -169,10 +174,10 @@ void Update(int) {
             float dx=(side-forward)*.70710678f/len, dz=(-side-forward)*.70710678f/len;
             PlayerFacing()=std::atan2(dx,dz)*57.29578f;
             for(int i=0;i<4;++i) {
-                float nx=PlayerX()+dx*3.2f*dt/4; if(!Blocked(nx,PlayerZ())) PlayerX()=nx;
-                float nz=PlayerZ()+dz*3.2f*dt/4; if(!Blocked(PlayerX(),nz)) PlayerZ()=nz;
+                float nx=PlayerX()+dx*moveSpeed*dt/4; if(!Blocked(nx,PlayerZ())) PlayerX()=nx;
+                float nz=PlayerZ()+dz*moveSpeed*dt/4; if(!Blocked(PlayerX(),nz)) PlayerZ()=nz;
             }
-            moved=true; walk+=dt*10;
+            moved=true; walk+=dt*(running?16:10);
         }
     }
     float follow=1-std::exp(-7*dt); cx+=(PlayerX()-cx)*follow; cz+=(PlayerZ()-cz)*follow;

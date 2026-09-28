@@ -7,6 +7,7 @@
 모든 월드 도시 거점에서 E로 입장할 수 있습니다.
 
 코드 구성
+- NpcSprite.cpp/.h: 도형 기반 NPC 앞·뒤 스프라이트와 구역별 의상 조합.
 - Actor.cpp/.h, SceneGraph.cpp/.h: 오브젝트 소유, 부모·자식 변환, 순회와 충돌.
 - SceneActors.cpp: 캐릭터·표시·효과의 Actor 상태 동기화. Doc/ACTOR_SCENE_GRAPH.txt 참고.
 - ProceduralWorld.cpp/.h: 타일 월드, 청크 스트리밍과 탐색 기록.
@@ -16,7 +17,8 @@
 - Renderer.cpp/.h: 2.5D 장면, 한글 UI, 비, 블룸과 톤 매핑.
 
 조작
-WASD 이동 / E 상호작용 / 숫자 키 대화 선택 / Esc 메뉴 / P 후처리 비교.
+WASD 이동 / Shift 누른 채 달리기 / E 상호작용 / 숫자 키 대화 선택 / Esc 메뉴 / P 후처리 비교.
+NPC 외형 및 달리기 구현 범위: Doc/NPC_SPRITES.txt.
 집을 나가 의뢰소에서 의뢰를 받은 뒤 같은 도시의 공방에서 모듈을 확보하고
 의뢰를 준 픽서에게 돌아갑니다. 황색 표시는 목표 방향이며 장애물 우회 경로는 아닙니다.
 도시 남쪽 중앙 출구에서 월드로 이동합니다.

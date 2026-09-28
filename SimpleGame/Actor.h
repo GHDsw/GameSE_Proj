@@ -2,6 +2,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "NpcSprite.h"
 
 namespace Tutorial {
 struct Color { float r,g,b; };
@@ -43,6 +44,9 @@ public:
     Color color={1,1,1};
     float width=1,height=1,depth=1;
     int role=0;
+    NpcAppearance appearance;
+    bool spriteWalking=false;
+    float spritePhase=0;
     std::wstring text;
 private:
     std::string name_;

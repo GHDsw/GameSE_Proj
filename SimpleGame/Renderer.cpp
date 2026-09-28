@@ -111,24 +111,6 @@ void Rain() {
     }
     glPopAttrib();
 }
-void Citizen(int role) {
-    const bool robot=role==static_cast<int>(CitizenRole::Robot);
-    const bool soldier=role==static_cast<int>(CitizenRole::Soldier);
-    Color coat=robot?Color{.55f,.62f,.67f}:soldier?Color{.23f,.25f,.27f}:Color{.32f,.45f,.52f};
-    Cube(0,.85f,0,soldier?.65f:.5f,.65f,.35f,coat);
-    Cube(0,1.35f,0,.32f,.34f,.32f,robot?coat:Color{.62f,.45f,.34f});
-    for(int side=-1;side<=1;side+=2) {
-        Cube(side*.14f,.25f,0,.2f,.5f,.22f,coat);
-        Cube(side*.36f,.85f,0,.15f,.5f,.2f,coat);
-    }
-    if(robot) {
-        Cube(0,1.35f,.18f,.26f,.08f,.05f,Cyan,true);
-        Cube(0,1.64f,0,.06f,.25f,.06f,coat);
-    } else if(soldier) {
-        Cube(0,1.53f,0,.42f,.17f,.4f,coat);
-        Cube(.35f,.75f,.2f,.12f,.65f,.15f,{.07f,.08f,.09f});
-    }
-}
 void World() {
     glEnable(GL_DEPTH_TEST); glEnable(GL_LIGHTING); glEnable(GL_LIGHT0); glEnable(GL_LIGHT1);
     glEnable(GL_COLOR_MATERIAL); glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE); glEnable(GL_NORMALIZE);
@@ -154,7 +136,10 @@ void World() {
             (std::fabs(transform.x-cx)>drawReach+bounds || std::fabs(transform.z-cz)>drawReach+bounds)) return;
         glPushMatrix();
         glTranslatef(transform.x,transform.y,transform.z);
-        glRotatef(transform.yaw,0,1,0);
+        if(actor.kind==ActorKind::Citizen) {
+            // Cancel the quarter-view camera rotation: one flat screen-facing plane.
+            glRotatef(45,0,1,0); glRotatef(-38,1,0,0);
+        } else glRotatef(transform.yaw,0,1,0);
         glScalef(transform.scale,transform.scale,transform.scale);
         switch(actor.kind) {
         case ActorKind::Box:
@@ -172,7 +157,7 @@ void World() {
         case ActorKind::Person:
             Person(0,0,actor.color,actor.role==0,actor.role==2); break;
         case ActorKind::Citizen:
-            Citizen(actor.role); break;
+            DrawNpcSprite(actor,transform.yaw,clockTime); break;
         case ActorKind::Ring:
             Ring(0,0,actor.color,actor.width); break;
         case ActorKind::Label:
@@ -210,7 +195,7 @@ void HUD() {
     Rect(24,22,870,110,{.015f,.025f,.055f},.94f); Rect(24,22,4,110,Pink);
     Text(44,49,MapPath(),Pink);
     Text(44,82,Objective(),{.91f,.94f,1});
-    Text(44,114,L"WASD 이동   E 상호작용   1/2/3 선택   Esc 메뉴   P 후처리",{.5f,.62f,.7f});
+    Text(44,114,L"WASD 이동 / Shift 달리기   E 상호작용   1/2/3 선택   Esc 메뉴   P 후처리",{.5f,.62f,.7f});
     Rect(980,22,276,82,{.015f,.025f,.055f},.94f);
     Text(1000,50,L"소지금  "+std::to_wstring(credits),Gold);
     int seconds=int(elapsed); wchar_t time[80];

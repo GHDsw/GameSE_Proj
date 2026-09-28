@@ -286,14 +286,19 @@ std::vector<CityCitizen> CityPopulation() {
     // Pavement-only patrol segments: no routes cross generated building footprints.
     for(int i=0;i<24;++i) {
         unsigned h=Mix(city.site.seed+unsigned(i)*991);
-        float t=std::fmod(clockTime*ResidentSpeed+(h%140),140.f);
-        float position=t<70?-35+t:105-t;
-        float lane=i%3==0?-19.f:i%3==1?4.f:19.f;
+        const int district=i%4;
+        const float halfLength=district<2?35.f:17.f;
+        const float t=std::fmod(clockTime*ResidentSpeed+(h%140),halfLength*4);
+        const float position=t<halfLength*2?-halfLength+t:halfLength*3-t;
+        const float outerLane=(city.wealthyNorth?-43.f:43.f)*(district==0?1.f:-1.f);
         CitizenRole role=CitizenRole::Civilian;
         if(city.site.corporation==Corporation::Military && i%4!=0) role=CitizenRole::Soldier;
         if(city.site.corporation==Corporation::Electronics && i%4!=0) role=CitizenRole::Robot;
         if(city.site.corporation==Corporation::Logistics && i%3==0) role=CitizenRole::Robot;
-        people.push_back({i%2?position:lane,i%2?lane:position,i%2?(t<70?90.f:-90.f):(t<70?0.f:180.f),role});
+        if(district==2) role=CitizenRole::Soldier;
+        people.push_back({district<2?position:district==2?-3.f:3.f,
+            district<2?outerLane:position,
+            district<2?(t<halfLength*2?90.f:-90.f):(t<halfLength*2?0.f:180.f),role});
     }
     return people;
 }

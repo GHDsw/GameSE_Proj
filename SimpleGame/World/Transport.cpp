@@ -77,16 +77,40 @@ bool SamePosition(WorldPosition a, WorldPosition b)
 {
     return a.x == b.x && a.z == b.z;
 }
+
+TransportLink MakeLink(std::uint64_t seed, std::uint32_t version,
+    const CityAnchor& a, const CityAnchor& b)
+{
+    const CityAnchor& first = a.id < b.id ? a : b;
+    const CityAnchor& second = a.id < b.id ? b : a;
+    TransportLink link;
+    link.id = LinkId(seed, version, first.id, second.id);
+    link.settlementA = first.id;
+    link.settlementB = second.id;
+    link.roadClass = Classify(first, second);
+    link.hasFreightRail = FreightCandidate(first, second);
+    return link;
+}
 }
 
-bool TransportGenerator::TryGenerateNeighborhood(GridCoordinate center,
+bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     TransportNetwork& output) const
 {
     std::vector<CityAnchor> settlements;
+    if (!cities_.TryGenerateMacroRegion(center, settlements))
+        return false;
+    if (settlements.empty())
+    {
+        output = TransportNetwork{};
+        return true;
+    }
+    const std::vector<CityAnchor> ownedCities = settlements;
     for (std::int64_t dz = -1; dz <= 1; ++dz)
     {
         for (std::int64_t dx = -1; dx <= 1; ++dx)
         {
+            if (dx == 0 && dz == 0)
+                continue;
             GridCoordinate coordinate;
             if (!TryAdd(center.x, dx, coordinate.x)
                 || !TryAdd(center.z, dz, coordinate.z))
@@ -97,10 +121,98 @@ bool TransportGenerator::TryGenerateNeighborhood(GridCoordinate center,
             settlements.insert(settlements.end(), local.begin(), local.end());
         }
     }
-    return TryBuildNetwork(std::move(settlements), output);
+    TransportNetwork generated;
+    if (!TryBuildTopology(std::move(settlements), generated))
+        return false;
+    std::set<std::uint64_t> ownedIds;
+    for (const CityAnchor& city : generated.settlements)
+    {
+        const GridCoordinate owner = GridAt(city.position, kMacroRegionSize);
+        if (owner.x == center.x && owner.z == center.z)
+            ownedIds.insert(city.id);
+    }
+    generated.links.erase(std::remove_if(generated.links.begin(),
+        generated.links.end(), [&ownedIds](const TransportLink& link)
+        {
+            return ownedIds.count(link.settlementA) == 0
+                && ownedIds.count(link.settlementB) == 0;
+        }), generated.links.end());
+    std::set<std::uint64_t> linkIds;
+    for (const TransportLink& link : generated.links)
+        linkIds.insert(link.id);
+
+    // The 3x3 graph alone can connect local cities through links owned by
+    // neighboring regions. Keep a local MST so every region is self-connected.
+    TransportNetwork local;
+    if (!TryBuildTopology(ownedCities, local))
+        return false;
+    for (const TransportLink& link : local.links)
+    {
+        if (linkIds.insert(link.id).second)
+            generated.links.push_back(link);
+    }
+
+    // Exactly one side emits each adjacent macro-region gateway. Together
+    // these gates connect every 8-neighbor-connected occupied region cluster.
+    constexpr std::int64_t directions[4][2] = {
+        { 1, 0 }, { 0, 1 }, { 1, 1 }, { -1, 1 }
+    };
+    for (const auto& direction : directions)
+    {
+        GridCoordinate neighbor;
+        if (!TryAdd(center.x, direction[0], neighbor.x)
+            || !TryAdd(center.z, direction[1], neighbor.z))
+            continue;
+        const CityAnchor* bestA = nullptr;
+        const CityAnchor* bestB = nullptr;
+        double bestDistance = (std::numeric_limits<double>::infinity)();
+        for (const CityAnchor& a : ownedCities)
+        {
+            for (const CityAnchor& b : generated.settlements)
+            {
+                const GridCoordinate owner = GridAt(b.position, kMacroRegionSize);
+                if (owner.x != neighbor.x || owner.z != neighbor.z)
+                    continue;
+                const double distance = Distance(a.position, b.position);
+                if (distance < bestDistance
+                    || (distance == bestDistance && bestA
+                        && std::make_pair(a.id, b.id)
+                            < std::make_pair(bestA->id, bestB->id)))
+                {
+                    bestA = &a;
+                    bestB = &b;
+                    bestDistance = distance;
+                }
+            }
+        }
+        if (bestA)
+        {
+            TransportLink link = MakeLink(worldSeed_, version_, *bestA, *bestB);
+            if (linkIds.insert(link.id).second)
+                generated.links.push_back(std::move(link));
+        }
+    }
+    std::sort(generated.links.begin(), generated.links.end(),
+        [](const TransportLink& a, const TransportLink& b)
+        { return a.id < b.id; });
+    if (!TryMaterializeRoutes(generated))
+        return false;
+    output = std::move(generated);
+    return true;
 }
 
 bool TransportGenerator::TryBuildNetwork(std::vector<CityAnchor> settlements,
+    TransportNetwork& output) const
+{
+    TransportNetwork generated;
+    if (!TryBuildTopology(std::move(settlements), generated)
+        || !TryMaterializeRoutes(generated))
+        return false;
+    output = std::move(generated);
+    return true;
+}
+
+bool TransportGenerator::TryBuildTopology(std::vector<CityAnchor> settlements,
     TransportNetwork& output) const
 {
     if (parameters_.routeCellMeters <= 0 || parameters_.routeMarginCells < 0
@@ -183,21 +295,29 @@ bool TransportGenerator::TryBuildNetwork(std::vector<CityAnchor> settlements,
     {
         const CityAnchor& a = generated.settlements[edge.a];
         const CityAnchor& b = generated.settlements[edge.b];
-        TransportLink link;
-        link.id = LinkId(worldSeed_, version_, a.id, b.id);
-        link.settlementA = a.id;
-        link.settlementB = b.id;
-        link.roadClass = Classify(a, b);
-        link.hasFreightRail = FreightCandidate(a, b);
-        if (!TryRoute(a.position, b.position, link.route))
-            return false;
-        CollectCrossedChunks(link.route, link.crossedChunks);
-        generated.links.push_back(std::move(link));
+        generated.links.push_back(MakeLink(worldSeed_, version_, a, b));
     }
     std::sort(generated.links.begin(), generated.links.end(),
         [](const TransportLink& a, const TransportLink& b)
         { return a.id < b.id; });
     output = std::move(generated);
+    return true;
+}
+
+bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network) const
+{
+    std::map<std::uint64_t, WorldPosition> positions;
+    for (const CityAnchor& city : network.settlements)
+        positions[city.id] = city.position;
+    for (TransportLink& link : network.links)
+    {
+        const auto a = positions.find(link.settlementA);
+        const auto b = positions.find(link.settlementB);
+        if (a == positions.end() || b == positions.end()
+            || !TryRoute(a->second, b->second, link.route))
+            return false;
+        CollectCrossedChunks(link.route, link.crossedChunks);
+    }
     return true;
 }
 

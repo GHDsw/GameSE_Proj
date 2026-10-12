@@ -7,6 +7,9 @@
 
 namespace world
 {
+// Transport selection changed from camera-centered to macro-owned in v2.
+constexpr std::uint32_t kTransportGeneratorVersion = 2;
+
 enum class RoadClass : std::uint8_t
 {
     LocalRoad,
@@ -49,19 +52,23 @@ class TransportGenerator
 public:
     TransportGenerator(const TerrainGenerator& terrain,
         const CityGenerator& cities, std::uint64_t worldSeed = kWorldSeed,
-        std::uint32_t version = kGeneratorVersion,
+        std::uint32_t version = kTransportGeneratorVersion,
         TransportParameters parameters = {})
         : terrain_(terrain), cities_(cities), worldSeed_(worldSeed),
           version_(version), parameters_(parameters) {}
 
-    // A 3x3 macro-region window is connected as one graph. Overlapping
-    // windows share stable endpoint-based link IDs and identical routes.
-    bool TryGenerateNeighborhood(GridCoordinate center,
+    // Each macro region owns its local topology decision regardless of camera
+    // position. Links incident to its settlements may be shared with another
+    // macro region; stable IDs allow consumers to deduplicate them.
+    bool TryGenerateMacroRegion(GridCoordinate coordinate,
         TransportNetwork& output) const;
     bool TryBuildNetwork(std::vector<CityAnchor> settlements,
         TransportNetwork& output) const;
 
 private:
+    bool TryBuildTopology(std::vector<CityAnchor> settlements,
+        TransportNetwork& output) const;
+    bool TryMaterializeRoutes(TransportNetwork& network) const;
     bool TryRoute(WorldPosition a, WorldPosition b,
         std::vector<WorldPosition>& output) const;
     void CollectCrossedChunks(const std::vector<WorldPosition>& route,

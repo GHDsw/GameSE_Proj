@@ -49,6 +49,9 @@ cl /nologo /std:c++17 /EHsc /W4 Tests\TransportTests.cpp SimpleGame\World\Terrai
 
 At zoom levels `0.0625` and below, the terrain view overlays roads. Gray is a
 local road, amber is a highway, yellow is an interstate, and cyan is a
-corporate expressway. The current graph connects settlements in a 3x3
-macro-region window; continent-wide topology and streaming ownership remain
-future work.
+corporate expressway. Each macro region now generates the same incident road
+links regardless of camera position. Shared links use identical stable IDs,
+routes and chunk coverage; the debug view deduplicates them. Local minimum
+connections and nearest-city gateways connect all 8-neighbor-adjacent occupied
+macro regions. Sparse regions separated by empty macro regions still need a
+higher-level backbone before continent-wide connectivity can be guaranteed.

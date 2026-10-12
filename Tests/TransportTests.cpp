@@ -153,11 +153,122 @@ void TestTransport()
     Check(Fingerprint(untouched) == Fingerprint(network),
         "failed generation preserves prior output");
 }
+
+void TestMacroRegionOwnership()
+{
+    const world::TerrainGenerator terrain;
+    const world::CityGenerator cities(terrain);
+    const world::TransportGenerator generator(terrain, cities);
+    const std::vector<world::GridCoordinate> coordinates = {
+        { -1, -1 }, { 0, -1 }, { 1, -1 },
+        { -1, 0 }, { 0, 0 }, { 1, 0 },
+        { -1, 1 }, { 0, 1 }, { 1, 1 }
+    };
+    std::map<std::pair<std::int64_t, std::int64_t>, std::uint64_t> snapshots;
+    std::map<std::uint64_t, std::uint64_t> sharedLinks;
+    std::map<std::pair<std::int64_t, std::int64_t>, std::set<std::uint64_t>> owned;
+    std::map<std::uint64_t, std::pair<std::int64_t, std::int64_t>> ownersById;
+    std::set<std::pair<std::uint64_t, std::uint64_t>> edges;
+    for (world::GridCoordinate coordinate : coordinates)
+    {
+        world::TransportNetwork network;
+        Check(generator.TryGenerateMacroRegion(coordinate, network),
+            "owned macro-region transport generates");
+        snapshots[{ coordinate.x, coordinate.z }] = Fingerprint(network);
+        std::map<std::uint64_t, world::GridCoordinate> owners;
+        for (const world::CityAnchor& city : network.settlements)
+        {
+            const world::GridCoordinate owner = world::GridAt(city.position,
+                world::kMacroRegionSize);
+            owners[city.id] = owner;
+            ownersById[city.id] = { owner.x, owner.z };
+            if (owner.x == coordinate.x && owner.z == coordinate.z)
+                owned[{ coordinate.x, coordinate.z }].insert(city.id);
+        }
+        std::set<std::uint64_t> localIds;
+        for (const world::TransportLink& link : network.links)
+        {
+            const world::GridCoordinate a = owners[link.settlementA];
+            const world::GridCoordinate b = owners[link.settlementB];
+            Check((a.x == coordinate.x && a.z == coordinate.z)
+                || (b.x == coordinate.x && b.z == coordinate.z),
+                "macro region emits only incident links");
+            Check(localIds.insert(link.id).second,
+                "no duplicate link within a macro region");
+            edges.insert({ link.settlementA, link.settlementB });
+            world::TransportNetwork oneLink;
+            oneLink.links.push_back(link);
+            const std::uint64_t fingerprint = Fingerprint(oneLink);
+            const auto previous = sharedLinks.find(link.id);
+            if (previous != sharedLinks.end())
+                Check(previous->second == fingerprint,
+                    "shared border link has identical route and chunk coverage");
+            else
+                sharedLinks[link.id] = fingerprint;
+        }
+    }
+    for (const auto& region : owned)
+    {
+        if (region.second.empty())
+            continue;
+        std::set<std::uint64_t> reached;
+        std::vector<std::uint64_t> pending = { *region.second.begin() };
+        while (!pending.empty())
+        {
+            const std::uint64_t current = pending.back();
+            pending.pop_back();
+            if (!reached.insert(current).second)
+                continue;
+            for (const auto& edge : edges)
+            {
+                if (edge.first == current && region.second.count(edge.second))
+                    pending.push_back(edge.second);
+                if (edge.second == current && region.second.count(edge.first))
+                    pending.push_back(edge.first);
+            }
+        }
+        Check(reached.size() == region.second.size(),
+            "all cities within a macro region are connected");
+    }
+    for (std::size_t first = 0; first < coordinates.size(); ++first)
+    {
+        for (std::size_t second = first + 1; second < coordinates.size(); ++second)
+        {
+            const auto a = std::make_pair(coordinates[first].x,
+                coordinates[first].z);
+            const auto b = std::make_pair(coordinates[second].x,
+                coordinates[second].z);
+            if (std::max(a.first, b.first) - std::min(a.first, b.first) > 1
+                || std::max(a.second, b.second) - std::min(a.second, b.second) > 1
+                || owned[a].empty() || owned[b].empty())
+                continue;
+            bool connected = false;
+            for (const auto& edge : edges)
+            {
+                const auto ownerA = ownersById[edge.first];
+                const auto ownerB = ownersById[edge.second];
+                if ((ownerA == a && ownerB == b)
+                    || (ownerA == b && ownerB == a))
+                    connected = true;
+            }
+            Check(connected, "adjacent occupied macro regions have a gateway");
+        }
+    }
+    for (auto region = coordinates.rbegin(); region != coordinates.rend(); ++region)
+    {
+        world::TransportNetwork network;
+        Check(generator.TryGenerateMacroRegion(*region, network),
+            "reverse-order macro transport generates");
+        Check(snapshots[{ region->x, region->z }] == Fingerprint(network),
+            "macro transport is independent of camera visit order");
+    }
+}
 }
 
 int main()
 {
     TestTransport();
+    TestMacroRegionOwnership();
     if (failures == 0)
         std::cout << "Transport tests passed.\n";
     return failures == 0 ? 0 : 1;

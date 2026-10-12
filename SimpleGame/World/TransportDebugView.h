@@ -1,5 +1,8 @@
 #pragma once
 
+#include <map>
+#include <utility>
+
 #include "Transport.h"
 #include "../Renderer.h"
 
@@ -12,8 +15,6 @@ public:
         WorldPosition focus, float pixelsPerMeter);
 
 private:
-    bool cached_ = false;
-    GridCoordinate cachedCenter_;
-    TransportNetwork network_;
+    std::map<std::pair<std::int64_t, std::int64_t>, TransportNetwork> regions_;
 };
 }

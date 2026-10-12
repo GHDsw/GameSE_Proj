@@ -169,6 +169,8 @@
     <ClInclude Include="World\ViewProjection.h" />
     <ClInclude Include="World\Terrain.h" />
     <ClInclude Include="World\TerrainDebugView.h" />
+    <ClInclude Include="World\CityPlacement.h" />
+    <ClInclude Include="World\CityDebugView.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Renderer.cpp" />
@@ -177,6 +179,12 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="World\TerrainDebugView.cpp" />
+    <ClCompile Include="World\CityPlacement.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="World\CityDebugView.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="SimpleGame.cpp" />
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

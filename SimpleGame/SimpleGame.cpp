@@ -22,6 +22,7 @@ but WITHOUT ANY WARRANTY.
 #include "Dependencies/freeglut.h"
 #include "Renderer.h"
 #include "Scene/SceneGraph.h"
+#include "World/CityDebugView.h"
 #include "World/WorldSeed.h"
 #include "World/TerrainDebugView.h"
 
@@ -34,7 +35,9 @@ SceneGraph gScene;
 Actor* gPlayer = nullptr;
 world::FloatingOrigin gOrigin;
 world::TerrainGenerator gTerrain;
+world::CityGenerator gCities(gTerrain);
 world::TerrainDebugView gTerrainView;
+world::CityDebugView gCityView;
 world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
 float gPixelsPerMeter = 4.0f;
 
@@ -64,6 +67,7 @@ const wchar_t* ViewName(world::TerrainViewMode mode)
     case world::TerrainViewMode::Resources: return L"자원";
     case world::TerrainViewMode::Hazard: return L"위험도";
     case world::TerrainViewMode::HumanEnvironment: return L"인간 환경";
+    case world::TerrainViewMode::CityScore: return L"도시 입지";
     }
     return L"알 수 없음";
 }
@@ -79,11 +83,25 @@ void UpdateDebugTitle()
     const world::TerrainSample terrain = gTerrain.Sample(position);
     std::wostringstream title;
     title << std::fixed << std::setprecision(2);
-    title << L"지형 " << ViewName(gViewMode)
-        << L" | " << BiomeName(terrain.biome)
-        << L" | 높이 " << terrain.elevationMeters << L"m"
-        << L" | 습도 " << terrain.moisture
-        << L" | 대지역 " << address.macroRegion.x << L"," << address.macroRegion.z
+    if (gViewMode == world::TerrainViewMode::CityScore)
+    {
+        const world::CityScore score = gCities.EvaluateSite(position);
+        title << L"도시 입지 " << score.total
+            << L" | 평탄 " << score.flatness
+            << L" | 물 " << score.waterAccess
+            << L" | 자원 " << score.resourceAccess
+            << L" | 교통 " << score.transportPotential
+            << L" | 산악 " << score.mountainPenalty
+            << L" | 위험 " << score.hazardPenalty;
+    }
+    else
+    {
+        title << L"지형 " << ViewName(gViewMode)
+            << L" | " << BiomeName(terrain.biome)
+            << L" | 높이 " << terrain.elevationMeters << L"m"
+            << L" | 습도 " << terrain.moisture;
+    }
+    title << L" | 대지역 " << address.macroRegion.x << L"," << address.macroRegion.z
         << L" | 위치 " << position.x << L"," << position.z
         << L" | 청크 " << address.chunk.x << L"," << address.chunk.z
         << L" | 섹터 " << address.sector.x << L"," << address.sector.z
@@ -117,7 +135,9 @@ void RenderScene()
     if (gRenderer && gRenderer->IsInitialized() && gPlayer)
     {
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
-            gPixelsPerMeter, kWindowSize, gViewMode);
+            gPixelsPerMeter, kWindowSize, gViewMode, &gCities);
+        gCityView.Render(*gRenderer, gCities, gPlayer->Position(),
+            gPixelsPerMeter);
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
     }
     glutSwapBuffers();
@@ -138,7 +158,7 @@ void KeyInput(unsigned char key, int, int)
         gPixelsPerMeter = (std::min)(4.0f, gPixelsPerMeter * 2.0f);
     else if (key == '-' || key == '_')
         gPixelsPerMeter = (std::max)(0.0078125f, gPixelsPerMeter * 0.5f);
-    else if (key >= '1' && key <= '7')
+    else if (key >= '1' && key <= '8')
         gViewMode = static_cast<world::TerrainViewMode>(key - '1');
     else
     {

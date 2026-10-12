@@ -45,6 +45,12 @@
     <ClInclude Include="World\TerrainDebugView.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="World\CityPlacement.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="World\CityDebugView.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
     <ClInclude Include="targetver.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
@@ -69,6 +75,12 @@
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="World\TerrainDebugView.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="World\CityPlacement.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="World\CityDebugView.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
   </ItemGroup>

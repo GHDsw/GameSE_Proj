@@ -5,6 +5,8 @@
 
 namespace world
 {
+class CityGenerator;
+
 enum class TerrainViewMode
 {
     Biome,
@@ -13,7 +15,8 @@ enum class TerrainViewMode
     Temperature,
     Resources,
     Hazard,
-    HumanEnvironment
+    HumanEnvironment,
+    CityScore
 };
 
 class TerrainDebugView
@@ -21,6 +24,6 @@ class TerrainDebugView
 public:
     void Render(Renderer& renderer, const TerrainGenerator& terrain,
         WorldPosition focus, float pixelsPerMeter, int viewportSize,
-        TerrainViewMode mode) const;
+        TerrainViewMode mode, const CityGenerator* cities = nullptr) const;
 };
 }

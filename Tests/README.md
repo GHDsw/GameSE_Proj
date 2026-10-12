@@ -25,3 +25,16 @@ The game prototype uses `1`–`7` for biome, elevation, moisture, temperature,
 resources, hazard and human-environment views. `+`/`-` zoom, WASD moves in screen directions, Shift moves faster, and
 Page Up/Page Down jumps one macro-region diagonally. Thin pale lines mark macro
 boundaries when zoomed out. These are debug views, not final world art.
+
+For Phase 3 settlement placement, border ownership, spacing and reproducibility:
+
+```powershell
+cl /nologo /std:c++17 /EHsc /W4 Tests\CityPlacementTests.cpp SimpleGame\World\Terrain.cpp SimpleGame\World\CityPlacement.cpp /Fe:CityPlacementTests.exe
+.\CityPlacementTests.exe
+```
+
+Press `8` for the CityScore heatmap. Red markers are cities and larger urban
+settlements; yellow markers are smaller towns, villages and outposts. The
+window title shows the site's flatness, water access, resource access,
+transport potential and hazard penalties. Road-network centrality is not
+available until Phase 4.

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "TerrainDebugView.h"
+#include "CityPlacement.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -123,13 +124,15 @@ void DrawMacroBoundary(Renderer& renderer, WorldPosition focus,
 
 void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrain,
     WorldPosition focus, float pixelsPerMeter, int viewportSize,
-    TerrainViewMode mode) const
+    TerrainViewMode mode, const CityGenerator* cities) const
 {
     std::int64_t tileSize = 128;
     while (tileSize > 32 && tileSize * pixelsPerMeter > 64.0f)
         tileSize /= 2;
     while (tileSize < 16384 && tileSize * pixelsPerMeter < 20.0f)
         tileSize *= 2;
+    if (mode == TerrainViewMode::CityScore)
+        tileSize = (std::max)(tileSize, std::int64_t{ 2048 });
 
     const GridCoordinate tile = GridAt(focus, tileSize);
     const std::int64_t offsetX = FloorMod(focus.x, tileSize);
@@ -148,12 +151,22 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
                 || !TryAdd(focus.z, localZ + tileSize / 2, position.z))
                 continue;
 
-            const TerrainSample sample = terrain.Sample(position);
+            Color color;
+            if (mode == TerrainViewMode::CityScore && cities)
+            {
+                const CityScore site = cities->EvaluateSite(position);
+                color = site.viable
+                    ? Color{ 0.62f * (1.0f - site.total),
+                        0.10f + 0.75f * site.total, 0.12f }
+                    : Color{ 0.08f, 0.09f, 0.12f };
+            }
+            else
+                color = SampleColor(terrain.Sample(position), mode);
             DrawGroundQuad(renderer, static_cast<float>(localX),
                 static_cast<float>(localZ),
                 static_cast<float>(localX + tileSize),
                 static_cast<float>(localZ + tileSize),
-                pixelsPerMeter, SampleColor(sample, mode));
+                pixelsPerMeter, color);
         }
     }
     DrawMacroBoundary(renderer, focus, pixelsPerMeter);

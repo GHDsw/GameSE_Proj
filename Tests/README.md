@@ -2,7 +2,8 @@
 
 `WorldCoreTests.cpp` is a standalone C++17 console test, separate from the OpenGL project.
 It checks all four coordinate levels at positive and negative edges and corners,
-`int64` limits, floating-origin conversion, derived seeds, stable IDs, and generation order.
+`int64` limits, floating-origin conversion, derived seeds, stable IDs, generation order,
+and fixed quarter-view projection.
 
 From a Visual Studio Developer PowerShell in the repository root:
 

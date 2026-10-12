@@ -41,7 +41,7 @@ void UpdateDebugTitle()
     const world::Address address = world::AddressAt(position);
     const world::WorldPosition anchor = gOrigin.Anchor();
     std::wostringstream title;
-    title << L"월드 좌표 실험 | 위치 " << position.x << L"," << position.z
+    title << L"쿼터뷰 월드 좌표 실험 | 위치 " << position.x << L"," << position.z
         << L" | 청크 " << address.chunk.x << L"," << address.chunk.z
         << L" | 섹터 " << address.sector.x << L"," << address.sector.z
         << L" | 지역 " << address.region.x << L"," << address.region.z
@@ -61,9 +61,7 @@ void DrawCoordinateGrid()
     const world::GridCoordinate center = world::GridAt(player, world::kChunkSize);
     const float offsetX = static_cast<float>(world::FloorMod(player.x, world::kChunkSize));
     const float offsetZ = static_cast<float>(world::FloorMod(player.z, world::kChunkSize));
-    const float cellSize = static_cast<float>(world::kChunkSize) * kPixelsPerMeter;
-
-    // This grid visualizes coordinates; it is not generated terrain or a world object.
+    // The diamond grid is a coordinate diagnostic, not generated terrain.
     for (std::int64_t dz = -2; dz <= 2; ++dz)
     {
         for (std::int64_t dx = -2; dx <= 2; ++dx)
@@ -76,11 +74,19 @@ void DrawCoordinateGrid()
             const std::uint64_t key = world::DeriveSeed(world::kWorldSeed,
                 world::SeedCategory::Debug, coordinate);
             const float tint = static_cast<float>(key % 5) * 0.012f;
-            const float x = (static_cast<float>(dx * world::kChunkSize)
-                + world::kChunkSize / 2.0f - offsetX) * kPixelsPerMeter;
-            const float z = (static_cast<float>(dz * world::kChunkSize)
-                + world::kChunkSize / 2.0f - offsetZ) * kPixelsPerMeter;
-            gRenderer->DrawSolidRect(x, z, 0.0f, cellSize - 2.0f,
+            const float x0 = static_cast<float>(dx * world::kChunkSize)
+                - offsetX + 0.25f;
+            const float z0 = static_cast<float>(dz * world::kChunkSize)
+                - offsetZ + 0.25f;
+            const float x1 = x0 + static_cast<float>(world::kChunkSize) - 0.5f;
+            const float z1 = z0 + static_cast<float>(world::kChunkSize) - 0.5f;
+            const world::ScreenPoint corners[4] = {
+                world::ProjectGround(x0, z0, kPixelsPerMeter),
+                world::ProjectGround(x1, z0, kPixelsPerMeter),
+                world::ProjectGround(x1, z1, kPixelsPerMeter),
+                world::ProjectGround(x0, z1, kPixelsPerMeter)
+            };
+            gRenderer->DrawSolidQuad(corners,
                 0.055f + tint, 0.065f + tint, 0.095f + tint, 1.0f);
         }
     }
@@ -114,10 +120,10 @@ void KeyInput(unsigned char key, int, int)
     std::int64_t dz = 0;
     switch (key)
     {
-    case 'a': case 'A': dx = -step; break;
-    case 'd': case 'D': dx = step; break;
-    case 'w': case 'W': dz = step; break;
-    case 's': case 'S': dz = -step; break;
+    case 'a': case 'A': dx = -step; dz = step; break;
+    case 'd': case 'D': dx = step; dz = -step; break;
+    case 'w': case 'W': dx = step; dz = step; break;
+    case 's': case 'S': dx = -step; dz = -step; break;
     default: return;
     }
 
@@ -139,7 +145,7 @@ int main(int argc, char** argv)
     glutInitContextProfile(GLUT_COMPATIBILITY_PROFILE);
     glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowSize(kWindowSize, kWindowSize);
-    glutCreateWindow("World Coordinates");
+    glutCreateWindow("Quarter-view World Coordinates");
 
     if (glewInit() != GLEW_OK)
     {

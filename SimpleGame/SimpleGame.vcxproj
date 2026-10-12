@@ -162,9 +162,11 @@
     <ClInclude Include="targetver.h" />
     <ClInclude Include="World\WorldCoordinates.h" />
     <ClInclude Include="World\WorldSeed.h" />
+    <ClInclude Include="World\ViewProjection.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Renderer.cpp" />
+    <ClCompile Include="RendererQuad.cpp" />
     <ClCompile Include="SimpleGame.cpp" />
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

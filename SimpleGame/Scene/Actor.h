@@ -22,9 +22,12 @@ public:
     void SetPosition(world::WorldPosition position) { position_ = position; }
     float Size() const { return size_; }
     ActorColor Color() const { return color_; }
+    float Elevation() const { return elevation_; }
+    void SetElevation(float elevation) { elevation_ = elevation; }
 
 private:
     world::WorldPosition position_;
     float size_;
     ActorColor color_;
+    float elevation_ = 0.0f;
 };

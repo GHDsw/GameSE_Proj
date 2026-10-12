@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <cmath>
 #include <iostream>
 #include <initializer_list>
 #include <limits>
@@ -6,6 +7,7 @@
 #include <vector>
 
 #include "../SimpleGame/World/WorldSeed.h"
+#include "../SimpleGame/World/ViewProjection.h"
 
 namespace
 {
@@ -135,6 +137,33 @@ void TestDeterminism()
         coordinate, 3) != world::StableId(world::kWorldSeed,
         world::SeedCategory::CitySiting, coordinate, 4), "feature key changes stable ID");
 }
+
+void TestQuarterView()
+{
+    const world::ScreenPoint center = world::ProjectGround(0.0f, 0.0f, 4.0f);
+    Check(center.x == 0.0f && center.y == 0.0f, "camera focus projects to center");
+
+    const world::ScreenPoint right = world::ProjectGround(1.0f, -1.0f, 4.0f);
+    const world::ScreenPoint up = world::ProjectGround(1.0f, 1.0f, 4.0f);
+    Check(right.x > 0.0f && right.y == 0.0f, "right input projects right");
+    Check(up.x == 0.0f && up.y > 0.0f, "up input projects up");
+    const world::ScreenPoint elevated = world::ProjectElevated(0.0f, 0.0f, 5.0f, 4.0f);
+    Check(elevated.x == 0.0f && elevated.y == 20.0f,
+        "height is projected vertically without changing ground coordinates");
+
+    for (world::GroundOffset ground : {
+        world::GroundOffset{ 123.0f, -45.0f },
+        world::GroundOffset{ -128.0f, -128.0f },
+        world::GroundOffset{ 0.0f, 327.0f } })
+    {
+        const world::ScreenPoint screen = world::ProjectGround(
+            ground.x, ground.z, 4.0f);
+        const world::GroundOffset restored = world::UnprojectGround(screen, 4.0f);
+        Check(std::fabs(restored.x - ground.x) < 0.001f
+            && std::fabs(restored.z - ground.z) < 0.001f,
+            "quarter-view projection round-trips ground coordinates");
+    }
+}
 }
 
 int main()
@@ -142,6 +171,7 @@ int main()
     TestCoordinates();
     TestFloatingOrigin();
     TestDeterminism();
+    TestQuarterView();
     if (failures == 0)
         std::cout << "World core tests passed.\n";
     return failures == 0 ? 0 : 1;

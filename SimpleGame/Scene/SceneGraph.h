@@ -6,6 +6,7 @@
 
 #include "Actor.h"
 #include "../Renderer.h"
+#include "../World/ViewProjection.h"
 
 class SceneNode
 {
@@ -32,8 +33,9 @@ public:
                 && origin.TryToLocal(camera, cameraX, cameraZ))
             {
                 const ActorColor color = actor_->Color();
-                renderer.DrawSolidRect((x - cameraX) * pixelsPerMeter,
-                    (z - cameraZ) * pixelsPerMeter, 0.0f, actor_->Size(),
+                const world::ScreenPoint point = world::ProjectElevated(
+                    x - cameraX, z - cameraZ, actor_->Elevation(), pixelsPerMeter);
+                renderer.DrawSolidRect(point.x, point.y, 0.0f, actor_->Size(),
                     color.red, color.green, color.blue, color.alpha);
             }
         }

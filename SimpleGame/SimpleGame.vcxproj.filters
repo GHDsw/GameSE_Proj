@@ -51,6 +51,12 @@
     <ClInclude Include="World\CityDebugView.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="World\Transport.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="World\TransportDebugView.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
     <ClInclude Include="targetver.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
@@ -81,6 +87,12 @@
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="World\CityDebugView.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="World\Transport.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="World\TransportDebugView.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
   </ItemGroup>

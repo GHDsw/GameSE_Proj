@@ -1,0 +1,379 @@
+#include "Transport.h"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <map>
+#include <queue>
+#include <set>
+#include <tuple>
+#include <utility>
+
+namespace world
+{
+namespace
+{
+struct CandidateEdge
+{
+    std::size_t a = 0;
+    std::size_t b = 0;
+    double distance = 0.0;
+    double value = 0.0;
+};
+
+double Distance(WorldPosition a, WorldPosition b)
+{
+    return std::hypot(static_cast<double>(a.x) - static_cast<double>(b.x),
+        static_cast<double>(a.z) - static_cast<double>(b.z));
+}
+
+std::size_t Root(std::vector<std::size_t>& parents, std::size_t index)
+{
+    while (parents[index] != index)
+    {
+        parents[index] = parents[parents[index]];
+        index = parents[index];
+    }
+    return index;
+}
+
+RoadClass Classify(const CityAnchor& a, const CityAnchor& b)
+{
+    if (a.type >= SettlementType::MajorCity
+        && b.type >= SettlementType::MajorCity)
+        return a.profile.corporateControl > 0.75f
+            && b.profile.corporateControl > 0.75f
+            ? RoadClass::CorporateExpressway : RoadClass::Interstate;
+    if (a.type >= SettlementType::Town && b.type >= SettlementType::Town)
+        return RoadClass::Highway;
+    return RoadClass::LocalRoad;
+}
+
+bool FreightCandidate(const CityAnchor& a, const CityAnchor& b)
+{
+    const bool source = a.profile.primaryIndustry == IndustryType::Extraction
+        || a.profile.primaryIndustry == IndustryType::Manufacturing;
+    const bool destination = b.profile.primaryIndustry == IndustryType::Logistics
+        || b.profile.primaryIndustry == IndustryType::Manufacturing;
+    const bool reverseSource = b.profile.primaryIndustry == IndustryType::Extraction
+        || b.profile.primaryIndustry == IndustryType::Manufacturing;
+    const bool reverseDestination = a.profile.primaryIndustry == IndustryType::Logistics
+        || a.profile.primaryIndustry == IndustryType::Manufacturing;
+    return (source && destination) || (reverseSource && reverseDestination);
+}
+
+std::uint64_t LinkId(std::uint64_t seed, std::uint32_t version,
+    std::uint64_t a, std::uint64_t b)
+{
+    const std::uint64_t first = (std::min)(a, b);
+    const std::uint64_t second = (std::max)(a, b);
+    return Mix64(Mix64(seed ^ static_cast<std::uint64_t>(version)
+        ^ static_cast<std::uint64_t>(SeedCategory::Transport))
+        ^ Mix64(first) ^ Mix64(second));
+}
+
+bool SamePosition(WorldPosition a, WorldPosition b)
+{
+    return a.x == b.x && a.z == b.z;
+}
+}
+
+bool TransportGenerator::TryGenerateNeighborhood(GridCoordinate center,
+    TransportNetwork& output) const
+{
+    std::vector<CityAnchor> settlements;
+    for (std::int64_t dz = -1; dz <= 1; ++dz)
+    {
+        for (std::int64_t dx = -1; dx <= 1; ++dx)
+        {
+            GridCoordinate coordinate;
+            if (!TryAdd(center.x, dx, coordinate.x)
+                || !TryAdd(center.z, dz, coordinate.z))
+                return false;
+            std::vector<CityAnchor> local;
+            if (!cities_.TryGenerateMacroRegion(coordinate, local))
+                return false;
+            settlements.insert(settlements.end(), local.begin(), local.end());
+        }
+    }
+    return TryBuildNetwork(std::move(settlements), output);
+}
+
+bool TransportGenerator::TryBuildNetwork(std::vector<CityAnchor> settlements,
+    TransportNetwork& output) const
+{
+    if (parameters_.routeCellMeters <= 0 || parameters_.routeMarginCells < 0
+        || parameters_.maximumRouteSideCells <= 0)
+        return false;
+    std::sort(settlements.begin(), settlements.end(),
+        [](const CityAnchor& a, const CityAnchor& b) { return a.id < b.id; });
+    if (std::adjacent_find(settlements.begin(), settlements.end(),
+        [](const CityAnchor& a, const CityAnchor& b) { return a.id == b.id; })
+        != settlements.end())
+        return false;
+
+    std::vector<CandidateEdge> candidates;
+    for (std::size_t a = 0; a < settlements.size(); ++a)
+    {
+        for (std::size_t b = a + 1; b < settlements.size(); ++b)
+        {
+            const double distance = Distance(settlements[a].position,
+                settlements[b].position);
+            if (distance == 0.0)
+                return false;
+            const double population = settlements[a].populationPotential
+                + settlements[b].populationPotential;
+            const double resourceComplement = std::fabs(
+                settlements[a].site.resourceAccess
+                - settlements[b].site.resourceAccess);
+            const double industryBonus = FreightCandidate(settlements[a],
+                settlements[b]) ? 0.35 : 0.0;
+            candidates.push_back({ a, b, distance,
+                population + resourceComplement + industryBonus });
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(),
+        [](const CandidateEdge& a, const CandidateEdge& b)
+        {
+            if (a.distance != b.distance)
+                return a.distance < b.distance;
+            if (a.a != b.a)
+                return a.a < b.a;
+            return a.b < b.b;
+        });
+
+    std::vector<std::size_t> parents(settlements.size());
+    for (std::size_t i = 0; i < parents.size(); ++i)
+        parents[i] = i;
+    std::vector<CandidateEdge> selected;
+    std::set<std::pair<std::size_t, std::size_t>> selectedPairs;
+    for (const CandidateEdge& edge : candidates)
+    {
+        const std::size_t a = Root(parents, edge.a);
+        const std::size_t b = Root(parents, edge.b);
+        if (a != b)
+        {
+            parents[b] = a;
+            selected.push_back(edge);
+            selectedPairs.insert({ edge.a, edge.b });
+        }
+    }
+    std::vector<int> degree(settlements.size(), 0);
+    for (const CandidateEdge& edge : selected)
+    {
+        ++degree[edge.a];
+        ++degree[edge.b];
+    }
+    for (const CandidateEdge& edge : candidates)
+    {
+        if (selectedPairs.count({ edge.a, edge.b }) != 0
+            || edge.distance > parameters_.economicLinkMaximumDistanceMeters
+            || edge.value < parameters_.economicLinkMinimumValue
+            || degree[edge.a] >= 3 || degree[edge.b] >= 3)
+            continue;
+        selected.push_back(edge);
+        ++degree[edge.a];
+        ++degree[edge.b];
+    }
+
+    TransportNetwork generated;
+    generated.settlements = std::move(settlements);
+    for (const CandidateEdge& edge : selected)
+    {
+        const CityAnchor& a = generated.settlements[edge.a];
+        const CityAnchor& b = generated.settlements[edge.b];
+        TransportLink link;
+        link.id = LinkId(worldSeed_, version_, a.id, b.id);
+        link.settlementA = a.id;
+        link.settlementB = b.id;
+        link.roadClass = Classify(a, b);
+        link.hasFreightRail = FreightCandidate(a, b);
+        if (!TryRoute(a.position, b.position, link.route))
+            return false;
+        CollectCrossedChunks(link.route, link.crossedChunks);
+        generated.links.push_back(std::move(link));
+    }
+    std::sort(generated.links.begin(), generated.links.end(),
+        [](const TransportLink& a, const TransportLink& b)
+        { return a.id < b.id; });
+    output = std::move(generated);
+    return true;
+}
+
+bool TransportGenerator::TryRoute(WorldPosition a, WorldPosition b,
+    std::vector<WorldPosition>& output) const
+{
+    const std::int64_t spacing = parameters_.routeCellMeters;
+    const GridCoordinate start = GridAt(a, spacing);
+    const GridCoordinate goal = GridAt(b, spacing);
+    const std::int64_t minX = (std::min)(start.x, goal.x)
+        - parameters_.routeMarginCells;
+    const std::int64_t minZ = (std::min)(start.z, goal.z)
+        - parameters_.routeMarginCells;
+    const std::int64_t width64 = (std::max)(start.x, goal.x) - minX
+        + parameters_.routeMarginCells + 1;
+    const std::int64_t height64 = (std::max)(start.z, goal.z) - minZ
+        + parameters_.routeMarginCells + 1;
+    if (width64 > parameters_.maximumRouteSideCells
+        || height64 > parameters_.maximumRouteSideCells)
+        return false;
+    const int width = static_cast<int>(width64);
+    const int height = static_cast<int>(height64);
+    const int startIndex = static_cast<int>((start.z - minZ) * width + start.x - minX);
+    const int goalIndex = static_cast<int>((goal.z - minZ) * width + goal.x - minX);
+    const int count = width * height;
+    const double infinity = (std::numeric_limits<double>::infinity)();
+    std::vector<double> costs(count, infinity);
+    std::vector<int> previous(count, -1);
+    std::vector<TerrainSample> terrainCache(count);
+    std::vector<std::uint8_t> sampled(count, 0);
+    const auto sampleAt = [&](int index) -> const TerrainSample&
+    {
+        if (!sampled[index])
+        {
+            const int x = index % width;
+            const int z = index / width;
+            terrainCache[index] = terrain_.Sample({
+                (minX + x) * spacing + spacing / 2,
+                (minZ + z) * spacing + spacing / 2 });
+            sampled[index] = 1;
+        }
+        return terrainCache[index];
+    };
+    const auto heuristic = [&](int index)
+    {
+        const int x = index % width;
+        const int z = index / width;
+        return std::hypot(static_cast<double>(x - (goalIndex % width)),
+            static_cast<double>(z - (goalIndex / width)));
+    };
+    using QueueItem = std::tuple<double, double, int>;
+    std::priority_queue<QueueItem, std::vector<QueueItem>,
+        std::greater<QueueItem>> open;
+    costs[startIndex] = 0.0;
+    open.push({ heuristic(startIndex), 0.0, startIndex });
+
+    constexpr int offsets[8][2] = {
+        { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
+        { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 }
+    };
+    while (!open.empty())
+    {
+        const QueueItem current = open.top();
+        open.pop();
+        const int index = std::get<2>(current);
+        if (std::get<1>(current) > costs[index])
+            continue;
+        if (index == goalIndex)
+            break;
+        const int x = index % width;
+        const int z = index / width;
+        const TerrainSample& fromTerrain = sampleAt(index);
+        for (const auto& offset : offsets)
+        {
+            const int nx = x + offset[0];
+            const int nz = z + offset[1];
+            if (nx < 0 || nx >= width || nz < 0 || nz >= height)
+                continue;
+            const int neighbor = nz * width + nx;
+            const TerrainSample& terrain = sampleAt(neighbor);
+            const double slope = std::fabs(terrain.elevationMeters
+                - fromTerrain.elevationMeters) / spacing;
+            const double penalty = 1.0
+                + parameters_.slopePenalty * slope
+                + (terrain.ocean || terrain.river
+                    ? parameters_.waterPenalty : 0.0)
+                + (terrain.biome == BiomeType::Mountain
+                    ? parameters_.mountainPenalty : 0.0);
+            const double distance = offset[0] != 0 && offset[1] != 0
+                ? 1.4142135623730951 : 1.0;
+            const double nextCost = costs[index] + distance * penalty;
+            if (nextCost < costs[neighbor])
+            {
+                costs[neighbor] = nextCost;
+                previous[neighbor] = index;
+                open.push({ nextCost + heuristic(neighbor),
+                    nextCost, neighbor });
+            }
+        }
+    }
+    if (!std::isfinite(costs[goalIndex]))
+        return false;
+    std::vector<WorldPosition> reversed;
+    for (int index = goalIndex; index != startIndex; index = previous[index])
+    {
+        const int x = index % width;
+        const int z = index / width;
+        reversed.push_back({ (minX + x) * spacing + spacing / 2,
+            (minZ + z) * spacing + spacing / 2 });
+    }
+    reversed.push_back({ start.x * spacing + spacing / 2,
+        start.z * spacing + spacing / 2 });
+    std::reverse(reversed.begin(), reversed.end());
+    std::vector<WorldPosition> route;
+    route.push_back(a);
+    for (WorldPosition waypoint : reversed)
+    {
+        if (!SamePosition(route.back(), waypoint))
+            route.push_back(waypoint);
+    }
+    if (!SamePosition(route.back(), b))
+        route.push_back(b);
+    output = std::move(route);
+    return true;
+}
+
+void TransportGenerator::CollectCrossedChunks(
+    const std::vector<WorldPosition>& route,
+    std::vector<GridCoordinate>& output) const
+{
+    std::set<std::pair<std::int64_t, std::int64_t>> visited;
+    const auto add = [&visited, &output](GridCoordinate chunk)
+    {
+        if (visited.insert({ chunk.x, chunk.z }).second)
+            output.push_back(chunk);
+    };
+    for (std::size_t i = 1; i < route.size(); ++i)
+    {
+        const WorldPosition a = route[i - 1];
+        const WorldPosition b = route[i];
+        const double dx = static_cast<double>(b.x) - a.x;
+        const double dz = static_cast<double>(b.z) - a.z;
+        GridCoordinate current = GridAt(a, kChunkSize);
+        const GridCoordinate target = GridAt(b, kChunkSize);
+        add(current);
+        const int stepX = dx > 0.0 ? 1 : (dx < 0.0 ? -1 : 0);
+        const int stepZ = dz > 0.0 ? 1 : (dz < 0.0 ? -1 : 0);
+        const double infinity = (std::numeric_limits<double>::infinity)();
+        double nextX = stepX == 0 ? infinity
+            : ((current.x + (stepX > 0 ? 1 : 0)) * kChunkSize
+                - static_cast<double>(a.x)) / dx;
+        double nextZ = stepZ == 0 ? infinity
+            : ((current.z + (stepZ > 0 ? 1 : 0)) * kChunkSize
+                - static_cast<double>(a.z)) / dz;
+        const double incrementX = stepX == 0 ? infinity
+            : static_cast<double>(kChunkSize) / std::fabs(dx);
+        const double incrementZ = stepZ == 0 ? infinity
+            : static_cast<double>(kChunkSize) / std::fabs(dz);
+        while (current.x != target.x || current.z != target.z)
+        {
+            const double crossingX = current.x == target.x ? infinity : nextX;
+            const double crossingZ = current.z == target.z ? infinity : nextZ;
+            const bool moveX = crossingX <= crossingZ;
+            const bool moveZ = crossingZ <= crossingX;
+            if (moveX)
+            {
+                current.x += stepX;
+                nextX += incrementX;
+            }
+            if (moveZ)
+            {
+                current.z += stepZ;
+                nextZ += incrementZ;
+            }
+            add(current);
+        }
+    }
+}
+}

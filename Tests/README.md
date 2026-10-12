@@ -38,3 +38,17 @@ settlements; yellow markers are smaller towns, villages and outposts. The
 window title shows the site's flatness, water access, resource access,
 transport potential and hazard penalties. Road-network centrality is not
 available until Phase 4.
+
+For the Phase 4 transport graph, terrain-aware routes, deterministic IDs and
+chunk coverage:
+
+```powershell
+cl /nologo /std:c++17 /EHsc /W4 Tests\TransportTests.cpp SimpleGame\World\Terrain.cpp SimpleGame\World\CityPlacement.cpp SimpleGame\World\Transport.cpp /Fe:TransportTests.exe
+.\TransportTests.exe
+```
+
+At zoom levels `0.0625` and below, the terrain view overlays roads. Gray is a
+local road, amber is a highway, yellow is an interstate, and cyan is a
+corporate expressway. The current graph connects settlements in a 3x3
+macro-region window; continent-wide topology and streaming ownership remain
+future work.

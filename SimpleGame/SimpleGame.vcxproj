@@ -171,6 +171,8 @@
     <ClInclude Include="World\TerrainDebugView.h" />
     <ClInclude Include="World\CityPlacement.h" />
     <ClInclude Include="World\CityDebugView.h" />
+    <ClInclude Include="World\Transport.h" />
+    <ClInclude Include="World\TransportDebugView.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Renderer.cpp" />
@@ -185,6 +187,10 @@
     <ClCompile Include="World\CityDebugView.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="World\Transport.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="World\TransportDebugView.cpp" />
     <ClCompile Include="SimpleGame.cpp" />
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

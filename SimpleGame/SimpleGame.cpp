@@ -25,6 +25,7 @@ but WITHOUT ANY WARRANTY.
 #include "World/CityDebugView.h"
 #include "World/WorldSeed.h"
 #include "World/TerrainDebugView.h"
+#include "World/TransportDebugView.h"
 
 namespace
 {
@@ -36,7 +37,9 @@ Actor* gPlayer = nullptr;
 world::FloatingOrigin gOrigin;
 world::TerrainGenerator gTerrain;
 world::CityGenerator gCities(gTerrain);
+world::TransportGenerator gTransport(gTerrain, gCities);
 world::TerrainDebugView gTerrainView;
+world::TransportDebugView gTransportView;
 world::CityDebugView gCityView;
 world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
 float gPixelsPerMeter = 4.0f;
@@ -136,6 +139,8 @@ void RenderScene()
     {
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize, gViewMode, &gCities);
+        gTransportView.Render(*gRenderer, gTransport, gPlayer->Position(),
+            gPixelsPerMeter);
         gCityView.Render(*gRenderer, gCities, gPlayer->Position(),
             gPixelsPerMeter);
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);

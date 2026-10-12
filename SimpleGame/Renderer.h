@@ -33,6 +33,7 @@ private:
 	unsigned int m_WindowSizeY = 0;
 
 	GLuint m_VBORect = 0;
+	GLuint m_VBOQuad = 0;
 	GLuint m_SolidRectShader = 0;
 };
 

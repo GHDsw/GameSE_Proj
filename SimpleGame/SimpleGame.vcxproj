@@ -163,10 +163,16 @@
     <ClInclude Include="World\WorldCoordinates.h" />
     <ClInclude Include="World\WorldSeed.h" />
     <ClInclude Include="World\ViewProjection.h" />
+    <ClInclude Include="World\Terrain.h" />
+    <ClInclude Include="World\TerrainDebugView.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Renderer.cpp" />
     <ClCompile Include="RendererQuad.cpp" />
+    <ClCompile Include="World\Terrain.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="World\TerrainDebugView.cpp" />
     <ClCompile Include="SimpleGame.cpp" />
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

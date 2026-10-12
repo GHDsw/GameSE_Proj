@@ -11,7 +11,9 @@ but WITHOUT ANY WARRANTY.
 #include "stdafx.h"
 
 #include <Windows.h>
+#include <algorithm>
 #include <cstdint>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -21,16 +23,50 @@ but WITHOUT ANY WARRANTY.
 #include "Renderer.h"
 #include "Scene/SceneGraph.h"
 #include "World/WorldSeed.h"
+#include "World/TerrainDebugView.h"
 
 namespace
 {
 constexpr int kWindowSize = 800;
-constexpr float kPixelsPerMeter = 4.0f;
 
 std::unique_ptr<Renderer> gRenderer;
 SceneGraph gScene;
 Actor* gPlayer = nullptr;
 world::FloatingOrigin gOrigin;
+world::TerrainGenerator gTerrain;
+world::TerrainDebugView gTerrainView;
+world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
+float gPixelsPerMeter = 4.0f;
+
+const wchar_t* BiomeName(world::BiomeType biome)
+{
+    switch (biome)
+    {
+    case world::BiomeType::Desert: return L"사막";
+    case world::BiomeType::DryPlain: return L"건조 평야";
+    case world::BiomeType::Grassland: return L"초원";
+    case world::BiomeType::Forest: return L"숲";
+    case world::BiomeType::Mountain: return L"산악";
+    case world::BiomeType::Wetland: return L"습지";
+    case world::BiomeType::Coastal: return L"해안";
+    }
+    return L"알 수 없음";
+}
+
+const wchar_t* ViewName(world::TerrainViewMode mode)
+{
+    switch (mode)
+    {
+    case world::TerrainViewMode::Biome: return L"바이옴";
+    case world::TerrainViewMode::Elevation: return L"고도";
+    case world::TerrainViewMode::Moisture: return L"습도";
+    case world::TerrainViewMode::Temperature: return L"기온";
+    case world::TerrainViewMode::Resources: return L"자원";
+    case world::TerrainViewMode::Hazard: return L"위험도";
+    case world::TerrainViewMode::HumanEnvironment: return L"인간 환경";
+    }
+    return L"알 수 없음";
+}
 
 void UpdateDebugTitle()
 {
@@ -40,55 +76,37 @@ void UpdateDebugTitle()
     const world::WorldPosition position = gPlayer->Position();
     const world::Address address = world::AddressAt(position);
     const world::WorldPosition anchor = gOrigin.Anchor();
+    const world::TerrainSample terrain = gTerrain.Sample(position);
     std::wostringstream title;
-    title << L"쿼터뷰 월드 좌표 실험 | 위치 " << position.x << L"," << position.z
+    title << std::fixed << std::setprecision(2);
+    title << L"지형 " << ViewName(gViewMode)
+        << L" | " << BiomeName(terrain.biome)
+        << L" | 높이 " << terrain.elevationMeters << L"m"
+        << L" | 습도 " << terrain.moisture
+        << L" | 대지역 " << address.macroRegion.x << L"," << address.macroRegion.z
+        << L" | 위치 " << position.x << L"," << position.z
         << L" | 청크 " << address.chunk.x << L"," << address.chunk.z
         << L" | 섹터 " << address.sector.x << L"," << address.sector.z
         << L" | 지역 " << address.region.x << L"," << address.region.z
-        << L" | 대지역 " << address.macroRegion.x << L"," << address.macroRegion.z
         << L" | 원점 " << anchor.x << L"," << anchor.z
         << L" | 시드 " << world::kWorldSeed
-        << L" | 생성기 " << world::kGeneratorVersion;
+        << L" | 생성기 " << world::kGeneratorVersion
+        << L" | 배율 " << gPixelsPerMeter;
 
     HWND window = WindowFromDC(wglGetCurrentDC());
     if (window)
         SetWindowTextW(window, title.str().c_str());
 }
 
-void DrawCoordinateGrid()
+void MovePlayer(std::int64_t dx, std::int64_t dz)
 {
-    const world::WorldPosition player = gPlayer->Position();
-    const world::GridCoordinate center = world::GridAt(player, world::kChunkSize);
-    const float offsetX = static_cast<float>(world::FloorMod(player.x, world::kChunkSize));
-    const float offsetZ = static_cast<float>(world::FloorMod(player.z, world::kChunkSize));
-    // The diamond grid is a coordinate diagnostic, not generated terrain.
-    for (std::int64_t dz = -2; dz <= 2; ++dz)
+    world::WorldPosition moved;
+    if (world::TryMove(gPlayer->Position(), dx, dz, moved))
     {
-        for (std::int64_t dx = -2; dx <= 2; ++dx)
-        {
-            world::GridCoordinate coordinate;
-            if (!world::TryAdd(center.x, dx, coordinate.x)
-                || !world::TryAdd(center.z, dz, coordinate.z))
-                continue;
-
-            const std::uint64_t key = world::DeriveSeed(world::kWorldSeed,
-                world::SeedCategory::Debug, coordinate);
-            const float tint = static_cast<float>(key % 5) * 0.012f;
-            const float x0 = static_cast<float>(dx * world::kChunkSize)
-                - offsetX + 0.25f;
-            const float z0 = static_cast<float>(dz * world::kChunkSize)
-                - offsetZ + 0.25f;
-            const float x1 = x0 + static_cast<float>(world::kChunkSize) - 0.5f;
-            const float z1 = z0 + static_cast<float>(world::kChunkSize) - 0.5f;
-            const world::ScreenPoint corners[4] = {
-                world::ProjectGround(x0, z0, kPixelsPerMeter),
-                world::ProjectGround(x1, z0, kPixelsPerMeter),
-                world::ProjectGround(x1, z1, kPixelsPerMeter),
-                world::ProjectGround(x0, z1, kPixelsPerMeter)
-            };
-            gRenderer->DrawSolidQuad(corners,
-                0.055f + tint, 0.065f + tint, 0.095f + tint, 1.0f);
-        }
+        gPlayer->SetPosition(moved);
+        gOrigin.Rebase(moved);
+        UpdateDebugTitle();
+        glutPostRedisplay();
     }
 }
 
@@ -98,8 +116,9 @@ void RenderScene()
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (gRenderer && gRenderer->IsInitialized() && gPlayer)
     {
-        DrawCoordinateGrid();
-        gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), kPixelsPerMeter);
+        gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
+            gPixelsPerMeter, kWindowSize, gViewMode);
+        gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
     }
     glutSwapBuffers();
 }
@@ -115,26 +134,44 @@ void KeyInput(unsigned char key, int, int)
     if (!gPlayer)
         return;
 
-    const std::int64_t step = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) ? 8 : 1;
-    std::int64_t dx = 0;
-    std::int64_t dz = 0;
-    switch (key)
+    if (key == '+' || key == '=')
+        gPixelsPerMeter = (std::min)(4.0f, gPixelsPerMeter * 2.0f);
+    else if (key == '-' || key == '_')
+        gPixelsPerMeter = (std::max)(0.0078125f, gPixelsPerMeter * 0.5f);
+    else if (key >= '1' && key <= '7')
+        gViewMode = static_cast<world::TerrainViewMode>(key - '1');
+    else
     {
-    case 'a': case 'A': dx = -step; dz = step; break;
-    case 'd': case 'D': dx = step; dz = -step; break;
-    case 'w': case 'W': dx = step; dz = step; break;
-    case 's': case 'S': dx = -step; dz = -step; break;
-    default: return;
+        const std::int64_t stride = (std::max)(std::int64_t{ 1 },
+            static_cast<std::int64_t>(4.0f / gPixelsPerMeter));
+        const std::int64_t step = stride
+            * ((glutGetModifiers() & GLUT_ACTIVE_SHIFT) ? 8 : 1);
+        std::int64_t dx = 0;
+        std::int64_t dz = 0;
+        switch (key)
+        {
+        case 'a': case 'A': dx = -step; dz = step; break;
+        case 'd': case 'D': dx = step; dz = -step; break;
+        case 'w': case 'W': dx = step; dz = step; break;
+        case 's': case 'S': dx = -step; dz = -step; break;
+        default: return;
+        }
+        MovePlayer(dx, dz);
+        return;
     }
 
-    world::WorldPosition moved;
-    if (world::TryMove(gPlayer->Position(), dx, dz, moved))
-    {
-        gPlayer->SetPosition(moved);
-        gOrigin.Rebase(moved);
-        UpdateDebugTitle();
-        glutPostRedisplay();
-    }
+    UpdateDebugTitle();
+    glutPostRedisplay();
+}
+
+void SpecialKeyInput(int key, int, int)
+{
+    if (!gPlayer)
+        return;
+    if (key == GLUT_KEY_PAGE_UP)
+        MovePlayer(world::kMacroRegionSize, world::kMacroRegionSize);
+    else if (key == GLUT_KEY_PAGE_DOWN)
+        MovePlayer(-world::kMacroRegionSize, -world::kMacroRegionSize);
 }
 }
 
@@ -145,7 +182,7 @@ int main(int argc, char** argv)
     glutInitContextProfile(GLUT_COMPATIBILITY_PROFILE);
     glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowSize(kWindowSize, kWindowSize);
-    glutCreateWindow("Quarter-view World Coordinates");
+    glutCreateWindow("Quarter-view World Terrain");
 
     if (glewInit() != GLEW_OK)
     {
@@ -167,6 +204,7 @@ int main(int argc, char** argv)
 
     glutDisplayFunc(RenderScene);
     glutKeyboardFunc(KeyInput);
+    glutSpecialFunc(SpecialKeyInput);
     glutMainLoop();
 
     gPlayer = nullptr;

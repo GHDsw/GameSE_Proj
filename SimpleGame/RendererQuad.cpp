@@ -14,9 +14,9 @@ void Renderer::DrawSolidQuad(const world::ScreenPoint (&corners)[4],
         vertices[vertex * 3 + 1] = point.y * 2.0f / m_WindowSizeY;
     }
 
-    GLuint buffer = 0;
-    glGenBuffers(1, &buffer);
-    glBindBuffer(GL_ARRAY_BUFFER, buffer);
+    if (m_VBOQuad == 0)
+        glGenBuffers(1, &m_VBOQuad);
+    glBindBuffer(GL_ARRAY_BUFFER, m_VBOQuad);
     glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STREAM_DRAW);
 
     glUseProgram(m_SolidRectShader);
@@ -30,5 +30,4 @@ void Renderer::DrawSolidQuad(const world::ScreenPoint (&corners)[4],
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glDisableVertexAttribArray(position);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glDeleteBuffers(1, &buffer);
 }

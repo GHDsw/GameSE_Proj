@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../SimpleGame/World/Transport.h"
+#include "../SimpleGame/World/TransportAudit.h"
 
 namespace
 {
@@ -550,6 +551,166 @@ void TestWaterCrossings()
         && Fingerprint(network) == Fingerprint(repeated),
         "ferry classification is independent of settlement input order");
 }
+
+void TestTransportAudit()
+{
+    const std::int64_t macro = world::kMacroRegionSize;
+    std::map<std::pair<std::int64_t, std::int64_t>,
+        std::vector<world::CityAnchor>> cities;
+    cities[{ 0, 0 }] = { MakeCity(1001, 10000, 10000,
+        world::SettlementType::MajorCity, world::IndustryType::Extraction) };
+    cities[{ 3, 0 }] = { MakeCity(1002, 3 * macro + 10000, 10000,
+        world::SettlementType::MajorCity, world::IndustryType::Logistics) };
+    const auto source = [&cities](world::GridCoordinate coordinate,
+        std::vector<world::CityAnchor>& output)
+    {
+        const auto found = cities.find({ coordinate.x, coordinate.z });
+        output = found == cities.end()
+            ? std::vector<world::CityAnchor>{} : found->second;
+        return true;
+    };
+    const auto flatTerrain = [](world::WorldPosition)
+    { return world::TerrainSample{}; };
+    const world::TransportGenerator generator(flatTerrain, source);
+    std::vector<world::TransportRegionSnapshot> snapshots(2);
+    snapshots[0].coordinate = { 0, 0 };
+    snapshots[1].coordinate = { 3, 0 };
+    const bool generated = generator.TryGenerateMacroRegion(
+        snapshots[0].coordinate, snapshots[0].network)
+        && generator.TryGenerateMacroRegion(snapshots[1].coordinate,
+            snapshots[1].network);
+    Check(generated && snapshots[0].network.links.size() == 1
+        && snapshots[1].network.links.size() == 1,
+        "audit fixtures generate with one shared link");
+    if (!generated || snapshots[0].network.links.size() != 1
+        || snapshots[1].network.links.size() != 1)
+        return;
+    const world::TransportAuditReport healthy =
+        world::AuditTransportRegions(snapshots);
+    Check(healthy.issues.empty() && healthy.ownedSettlements == 2
+        && healthy.uniqueLinks == 1 && healthy.observedComponents == 1
+        && healthy.observedMajorComponents == 1
+        && !healthy.hasOpenBoundary,
+        "complete sampled corridor passes transport audit");
+
+    const auto hasIssue = [](const world::TransportAuditReport& report,
+        world::TransportAuditIssueKind kind)
+    {
+        return std::any_of(report.issues.begin(), report.issues.end(),
+            [kind](const world::TransportAuditIssue& issue)
+            { return issue.kind == kind; });
+    };
+    std::reverse(snapshots.begin(), snapshots.end());
+    const world::TransportAuditReport reversed =
+        world::AuditTransportRegions(snapshots);
+    Check(reversed.issues.empty()
+        && reversed.uniqueLinks == healthy.uniqueLinks
+        && reversed.observedComponents == healthy.observedComponents,
+        "audit result is independent of snapshot order");
+    const world::TransportAuditReport partial =
+        world::AuditTransportRegions({ snapshots.front() });
+    Check(partial.hasOpenBoundary,
+        "single-endpoint audit cannot claim global connectivity");
+
+    std::vector<world::TransportRegionSnapshot> broken = snapshots;
+    broken[0].network.links.front().route[1].x += 1;
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::ConflictingLink),
+        "conflicting shared links are detected");
+
+    broken = snapshots;
+    broken[0].network.settlements.front().populationPotential += 0.1f;
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::ConflictingSettlement),
+        "conflicting shared settlement data is detected");
+
+    broken = snapshots;
+    world::TransportLink duplicate = broken[0].network.links.front();
+    duplicate.id ^= 1;
+    broken[0].network.links.push_back(duplicate);
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::DuplicateConnection),
+        "two IDs for the same settlement pair are detected");
+
+    broken = snapshots;
+    for (world::TransportRegionSnapshot& snapshot : broken)
+        snapshot.network.links.front().crossedChunks.pop_back();
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::InvalidChunkCoverage),
+        "missing route chunk coverage is detected");
+
+    broken = snapshots;
+    for (world::TransportRegionSnapshot& snapshot : broken)
+        snapshot.network.links.front().route.back().x += 1;
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::InvalidRoute),
+        "route endpoint discontinuity is detected");
+
+    broken = snapshots;
+    for (world::TransportRegionSnapshot& snapshot : broken)
+    {
+        world::TransportLink& link = snapshot.network.links.front();
+        link.route = { link.route.front(), link.route.back() };
+        link.routeSurfaces = { world::RouteSurface::Land };
+    }
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::InvalidRoute),
+        "unrefined long route jumps are detected");
+
+    broken = snapshots;
+    for (world::TransportRegionSnapshot& snapshot : broken)
+        snapshot.network.links.front().routeSurfaces.pop_back();
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::InvalidSurfaces),
+        "missing route surface metadata is detected");
+
+    broken = snapshots;
+    for (world::TransportRegionSnapshot& snapshot : broken)
+    {
+        snapshot.network.links.front().hasFreightRail = true;
+        snapshot.network.links.front().routeSurfaces.front() =
+            world::RouteSurface::Ferry;
+    }
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::InvalidFreightRail),
+        "through freight rail on a ferry route is detected");
+
+    broken = snapshots;
+    for (world::TransportRegionSnapshot& snapshot : broken)
+    {
+        auto& anchors = snapshot.network.settlements;
+        anchors.erase(std::remove_if(anchors.begin(), anchors.end(),
+            [](const world::CityAnchor& city) { return city.id == 1002; }),
+            anchors.end());
+    }
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::MissingEndpoint),
+        "link endpoints missing from sampled city data are detected");
+
+    broken = snapshots;
+    for (world::TransportRegionSnapshot& snapshot : broken)
+        snapshot.network.links.clear();
+    const world::TransportAuditReport disconnected =
+        world::AuditTransportRegions(broken);
+    Check(disconnected.observedComponents == 2
+        && disconnected.observedMajorComponents == 2
+        && !disconnected.hasOpenBoundary
+        && hasIssue(disconnected,
+            world::TransportAuditIssueKind::DisconnectedMajorCities),
+        "disconnected major cities are detected");
+
+    for (world::TransportRegionSnapshot& snapshot : broken)
+        snapshot.network.gatewaySearchExhausted = true;
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::GatewaySearchExhausted),
+        "bounded gateway search exhaustion is reported separately");
+
+    broken = snapshots;
+    broken.push_back(broken.front());
+    Check(hasIssue(world::AuditTransportRegions(broken),
+        world::TransportAuditIssueKind::DuplicateRegion),
+        "duplicate region snapshots are detected");
+}
 }
 
 int main()
@@ -559,6 +720,7 @@ int main()
     TestSparseBackbone();
     TestRoadClasses();
     TestWaterCrossings();
+    TestTransportAudit();
     if (failures == 0)
         std::cout << "Transport tests passed.\n";
     return failures == 0 ? 0 : 1;

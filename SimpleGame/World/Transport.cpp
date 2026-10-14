@@ -452,7 +452,7 @@ bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network) const
         if (std::find(link.routeSurfaces.begin(), link.routeSurfaces.end(),
             RouteSurface::Ferry) != link.routeSurfaces.end())
             link.hasFreightRail = false;
-        CollectCrossedChunks(link.route, link.crossedChunks);
+        CollectTransportChunks(link.route, link.crossedChunks);
     }
     return true;
 }
@@ -679,10 +679,10 @@ void TransportGenerator::ClassifyRouteSurfaces(TransportLink& link) const
     }
 }
 
-void TransportGenerator::CollectCrossedChunks(
-    const std::vector<WorldPosition>& route,
-    std::vector<GridCoordinate>& output) const
+void CollectTransportChunks(const std::vector<WorldPosition>& route,
+    std::vector<GridCoordinate>& output)
 {
+    output.clear();
     std::set<std::pair<std::int64_t, std::int64_t>> visited;
     const auto add = [&visited, &output](GridCoordinate chunk)
     {

@@ -51,7 +51,7 @@ For the Phase 4 transport graph, terrain-aware routes, deterministic IDs and
 chunk coverage:
 
 ```powershell
-cl /nologo /std:c++17 /EHsc /W4 Tests\TransportTests.cpp SimpleGame\World\Terrain.cpp SimpleGame\World\CityPlacement.cpp SimpleGame\World\Transport.cpp /Fe:TransportTests.exe
+cl /nologo /std:c++17 /EHsc /W4 Tests\TransportTests.cpp SimpleGame\World\Terrain.cpp SimpleGame\World\CityPlacement.cpp SimpleGame\World\Transport.cpp SimpleGame\World\TransportAudit.cpp /Fe:TransportTests.exe
 .\TransportTests.exe
 ```
 
@@ -96,3 +96,10 @@ classification. Discovered regional links remain visible while crossing the
 empty intervening regions. The off-axis outer-ring search remains limited to
 eight macro regions, and longer or unaligned gaps may still report gateway
 exhaustion. This is not yet continent-wide connectivity.
+
+The transport audit merges a bounded set of generated macro-region snapshots
+and checks shared IDs/data, city endpoints, refined route segments, surface
+metadata, exact crossed-chunk coverage, local gateway exhaustion, and observed
+connected components. An observed disconnected component can still connect
+through uninspected regions when the audit boundary is open. The tests include
+deliberately corrupted links and disconnected major cities.

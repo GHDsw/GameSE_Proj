@@ -48,6 +48,10 @@ struct TransportNetwork
     bool gatewaySearchExhausted = false;
 };
 
+// Returns the exact ordered set of chunks traversed by a materialized route.
+void CollectTransportChunks(const std::vector<WorldPosition>& route,
+    std::vector<GridCoordinate>& output);
+
 struct TransportParameters
 {
     std::int64_t routeCellMeters = 4096;
@@ -123,8 +127,6 @@ private:
     bool TryRouteWindow(WorldPosition a, WorldPosition b, RoadClass roadClass,
         std::int64_t spacing, std::vector<WorldPosition>& output) const;
     void ClassifyRouteSurfaces(TransportLink& link) const;
-    void CollectCrossedChunks(const std::vector<WorldPosition>& route,
-        std::vector<GridCoordinate>& output) const;
 
     TerrainSource terrainSource_;
     SettlementSource settlements_;

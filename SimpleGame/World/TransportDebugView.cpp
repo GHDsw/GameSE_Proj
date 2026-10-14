@@ -2,7 +2,11 @@
 
 #include "TransportDebugView.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <exception>
+#include <iostream>
 #include <set>
 #include <utility>
 #include <vector>
@@ -11,66 +15,167 @@
 
 namespace world
 {
-void TransportDebugView::Render(Renderer& renderer,
-    const TransportGenerator& generator, WorldPosition focus,
+bool TransportDebugView::Update(const TransportGenerator& generator,
+    WorldPosition focus, float pixelsPerMeter)
+{
+    const bool active = pixelsPerMeter <= 0.12f;
+    const GridCoordinate center = GridAt(focus, kMacroRegionSize);
+    const int visibleRadius = pixelsPerMeter <= 0.015625f ? 2 : 1;
+    const int preloadRadius = visibleRadius + 1;
+    bool changed = false;
+    bool regionsChanged = false;
+    std::set<RegionKey> desired;
+    if (active)
+    {
+        for (int dz = -preloadRadius; dz <= preloadRadius; ++dz)
+        {
+            for (int dx = -preloadRadius; dx <= preloadRadius; ++dx)
+            {
+                GridCoordinate coordinate;
+                if (TryAdd(center.x, dx, coordinate.x)
+                    && TryAdd(center.z, dz, coordinate.z))
+                    desired.insert({ coordinate.x, coordinate.z });
+            }
+        }
+    }
+
+    if (pending_.valid()
+        && pending_.wait_for(std::chrono::seconds(0))
+            == std::future_status::ready)
+    {
+        try
+        {
+            PendingRegion result = pending_.get();
+            if (result.success && desired.count(pendingKey_) != 0)
+            {
+                std::shared_ptr<const TransportNetwork> network =
+                    std::make_shared<TransportNetwork>(std::move(result.network));
+                for (std::size_t i = 0; i < network->links.size(); ++i)
+                    knownLinks_.emplace(network->links[i].id,
+                        KnownLink{ network, i });
+                regions_[pendingKey_] = std::move(network);
+                regionsChanged = true;
+                changed = true;
+            }
+            else if (!result.success)
+                failedRegions_.insert(pendingKey_);
+        }
+        catch (const std::exception& error)
+        {
+            failedRegions_.insert(pendingKey_);
+            std::cerr << "Transport region generation failed: "
+                << error.what() << '\n';
+        }
+    }
+
+    if (auditPending_.valid()
+        && auditPending_.wait_for(std::chrono::seconds(0))
+            == std::future_status::ready)
+    {
+        try
+        {
+            audit_ = auditPending_.get();
+            ++auditRevision_;
+            changed = true;
+        }
+        catch (const std::exception& error)
+        {
+            std::cerr << "Transport audit failed: " << error.what() << '\n';
+        }
+    }
+    if (!active)
+        return changed;
+
+    for (auto region = regions_.begin(); region != regions_.end();)
+    {
+        if (desired.count(region->first) == 0)
+        {
+            region = regions_.erase(region);
+            regionsChanged = true;
+            changed = true;
+        }
+        else
+            ++region;
+    }
+    for (auto failed = failedRegions_.begin();
+        failed != failedRegions_.end();)
+    {
+        if (desired.count(*failed) == 0)
+            failed = failedRegions_.erase(failed);
+        else
+            ++failed;
+    }
+    auditDirty_ = auditDirty_ || regionsChanged;
+
+    if (auditDirty_ && !auditPending_.valid())
+    {
+        std::vector<std::pair<GridCoordinate,
+            std::shared_ptr<const TransportNetwork>>> snapshots;
+        snapshots.reserve(regions_.size());
+        for (const auto& region : regions_)
+            snapshots.push_back({ { region.first.first, region.first.second },
+                region.second });
+        auditPending_ = std::async(std::launch::async,
+            [snapshots = std::move(snapshots)]()
+            {
+                std::vector<TransportRegionView> views;
+                views.reserve(snapshots.size());
+                for (const auto& snapshot : snapshots)
+                    views.push_back({ snapshot.first, snapshot.second.get() });
+                return AuditTransportRegions(views);
+            });
+        auditDirty_ = false;
+    }
+
+    if (pending_.valid())
+        return changed;
+    for (int radius = 0; radius <= preloadRadius; ++radius)
+    {
+        for (int dz = -radius; dz <= radius; ++dz)
+        {
+            for (int dx = -radius; dx <= radius; ++dx)
+            {
+                if ((std::max)(std::abs(dx), std::abs(dz)) != radius)
+                    continue;
+                GridCoordinate coordinate;
+                if (!TryAdd(center.x, dx, coordinate.x)
+                    || !TryAdd(center.z, dz, coordinate.z))
+                    continue;
+                const RegionKey key = { coordinate.x, coordinate.z };
+                if (regions_.count(key) != 0
+                    || failedRegions_.count(key) != 0)
+                    continue;
+                pendingKey_ = key;
+                const TransportGenerator* source = &generator;
+                pending_ = std::async(std::launch::async,
+                    [source, coordinate]()
+                    {
+                        PendingRegion result;
+                        result.success = source->TryGenerateMacroRegion(
+                            coordinate, result.network);
+                        return result;
+                    });
+                return changed;
+            }
+        }
+    }
+    return changed;
+}
+
+void TransportDebugView::Render(Renderer& renderer, WorldPosition focus,
     float pixelsPerMeter, int viewportSize)
 {
     if (pixelsPerMeter > 0.12f)
         return;
     const GridCoordinate center = GridAt(focus, kMacroRegionSize);
-    const std::int64_t radius = pixelsPerMeter <= 0.015625f ? 2 : 1;
-    bool regionsChanged = false;
-    std::set<std::pair<std::int64_t, std::int64_t>> visibleRegions;
-    for (std::int64_t dz = -radius; dz <= radius; ++dz)
-    {
-        for (std::int64_t dx = -radius; dx <= radius; ++dx)
-        {
-            GridCoordinate coordinate;
-            if (!TryAdd(center.x, dx, coordinate.x)
-                || !TryAdd(center.z, dz, coordinate.z))
-                continue;
-            const auto key = std::make_pair(coordinate.x, coordinate.z);
-            visibleRegions.insert(key);
-            if (regions_.find(key) != regions_.end())
-                continue;
-            TransportNetwork generated;
-            if (generator.TryGenerateMacroRegion(coordinate, generated))
-            {
-                for (const TransportLink& link : generated.links)
-                    knownLinks_.emplace(link.id, link);
-                regions_.emplace(key, std::move(generated));
-                regionsChanged = true;
-            }
-        }
-    }
-    for (auto region = regions_.begin(); region != regions_.end();)
-    {
-        if (visibleRegions.count(region->first) == 0)
-        {
-            region = regions_.erase(region);
-            regionsChanged = true;
-        }
-        else
-            ++region;
-    }
-
-    if (regionsChanged)
-    {
-        std::vector<TransportRegionView> views;
-        views.reserve(regions_.size());
-        for (const auto& region : regions_)
-            views.push_back({ { region.first.first, region.first.second },
-                &region.second });
-        audit_ = AuditTransportRegions(views);
-        ++auditRevision_;
-    }
 
     // Keep discovered long links while crossing empty macro regions. Evict
     // them once both endpoints are well outside the possible view corridor.
     constexpr double kKnownLinkReachMacroRegions = 18.0;
     for (auto known = knownLinks_.begin(); known != knownLinks_.end();)
     {
-        const TransportLink& link = known->second;
+        const TransportLink& link =
+            known->second.network->links[known->second.index];
         const auto nearFocus = [center, kKnownLinkReachMacroRegions](
             WorldPosition position)
         {
@@ -89,7 +194,8 @@ void TransportDebugView::Render(Renderer& renderer,
     }
     for (const auto& known : knownLinks_)
     {
-        const TransportLink& link = known.second;
+        const TransportLink& link =
+            known.second.network->links[known.second.index];
         float red = 0.57f;
         float green = 0.59f;
         float blue = 0.62f;
@@ -158,9 +264,9 @@ void TransportDebugView::Render(Renderer& renderer,
 
     for (const auto& region : regions_)
     {
-        if (!region.second.gatewaySearchExhausted)
+        if (!region.second->gatewaySearchExhausted)
             continue;
-        for (const CityAnchor& city : region.second.settlements)
+        for (const CityAnchor& city : region.second->settlements)
         {
             const GridCoordinate owner = GridAt(city.position,
                 kMacroRegionSize);

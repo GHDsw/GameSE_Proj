@@ -1,14 +1,118 @@
 #include "CityDebugView.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <exception>
+#include <iostream>
 #include <vector>
 
 #include "ViewProjection.h"
 
 namespace world
 {
-void CityDebugView::Render(Renderer& renderer, const CityGenerator& cities,
-    WorldPosition focus, float pixelsPerMeter, int viewportSize) const
+bool CityDebugView::Update(const CityGenerator& cities, WorldPosition focus,
+    float pixelsPerMeter)
+{
+    const bool active = pixelsPerMeter <= 0.12f;
+    const GridCoordinate center = GridAt(focus, kMacroRegionSize);
+    constexpr int kVisibleRadius = 2;
+    constexpr int kPreloadRadius = kVisibleRadius + 1;
+    std::set<RegionKey> desired;
+    if (active)
+    {
+        for (int dz = -kPreloadRadius; dz <= kPreloadRadius; ++dz)
+        {
+            for (int dx = -kPreloadRadius; dx <= kPreloadRadius; ++dx)
+            {
+                GridCoordinate coordinate;
+                if (TryAdd(center.x, dx, coordinate.x)
+                    && TryAdd(center.z, dz, coordinate.z))
+                    desired.insert({ coordinate.x, coordinate.z });
+            }
+        }
+    }
+    bool changed = false;
+    if (pending_.valid()
+        && pending_.wait_for(std::chrono::seconds(0))
+            == std::future_status::ready)
+    {
+        try
+        {
+            PendingRegion result = pending_.get();
+            if (result.success && desired.count(pendingKey_) != 0)
+            {
+                regions_[pendingKey_] = std::move(result.anchors);
+                changed = true;
+            }
+            else
+                failedRegions_.insert(pendingKey_);
+        }
+        catch (const std::exception& error)
+        {
+            failedRegions_.insert(pendingKey_);
+            std::cerr << "City region generation failed: "
+                << error.what() << '\n';
+        }
+    }
+    if (!active)
+        return changed;
+    for (auto region = regions_.begin(); region != regions_.end();)
+    {
+        if (desired.count(region->first) == 0)
+        {
+            region = regions_.erase(region);
+            changed = true;
+        }
+        else
+            ++region;
+    }
+    for (auto failed = failedRegions_.begin();
+        failed != failedRegions_.end();)
+    {
+        if (desired.count(*failed) == 0)
+            failed = failedRegions_.erase(failed);
+        else
+            ++failed;
+    }
+    if (pending_.valid())
+        return changed;
+
+    for (int radius = 0; radius <= kPreloadRadius; ++radius)
+    {
+        for (int dz = -radius; dz <= radius; ++dz)
+        {
+            for (int dx = -radius; dx <= radius; ++dx)
+            {
+                if ((std::max)(std::abs(dx), std::abs(dz)) != radius)
+                    continue;
+                GridCoordinate coordinate;
+                if (!TryAdd(center.x, dx, coordinate.x)
+                    || !TryAdd(center.z, dz, coordinate.z))
+                    continue;
+                const RegionKey key = { coordinate.x, coordinate.z };
+                if (regions_.count(key) != 0
+                    || failedRegions_.count(key) != 0)
+                    continue;
+                pendingKey_ = key;
+                const CityGenerator* source = &cities;
+                pending_ = std::async(std::launch::async,
+                    [source, coordinate]()
+                    {
+                        PendingRegion result;
+                        result.success = source->TryGenerateMacroRegion(
+                            coordinate, result.anchors);
+                        return result;
+                    });
+                return changed;
+            }
+        }
+    }
+    return changed;
+}
+
+void CityDebugView::Render(Renderer& renderer, WorldPosition focus,
+    float pixelsPerMeter, int viewportSize) const
 {
     // City anchors are diagnostic markers, not constructed world Actors yet.
     if (pixelsPerMeter > 0.12f)
@@ -23,11 +127,11 @@ void CityDebugView::Render(Renderer& renderer, const CityGenerator& cities,
             if (!TryAdd(center.x, dx, macro.x)
                 || !TryAdd(center.z, dz, macro.z))
                 continue;
-            std::vector<CityAnchor> anchors;
-            if (!cities.TryGenerateMacroRegion(macro, anchors))
+            const auto found = regions_.find({ macro.x, macro.z });
+            if (found == regions_.end())
                 continue;
 
-            for (const CityAnchor& city : anchors)
+            for (const CityAnchor& city : found->second)
             {
                 // Nearby macro regions guarantee that the difference fits int64.
                 const float localX = static_cast<float>(city.position.x - focus.x);

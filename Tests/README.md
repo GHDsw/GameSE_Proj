@@ -120,3 +120,12 @@ missing reciprocal link only when both endpoint-owning macro regions were
 sampled. Arbitrary off-axis directions and gaps beyond the search boundary
 remain unresolved; the local outer-ring fallback can still create a one-sided
 link, which the audit now exposes when both owners are inspected.
+
+The debug world map now keeps one macro-region ring beyond its visible city
+and transport region windows. City placement, transport generation, and the
+bounded transport audit each have at most one in-flight background task;
+rendering reads only completed immutable results. This avoids doing
+macro-region generation inside a display callback, while a rapid jump may
+temporarily show terrain before city markers and roads finish loading. The
+existing city, terrain, and transport tests exercise concurrent deterministic
+generation; the UI cache lifecycle still needs an interactive check.

@@ -183,6 +183,18 @@ void UpdateMovement(int)
             gMovement, input, elapsedSeconds, gPixelsPerMeter);
         MovePlayer(step.x, step.z);
     }
+    if (gPlayer)
+    {
+        bool cacheChanged = gCityView.Update(gCities, gPlayer->Position(),
+            gPixelsPerMeter);
+        cacheChanged = gTransportView.Update(gTransport, gPlayer->Position(),
+            gPixelsPerMeter) || cacheChanged;
+        if (cacheChanged)
+        {
+            gTitleDirty = true;
+            glutPostRedisplay();
+        }
+    }
     if (gTitleDirty && now - gLastTitleUpdate >= 200)
     {
         UpdateDebugTitle();
@@ -249,6 +261,10 @@ void PrintFrameDiagnostics(const Renderer* renderer,
         << ", transport " << diagnostics.transportMilliseconds
         << ", city " << diagnostics.cityMilliseconds
         << ", actor " << diagnostics.actorMilliseconds << "]"
+        << " | cache city " << gCityView.CachedRegionCount()
+        << (gCityView.IsLoading() ? "+" : "")
+        << ", transport " << gTransportView.CachedRegionCount()
+        << (gTransportView.IsLoading() ? "+" : "")
         << " | FPS ";
     if (fps > 0.0)
         std::cout << fps;
@@ -276,11 +292,8 @@ void RenderScene()
         diagnostics.terrainDrawCalls = gRenderer->FrameDrawCallCount();
 
         const Clock::time_point transportStart = Clock::now();
-        const std::uint64_t auditRevision = gTransportView.AuditRevision();
-        gTransportView.Render(*gRenderer, gTransport, gPlayer->Position(),
+        gTransportView.Render(*gRenderer, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize);
-        if (auditRevision != gTransportView.AuditRevision())
-            UpdateDebugTitle();
         diagnostics.transportMilliseconds = ElapsedMilliseconds(
             transportStart, Clock::now());
         const std::uint64_t afterTransport = gRenderer->FrameDrawCallCount();
@@ -288,7 +301,7 @@ void RenderScene()
             - diagnostics.terrainDrawCalls;
 
         const Clock::time_point cityStart = Clock::now();
-        gCityView.Render(*gRenderer, gCities, gPlayer->Position(),
+        gCityView.Render(*gRenderer, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize);
         diagnostics.cityMilliseconds = ElapsedMilliseconds(cityStart,
             Clock::now());

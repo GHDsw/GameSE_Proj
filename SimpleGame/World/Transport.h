@@ -13,8 +13,8 @@
 
 namespace world
 {
-// v8 adds symmetric sparse off-axis links.
-constexpr std::uint32_t kTransportGeneratorVersion = 8;
+// v9 removes long direct links with an intermediate settlement.
+constexpr std::uint32_t kTransportGeneratorVersion = 9;
 
 enum class RoadClass : std::uint8_t
 {

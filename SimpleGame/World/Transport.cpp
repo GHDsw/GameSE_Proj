@@ -210,6 +210,46 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
         cities = &found->second;
         return true;
     };
+    const auto hasIntermediateCity = [this, &loadDistant, center](
+        std::int64_t dx, std::int64_t dz, bool& occupied) -> bool
+    {
+        occupied = false;
+        for (std::int64_t betweenZ = (std::min)(std::int64_t{ 0 }, dz);
+            betweenZ <= (std::max)(std::int64_t{ 0 }, dz); ++betweenZ)
+        {
+            for (std::int64_t betweenX = (std::min)(std::int64_t{ 0 }, dx);
+                betweenX <= (std::max)(std::int64_t{ 0 }, dx); ++betweenX)
+            {
+                if ((betweenX == 0 && betweenZ == 0)
+                    || (betweenX == dx && betweenZ == dz)
+                    || betweenX * (betweenX - dx)
+                        + betweenZ * (betweenZ - dz) > 0)
+                    continue;
+                // Remove a long link only when both shorter hops remain
+                // inside the full off-axis backbone search range.
+                const std::int64_t backbone =
+                    parameters_.maximumBackboneGapMacroRegions;
+                if ((std::max)(std::abs(betweenX), std::abs(betweenZ))
+                        > backbone
+                    || (std::max)(std::abs(dx - betweenX),
+                        std::abs(dz - betweenZ)) > backbone)
+                    continue;
+                GridCoordinate intermediate;
+                if (!TryAdd(center.x, betweenX, intermediate.x)
+                    || !TryAdd(center.z, betweenZ, intermediate.z))
+                    continue;
+                const std::vector<CityAnchor>* cities = nullptr;
+                if (!loadDistant(intermediate, cities))
+                    return false;
+                if (!cities->empty())
+                {
+                    occupied = true;
+                    return true;
+                }
+            }
+        }
+        return true;
+    };
     for (const auto& direction : directions)
     {
         // Limit the longest axis, not the number of steps: a 2:1 ray must
@@ -240,6 +280,19 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                 return false;
             if (candidates->empty())
                 continue;
+
+            // Preserve immediate neighborhood roads, but a distant direct
+            // road is redundant when another city occupies its diameter.
+            if ((std::max)(std::abs(direction[0] * step),
+                std::abs(direction[1] * step)) > 1)
+            {
+                bool blocked = false;
+                if (!hasIntermediateCity(direction[0] * step,
+                    direction[1] * step, blocked))
+                    return false;
+                if (blocked)
+                    break;
+            }
 
             const CityAnchor* bestA = nullptr;
             const CityAnchor* bestB = nullptr;
@@ -290,34 +343,8 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                 if (candidates->empty())
                     continue;
                 bool blocked = false;
-                for (int betweenZ = (std::min)(0, dz);
-                    betweenZ <= (std::max)(0, dz) && !blocked; ++betweenZ)
-                {
-                    for (int betweenX = (std::min)(0, dx);
-                        betweenX <= (std::max)(0, dx); ++betweenX)
-                    {
-                        if ((betweenX == 0 && betweenZ == 0)
-                            || (betweenX == dx && betweenZ == dz))
-                            continue;
-                        // Inside or on the circle whose diameter joins the
-                        // two macro-region centers.
-                        if (betweenX * (betweenX - dx)
-                            + betweenZ * (betweenZ - dz) > 0)
-                            continue;
-                        GridCoordinate intermediate;
-                        if (!TryAdd(center.x, betweenX, intermediate.x)
-                            || !TryAdd(center.z, betweenZ, intermediate.z))
-                            continue;
-                        const std::vector<CityAnchor>* occupants = nullptr;
-                        if (!loadDistant(intermediate, occupants))
-                            return false;
-                        if (!occupants->empty())
-                        {
-                            blocked = true;
-                            break;
-                        }
-                    }
-                }
+                if (!hasIntermediateCity(dx, dz, blocked))
+                    return false;
                 if (blocked)
                     continue;
                 const CityAnchor* bestA = nullptr;

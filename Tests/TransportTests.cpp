@@ -627,6 +627,71 @@ void TestRegionalMajorCityAudit()
         "sparse regional links do not grow into a dense graph");
 }
 
+void TestRedundantLongGateway()
+{
+    const std::int64_t macro = world::kMacroRegionSize;
+    std::map<std::pair<std::int64_t, std::int64_t>,
+        std::vector<world::CityAnchor>> cities;
+    cities[{ 0, 0 }] = { MakeCity(1301, 10000, 10000,
+        world::SettlementType::MajorCity, world::IndustryType::Services) };
+    cities[{ 5, 0 }] = { MakeCity(1302, 5 * macro + 10000, 10000,
+        world::SettlementType::MajorCity, world::IndustryType::Services) };
+    cities[{ 3, 1 }] = { MakeCity(1303, 3 * macro + 10000,
+        macro + 10000, world::SettlementType::MajorCity,
+        world::IndustryType::Services) };
+    const auto source = [&cities](world::GridCoordinate coordinate,
+        std::vector<world::CityAnchor>& output)
+    {
+        const auto found = cities.find({ coordinate.x, coordinate.z });
+        output = found == cities.end()
+            ? std::vector<world::CityAnchor>{} : found->second;
+        return true;
+    };
+    const auto flatTerrain = [](world::WorldPosition)
+    { return world::TerrainSample{}; };
+    const world::TransportGenerator generator(flatTerrain, source);
+    std::vector<world::TransportRegionSnapshot> snapshots(3);
+    snapshots[0].coordinate = { 0, 0 };
+    snapshots[1].coordinate = { 5, 0 };
+    snapshots[2].coordinate = { 3, 1 };
+    bool generated = true;
+    for (world::TransportRegionSnapshot& snapshot : snapshots)
+        generated = generator.TryGenerateMacroRegion(snapshot.coordinate,
+            snapshot.network) && generated;
+    Check(generated, "intermediate-city transport generates");
+    if (!generated)
+        return;
+    const world::TransportAuditReport report =
+        world::AuditTransportRegions(snapshots);
+    Check(report.ownedSettlements == 3
+        && report.observedMajorComponents == 1
+        && report.issues.empty(),
+        "major cities remain reciprocally connected through intermediate city");
+    const bool redundant = std::any_of(snapshots[0].network.links.begin(),
+        snapshots[0].network.links.end(),
+        [](const world::TransportLink& link)
+        { return link.settlementA == 1301 && link.settlementB == 1302; });
+    Check(!redundant && report.uniqueLinks == 2,
+        "intermediate city removes redundant long direct road");
+
+    cities.erase({ 5, 0 });
+    cities[{ 16, 0 }] = { MakeCity(1302, 16 * macro + 10000, 10000,
+        world::SettlementType::MajorCity, world::IndustryType::Services) };
+    world::TransportNetwork distantSource;
+    world::TransportNetwork distantDestination;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, distantSource)
+        && generator.TryGenerateMacroRegion({ 16, 0 }, distantDestination),
+        "long regional corridor with off-axis city generates");
+    const auto hasLongLink = [](const world::TransportNetwork& network)
+    {
+        return std::any_of(network.links.begin(), network.links.end(),
+            [](const world::TransportLink& link)
+            { return link.settlementA == 1301 && link.settlementB == 1302; });
+    };
+    Check(hasLongLink(distantSource) && hasLongLink(distantDestination),
+        "long direct road remains when intermediary cannot bridge both ends");
+}
+
 void TestRoadClasses()
 {
     const world::TerrainGenerator terrain;
@@ -928,6 +993,7 @@ int main()
     TestMacroRegionOwnership();
     TestSparseBackbone();
     TestRegionalMajorCityAudit();
+    TestRedundantLongGateway();
     TestRoadClasses();
     TestWaterCrossings();
     TestTransportAudit();

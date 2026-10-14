@@ -39,6 +39,9 @@
     <ClInclude Include="World\ViewProjection.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="World\PlayerMovement.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
     <ClInclude Include="World\Terrain.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>

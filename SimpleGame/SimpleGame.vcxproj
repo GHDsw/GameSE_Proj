@@ -167,6 +167,7 @@
     <ClInclude Include="World\WorldCoordinates.h" />
     <ClInclude Include="World\WorldSeed.h" />
     <ClInclude Include="World\ViewProjection.h" />
+    <ClInclude Include="World\PlayerMovement.h" />
     <ClInclude Include="World\Terrain.h" />
     <ClInclude Include="World\TerrainDebugView.h" />
     <ClInclude Include="World\CityPlacement.h" />

@@ -23,6 +23,7 @@ but WITHOUT ANY WARRANTY.
 #include "Renderer.h"
 #include "Scene/SceneGraph.h"
 #include "World/CityDebugView.h"
+#include "World/PlayerMovement.h"
 #include "World/WorldSeed.h"
 #include "World/TerrainDebugView.h"
 #include "World/TransportDebugView.h"
@@ -30,10 +31,16 @@ but WITHOUT ANY WARRANTY.
 namespace
 {
 constexpr int kWindowSize = 800;
+constexpr unsigned int kMovementTickMilliseconds = 16;
 
 std::unique_ptr<Renderer> gRenderer;
+HWND gWindow = nullptr;
 SceneGraph gScene;
 Actor* gPlayer = nullptr;
+world::MovementState gMovement;
+int gLastMovementTick = 0;
+int gLastTitleUpdate = 0;
+bool gTitleDirty = false;
 world::FloatingOrigin gOrigin;
 world::TerrainGenerator gTerrain;
 world::CityGenerator gCities(gTerrain);
@@ -114,21 +121,56 @@ void UpdateDebugTitle()
         << L" | 생성기 " << world::kGeneratorVersion
         << L" | 배율 " << gPixelsPerMeter;
 
-    HWND window = WindowFromDC(wglGetCurrentDC());
-    if (window)
-        SetWindowTextW(window, title.str().c_str());
+    if (gWindow)
+        SetWindowTextW(gWindow, title.str().c_str());
 }
 
-void MovePlayer(std::int64_t dx, std::int64_t dz)
+bool MovePlayer(std::int64_t dx, std::int64_t dz)
 {
+    if (!gPlayer || (dx == 0 && dz == 0))
+        return false;
     world::WorldPosition moved;
     if (world::TryMove(gPlayer->Position(), dx, dz, moved))
     {
         gPlayer->SetPosition(moved);
         gOrigin.Rebase(moved);
-        UpdateDebugTitle();
+        gTitleDirty = true;
         glutPostRedisplay();
+        return true;
     }
+    return false;
+}
+
+bool IsKeyHeld(int key)
+{
+    return (GetAsyncKeyState(key) & 0x8000) != 0;
+}
+
+void UpdateMovement(int)
+{
+    const int now = glutGet(GLUT_ELAPSED_TIME);
+    const double elapsedSeconds = now >= gLastMovementTick
+        ? static_cast<double>(now - gLastMovementTick) / 1000.0 : 0.0;
+    gLastMovementTick = now;
+
+    if (gPlayer && gWindow
+        && GetForegroundWindow() == GetAncestor(gWindow, GA_ROOT))
+    {
+        const world::MovementInput input = {
+            IsKeyHeld('W'), IsKeyHeld('S'), IsKeyHeld('A'),
+            IsKeyHeld('D'), IsKeyHeld(VK_SHIFT)
+        };
+        const world::MovementStep step = world::AdvanceMovement(
+            gMovement, input, elapsedSeconds, gPixelsPerMeter);
+        MovePlayer(step.x, step.z);
+    }
+    if (gTitleDirty && now - gLastTitleUpdate >= 200)
+    {
+        UpdateDebugTitle();
+        gLastTitleUpdate = now;
+        gTitleDirty = false;
+    }
+    glutTimerFunc(kMovementTickMilliseconds, UpdateMovement, 0);
 }
 
 void RenderScene()
@@ -166,26 +208,10 @@ void KeyInput(unsigned char key, int, int)
     else if (key >= '1' && key <= '8')
         gViewMode = static_cast<world::TerrainViewMode>(key - '1');
     else
-    {
-        const std::int64_t stride = (std::max)(std::int64_t{ 1 },
-            static_cast<std::int64_t>(4.0f / gPixelsPerMeter));
-        const std::int64_t step = stride
-            * ((glutGetModifiers() & GLUT_ACTIVE_SHIFT) ? 8 : 1);
-        std::int64_t dx = 0;
-        std::int64_t dz = 0;
-        switch (key)
-        {
-        case 'a': case 'A': dx = -step; dz = step; break;
-        case 'd': case 'D': dx = step; dz = -step; break;
-        case 'w': case 'W': dx = step; dz = step; break;
-        case 's': case 'S': dx = -step; dz = -step; break;
-        default: return;
-        }
-        MovePlayer(dx, dz);
         return;
-    }
 
     UpdateDebugTitle();
+    gTitleDirty = false;
     glutPostRedisplay();
 }
 
@@ -194,9 +220,23 @@ void SpecialKeyInput(int key, int, int)
     if (!gPlayer)
         return;
     if (key == GLUT_KEY_PAGE_UP)
-        MovePlayer(world::kMacroRegionSize, world::kMacroRegionSize);
+    {
+        gMovement = {};
+        if (MovePlayer(world::kMacroRegionSize, world::kMacroRegionSize))
+        {
+            UpdateDebugTitle();
+            gTitleDirty = false;
+        }
+    }
     else if (key == GLUT_KEY_PAGE_DOWN)
-        MovePlayer(-world::kMacroRegionSize, -world::kMacroRegionSize);
+    {
+        gMovement = {};
+        if (MovePlayer(-world::kMacroRegionSize, -world::kMacroRegionSize))
+        {
+            UpdateDebugTitle();
+            gTitleDirty = false;
+        }
+    }
 }
 }
 
@@ -208,6 +248,9 @@ int main(int argc, char** argv)
     glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowSize(kWindowSize, kWindowSize);
     glutCreateWindow("Quarter-view World Terrain");
+    gWindow = WindowFromDC(wglGetCurrentDC());
+    if (!gWindow)
+        gWindow = GetActiveWindow();
 
     if (glewInit() != GLEW_OK)
     {
@@ -230,9 +273,14 @@ int main(int argc, char** argv)
     glutDisplayFunc(RenderScene);
     glutKeyboardFunc(KeyInput);
     glutSpecialFunc(SpecialKeyInput);
+    glutIgnoreKeyRepeat(1);
+    gLastMovementTick = glutGet(GLUT_ELAPSED_TIME);
+    gLastTitleUpdate = gLastMovementTick;
+    glutTimerFunc(kMovementTickMilliseconds, UpdateMovement, 0);
     glutMainLoop();
 
     gPlayer = nullptr;
+    gWindow = nullptr;
     gRenderer.reset();
     return 0;
 }

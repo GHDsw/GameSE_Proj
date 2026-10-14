@@ -14,6 +14,14 @@ cl /nologo /std:c++17 /EHsc /W4 Tests\WorldCoreTests.cpp /Fe:WorldCoreTests.exe
 
 The executable is intentionally not part of the game project.
 
+For continuous WASD input, normalized diagonal movement, running, zoom-scaled
+speed, and delayed-frame clamping:
+
+```powershell
+cl /nologo /std:c++17 /EHsc /W4 Tests\PlayerMovementTests.cpp /Fe:PlayerMovementTests.exe
+.\PlayerMovementTests.exe
+```
+
 For Phase 2 terrain boundaries and deterministic sampling:
 
 ```powershell

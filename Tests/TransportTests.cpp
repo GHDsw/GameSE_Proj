@@ -329,6 +329,60 @@ void TestSparseBackbone()
 
     citiesByMacro.clear();
     citiesByMacro[{ 0, 0 }] = {
+        MakeCity(405, 10000, 10000, world::SettlementType::Town,
+            world::IndustryType::Services)
+    };
+    citiesByMacro[{ 5, 3 }] = {
+        MakeCity(406, 5 * macro + 10000, 3 * macro + 10000,
+            world::SettlementType::Town, world::IndustryType::Services)
+    };
+    citiesByMacro[{ 5, 4 }] = {
+        MakeCity(407, 5 * macro + 10000, 4 * macro + 10000,
+            world::SettlementType::Town, world::IndustryType::Services)
+    };
+    world::TransportNetwork offAxisSource;
+    world::TransportNetwork offAxisDestination;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, offAxisSource)
+        && generator.TryGenerateMacroRegion({ 5, 3 }, offAxisDestination),
+        "off-axis gateway generates beside a populated destination neighbor");
+    const auto sourceLink = std::find_if(offAxisSource.links.begin(),
+        offAxisSource.links.end(), [](const world::TransportLink& link)
+        { return link.settlementA == 405 && link.settlementB == 406; });
+    const auto destinationLink = sourceLink == offAxisSource.links.end()
+        ? offAxisDestination.links.end()
+        : std::find_if(offAxisDestination.links.begin(),
+            offAxisDestination.links.end(), [&sourceLink](
+                const world::TransportLink& link)
+            { return link.id == sourceLink->id; });
+    Check(sourceLink != offAxisSource.links.end()
+        && destinationLink != offAxisDestination.links.end(),
+        "off-axis gateway is reproduced by both endpoint regions");
+    if (sourceLink != offAxisSource.links.end()
+        && destinationLink != offAxisDestination.links.end())
+    {
+        world::TransportNetwork first;
+        world::TransportNetwork second;
+        first.links.push_back(*sourceLink);
+        second.links.push_back(*destinationLink);
+        Check(Fingerprint(first) == Fingerprint(second),
+            "off-axis endpoints agree on route and chunk coverage");
+    }
+    std::vector<world::TransportRegionSnapshot> offAxisSnapshots(2);
+    offAxisSnapshots[0].coordinate = { 0, 0 };
+    offAxisSnapshots[0].network = offAxisSource;
+    offAxisSnapshots[1].coordinate = { 5, 3 };
+    offAxisSnapshots[1].network = offAxisDestination;
+    const world::TransportAuditReport offAxisAudit =
+        world::AuditTransportRegions(offAxisSnapshots);
+    const bool missingReciprocal = std::any_of(offAxisAudit.issues.begin(),
+        offAxisAudit.issues.end(), [](const world::TransportAuditIssue& issue)
+        { return issue.kind ==
+            world::TransportAuditIssueKind::MissingReciprocalLink; });
+    Check(!missingReciprocal,
+        "off-axis gateway passes reciprocal-link audit");
+
+    citiesByMacro.clear();
+    citiesByMacro[{ 0, 0 }] = {
         MakeCity(411, 10000, 10000, world::SettlementType::Town,
             world::IndustryType::Services)
     };

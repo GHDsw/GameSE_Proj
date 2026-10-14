@@ -9,8 +9,8 @@
 
 namespace world
 {
-// v7 adds reciprocal 2:1 regional corridors.
-constexpr std::uint32_t kTransportGeneratorVersion = 7;
+// v8 adds symmetric sparse off-axis links.
+constexpr std::uint32_t kTransportGeneratorVersion = 8;
 
 enum class RoadClass : std::uint8_t
 {

@@ -110,3 +110,11 @@ outline marks a city in a macro region whose bounded gateway search was
 exhausted. An open audit boundary or disconnected observed component is not
 proof of global isolation. The owning and non-owning audit inputs are compared
 in tests.
+
+Transport v7 searches 2:1 off-axis corridors out to the same sixteen-macro
+regional boundary (eight corridor steps). Both endpoints generate the same
+link even if one endpoint has another adjacent city. The audit also reports a
+missing reciprocal link only when both endpoint-owning macro regions were
+sampled. Arbitrary off-axis directions and gaps beyond the search boundary
+remain unresolved; the local outer-ring fallback can still create a one-sided
+link, which the audit now exposes when both owners are inspected.

@@ -34,7 +34,8 @@ enum class TransportAuditIssueKind : std::uint8_t
     GatewaySearchExhausted,
     DisconnectedObservedGraph,
     DisconnectedMajorCities,
-    InvalidRegionReference
+    InvalidRegionReference,
+    MissingReciprocalLink
 };
 
 struct TransportAuditIssue

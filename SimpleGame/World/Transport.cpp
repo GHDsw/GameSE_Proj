@@ -156,9 +156,11 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
 
     // Scan from both ends of a sparse corridor. Each endpoint can reproduce
     // the same stable link even when the other endpoint is outside the view.
-    constexpr std::int64_t directions[8][2] = {
+    constexpr std::int64_t directions[][2] = {
         { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
-        { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 }
+        { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 },
+        { 2, 1 }, { 2, -1 }, { -2, 1 }, { -2, -1 },
+        { 1, 2 }, { 1, -2 }, { -1, 2 }, { -1, -2 }
     };
     std::map<std::pair<std::int64_t, std::int64_t>,
         std::vector<CityAnchor>> distantCities;
@@ -180,7 +182,12 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     bool hasDirectionalGateway = false;
     for (const auto& direction : directions)
     {
-        for (int step = 1; step <= parameters_.maximumRegionalGapMacroRegions;
+        // Limit the longest axis, not the number of steps: a 2:1 ray must
+        // remain inside the configured macro-region search boundary.
+        const int maximumStep = parameters_.maximumRegionalGapMacroRegions
+            / static_cast<int>((std::max)(std::abs(direction[0]),
+                std::abs(direction[1])));
+        for (int step = 1; step <= maximumStep;
             ++step)
         {
             GridCoordinate neighbor;

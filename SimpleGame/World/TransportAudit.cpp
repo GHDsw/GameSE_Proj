@@ -96,6 +96,7 @@ TransportAuditReport AuditTransportRegions(
     std::set<RegionKey> sampledRegions;
     std::map<std::uint64_t, CityAnchor> cities;
     std::map<std::uint64_t, TransportLink> links;
+    std::map<std::uint64_t, std::set<RegionKey>> linkRegions;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> connections;
     std::set<std::uint64_t> ownedIds;
     std::set<std::uint64_t> ownedMajorIds;
@@ -137,6 +138,7 @@ TransportAuditReport AuditTransportRegions(
                 region, 0);
         for (const TransportLink& link : snapshot->network->links)
         {
+            linkRegions[link.id].insert(Key(region));
             const auto inserted = links.emplace(link.id, link);
             if (!inserted.second && !SameLink(inserted.first->second, link))
                 issue(TransportAuditIssueKind::ConflictingLink,
@@ -168,6 +170,20 @@ TransportAuditReport AuditTransportRegions(
             continue;
         }
         region = GridAt(a->second.position, kMacroRegionSize);
+        const RegionKey ownerA = Key(region);
+        const RegionKey ownerB = Key(GridAt(b->second.position,
+            kMacroRegionSize));
+        if (ownerA != ownerB)
+        {
+            if (sampledRegions.count(ownerA) != 0
+                && linkRegions[link.id].count(ownerA) == 0)
+                issue(TransportAuditIssueKind::MissingReciprocalLink,
+                    region, link.id);
+            if (sampledRegions.count(ownerB) != 0
+                && linkRegions[link.id].count(ownerB) == 0)
+                issue(TransportAuditIssueKind::MissingReciprocalLink,
+                    GridAt(b->second.position, kMacroRegionSize), link.id);
+        }
         bool valid = true;
         if (link.settlementA == link.settlementB || link.route.size() < 2
             || !SamePosition(link.route.front(), a->second.position)

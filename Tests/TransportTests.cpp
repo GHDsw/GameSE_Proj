@@ -329,6 +329,47 @@ void TestSparseBackbone()
 
     citiesByMacro.clear();
     citiesByMacro[{ 0, 0 }] = {
+        MakeCity(411, 10000, 10000, world::SettlementType::Town,
+            world::IndustryType::Services)
+    };
+    citiesByMacro[{ 10, 5 }] = {
+        MakeCity(412, 10 * macro + 10000, 5 * macro + 10000,
+            world::SettlementType::Town, world::IndustryType::Services)
+    };
+    citiesByMacro[{ 10, 6 }] = {
+        MakeCity(413, 10 * macro + 10000, 6 * macro + 10000,
+            world::SettlementType::Town, world::IndustryType::Services)
+    };
+    world::TransportNetwork slantedSource;
+    world::TransportNetwork slantedDestination;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, slantedSource)
+        && generator.TryGenerateMacroRegion({ 10, 5 }, slantedDestination),
+        "distant 2:1 corridor generates from both ends");
+    const auto outgoing = std::find_if(slantedSource.links.begin(),
+        slantedSource.links.end(), [](const world::TransportLink& link)
+        { return link.settlementA == 411 && link.settlementB == 412; });
+    const auto incoming = outgoing == slantedSource.links.end()
+        ? slantedDestination.links.end()
+        : std::find_if(slantedDestination.links.begin(),
+            slantedDestination.links.end(), [&outgoing](
+                const world::TransportLink& link)
+            { return link.id == outgoing->id; });
+    Check(outgoing != slantedSource.links.end()
+        && incoming != slantedDestination.links.end(),
+        "2:1 corridor is reproduced despite a nearer destination neighbor");
+    if (outgoing != slantedSource.links.end()
+        && incoming != slantedDestination.links.end())
+    {
+        world::TransportNetwork first;
+        world::TransportNetwork second;
+        first.links.push_back(*outgoing);
+        second.links.push_back(*incoming);
+        Check(Fingerprint(first) == Fingerprint(second),
+            "both endpoints agree on the 2:1 route and chunk coverage");
+    }
+
+    citiesByMacro.clear();
+    citiesByMacro[{ 0, 0 }] = {
         MakeCity(505, 10000, 10000, world::SettlementType::Town,
             world::IndustryType::Services)
     };
@@ -592,6 +633,17 @@ void TestTransportAudit()
         && healthy.observedMajorComponents == 1
         && !healthy.hasOpenBoundary,
         "complete sampled corridor passes transport audit");
+
+    std::vector<world::TransportRegionSnapshot> oneSided = snapshots;
+    oneSided[0].network.links.clear();
+    const world::TransportAuditReport asymmetric =
+        world::AuditTransportRegions(oneSided);
+    Check(std::any_of(asymmetric.issues.begin(), asymmetric.issues.end(),
+        [](const world::TransportAuditIssue& issue)
+        {
+            return issue.kind
+                == world::TransportAuditIssueKind::MissingReciprocalLink;
+        }), "one-sided link is detected when both owners are sampled");
 
     const std::vector<world::TransportRegionView> views = {
         { snapshots[0].coordinate, &snapshots[0].network },

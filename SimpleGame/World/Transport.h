@@ -9,8 +9,8 @@
 
 namespace world
 {
-// v6 adds regional gateways and coarse-to-fine route planning.
-constexpr std::uint32_t kTransportGeneratorVersion = 6;
+// v7 adds reciprocal 2:1 regional corridors.
+constexpr std::uint32_t kTransportGeneratorVersion = 7;
 
 enum class RoadClass : std::uint8_t
 {

@@ -4,6 +4,8 @@
 It checks all four coordinate levels at positive and negative edges and corners,
 `int64` limits, floating-origin conversion, derived seeds, stable IDs, generation order,
 and fixed quarter-view projection.
+It also checks conservative viewport rejection for interior, exterior,
+edge-touching, and long crossing quads.
 
 From a Visual Studio Developer PowerShell in the repository root:
 

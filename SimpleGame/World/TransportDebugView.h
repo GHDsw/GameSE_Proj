@@ -13,7 +13,7 @@ class TransportDebugView
 {
 public:
     void Render(Renderer& renderer, const TransportGenerator& generator,
-        WorldPosition focus, float pixelsPerMeter);
+        WorldPosition focus, float pixelsPerMeter, int viewportSize);
 
     const TransportAuditReport& LastAudit() const { return audit_; }
     std::uint64_t AuditRevision() const { return auditRevision_; }

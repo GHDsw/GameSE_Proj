@@ -88,7 +88,7 @@ Color SampleColor(const TerrainSample& sample, TerrainViewMode mode)
 }
 
 void DrawGroundQuad(Renderer& renderer, float x0, float z0, float x1, float z1,
-    float pixelsPerMeter, Color color)
+    float pixelsPerMeter, int viewportSize, Color color)
 {
     const ScreenPoint corners[4] = {
         ProjectGround(x0, z0, pixelsPerMeter),
@@ -96,11 +96,12 @@ void DrawGroundQuad(Renderer& renderer, float x0, float z0, float x1, float z1,
         ProjectGround(x1, z1, pixelsPerMeter),
         ProjectGround(x0, z1, pixelsPerMeter)
     };
-    renderer.DrawSolidQuad(corners, color.r, color.g, color.b, 1.0f);
+    if (IntersectsViewport(corners, viewportSize, viewportSize))
+        renderer.DrawSolidQuad(corners, color.r, color.g, color.b, 1.0f);
 }
 
 void DrawMacroBoundary(Renderer& renderer, WorldPosition focus,
-    float pixelsPerMeter)
+    float pixelsPerMeter, int viewportSize)
 {
     if (pixelsPerMeter > 0.1f)
         return;
@@ -115,9 +116,10 @@ void DrawMacroBoundary(Renderer& renderer, WorldPosition focus,
         const float x = i * size - originX;
         const float z = i * size - originZ;
         DrawGroundQuad(renderer, x, -size - originZ, x + width,
-            2.0f * size - originZ, pixelsPerMeter, line);
+            2.0f * size - originZ, pixelsPerMeter, viewportSize, line);
         DrawGroundQuad(renderer, -size - originX, z,
-            2.0f * size - originX, z + width, pixelsPerMeter, line);
+            2.0f * size - originX, z + width, pixelsPerMeter, viewportSize,
+            line);
     }
 }
 }
@@ -146,6 +148,19 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
         {
             const std::int64_t localX = dx * tileSize - offsetX;
             const std::int64_t localZ = dz * tileSize - offsetZ;
+            const float x0 = static_cast<float>(localX);
+            const float z0 = static_cast<float>(localZ);
+            const float x1 = static_cast<float>(localX + tileSize);
+            const float z1 = static_cast<float>(localZ + tileSize);
+            const ScreenPoint corners[4] = {
+                ProjectGround(x0, z0, pixelsPerMeter),
+                ProjectGround(x1, z0, pixelsPerMeter),
+                ProjectGround(x1, z1, pixelsPerMeter),
+                ProjectGround(x0, z1, pixelsPerMeter)
+            };
+            if (!IntersectsViewport(corners, viewportSize, viewportSize))
+                continue;
+
             WorldPosition position;
             if (!TryAdd(focus.x, localX + tileSize / 2, position.x)
                 || !TryAdd(focus.z, localZ + tileSize / 2, position.z))
@@ -162,13 +177,9 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
             }
             else
                 color = SampleColor(terrain.Sample(position), mode);
-            DrawGroundQuad(renderer, static_cast<float>(localX),
-                static_cast<float>(localZ),
-                static_cast<float>(localX + tileSize),
-                static_cast<float>(localZ + tileSize),
-                pixelsPerMeter, color);
+            renderer.DrawSolidQuad(corners, color.r, color.g, color.b, 1.0f);
         }
     }
-    DrawMacroBoundary(renderer, focus, pixelsPerMeter);
+    DrawMacroBoundary(renderer, focus, pixelsPerMeter, viewportSize);
 }
 }

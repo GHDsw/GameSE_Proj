@@ -1,5 +1,6 @@
 #include "CityDebugView.h"
 
+#include <cmath>
 #include <vector>
 
 #include "ViewProjection.h"
@@ -7,7 +8,7 @@
 namespace world
 {
 void CityDebugView::Render(Renderer& renderer, const CityGenerator& cities,
-    WorldPosition focus, float pixelsPerMeter) const
+    WorldPosition focus, float pixelsPerMeter, int viewportSize) const
 {
     // City anchors are diagnostic markers, not constructed world Actors yet.
     if (pixelsPerMeter > 0.12f)
@@ -33,6 +34,10 @@ void CityDebugView::Render(Renderer& renderer, const CityGenerator& cities,
                 const float localZ = static_cast<float>(city.position.z - focus.z);
                 const ScreenPoint point = ProjectGround(localX, localZ, pixelsPerMeter);
                 const float markerSize = 9.0f + 2.0f * static_cast<float>(city.type);
+                const float visibleLimit = 0.5f * viewportSize + markerSize;
+                if (std::fabs(point.x) > visibleLimit
+                    || std::fabs(point.y) > visibleLimit)
+                    continue;
                 const bool urban = city.type >= SettlementType::City;
                 renderer.DrawSolidRect(point.x, point.y, 0.0f, markerSize,
                     urban ? 0.95f : 0.94f,

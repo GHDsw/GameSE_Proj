@@ -164,6 +164,44 @@ void TestQuarterView()
             "quarter-view projection round-trips ground coordinates");
     }
 }
+
+void TestViewportCulling()
+{
+    const world::ScreenPoint inside[4] = {
+        { -20.0f, -20.0f }, { 20.0f, -20.0f },
+        { 20.0f, 20.0f }, { -20.0f, 20.0f }
+    };
+    Check(world::IntersectsViewport(inside, 800, 800),
+        "quad inside viewport remains visible");
+
+    const world::ScreenPoint leftOutside[4] = {
+        { -430.0f, -10.0f }, { -410.0f, -10.0f },
+        { -410.0f, 10.0f }, { -430.0f, 10.0f }
+    };
+    Check(!world::IntersectsViewport(leftOutside, 800, 800),
+        "quad wholly outside viewport is culled");
+
+    const world::ScreenPoint touchingEdge[4] = {
+        { -420.0f, -10.0f }, { -400.0f, -10.0f },
+        { -400.0f, 10.0f }, { -420.0f, 10.0f }
+    };
+    Check(world::IntersectsViewport(touchingEdge, 800, 800),
+        "quad touching viewport edge remains visible");
+
+    const world::ScreenPoint crossingViewport[4] = {
+        { -600.0f, -10.0f }, { 600.0f, -10.0f },
+        { 600.0f, 10.0f }, { -600.0f, 10.0f }
+    };
+    Check(world::IntersectsViewport(crossingViewport, 800, 800),
+        "long road quad crossing viewport is retained");
+
+    const world::ScreenPoint belowViewport[4] = {
+        { -10.0f, -510.0f }, { 10.0f, -510.0f },
+        { 10.0f, -490.0f }, { -10.0f, -490.0f }
+    };
+    Check(!world::IntersectsViewport(belowViewport, 800, 800),
+        "quad outside vertical viewport is culled");
+}
 }
 
 int main()
@@ -172,6 +210,7 @@ int main()
     TestFloatingOrigin();
     TestDeterminism();
     TestQuarterView();
+    TestViewportCulling();
     if (failures == 0)
         std::cout << "World core tests passed.\n";
     return failures == 0 ? 0 : 1;

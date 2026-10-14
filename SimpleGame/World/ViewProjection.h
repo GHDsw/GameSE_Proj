@@ -32,6 +32,28 @@ inline ScreenPoint ProjectElevated(float x, float z, float height,
     return point;
 }
 
+// Conservative screen-space culling: overlapping bounds may still be outside
+// a rotated quad, but a visible part of the quad is never rejected.
+inline bool IntersectsViewport(const ScreenPoint (&corners)[4],
+    int viewportWidth, int viewportHeight)
+{
+    float minimumX = corners[0].x;
+    float maximumX = corners[0].x;
+    float minimumY = corners[0].y;
+    float maximumY = corners[0].y;
+    for (const ScreenPoint& corner : corners)
+    {
+        if (corner.x < minimumX) minimumX = corner.x;
+        if (corner.x > maximumX) maximumX = corner.x;
+        if (corner.y < minimumY) minimumY = corner.y;
+        if (corner.y > maximumY) maximumY = corner.y;
+    }
+    const float halfWidth = 0.5f * viewportWidth;
+    const float halfHeight = 0.5f * viewportHeight;
+    return maximumX >= -halfWidth && minimumX <= halfWidth
+        && maximumY >= -halfHeight && minimumY <= halfHeight;
+}
+
 inline GroundOffset UnprojectGround(ScreenPoint point, float pixelsPerMeter)
 {
     constexpr float kHorizontal = 0.8660254f;

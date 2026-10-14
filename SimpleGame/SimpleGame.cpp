@@ -192,7 +192,26 @@ void UpdateMovement(int)
     glutTimerFunc(kMovementTickMilliseconds, UpdateMovement, 0);
 }
 
-void PrintFrameDiagnostics(const Renderer* renderer)
+struct FrameDiagnostics
+{
+    std::uint64_t terrainDrawCalls = 0;
+    std::uint64_t transportDrawCalls = 0;
+    std::uint64_t cityDrawCalls = 0;
+    std::uint64_t actorDrawCalls = 0;
+    double terrainMilliseconds = 0.0;
+    double transportMilliseconds = 0.0;
+    double cityMilliseconds = 0.0;
+    double actorMilliseconds = 0.0;
+};
+
+double ElapsedMilliseconds(std::chrono::steady_clock::time_point start,
+    std::chrono::steady_clock::time_point end)
+{
+    return std::chrono::duration<double, std::milli>(end - start).count();
+}
+
+void PrintFrameDiagnostics(const Renderer* renderer,
+    const FrameDiagnostics& diagnostics, double frameMilliseconds)
 {
     using Clock = std::chrono::steady_clock;
     static const Clock::time_point firstFrame = Clock::now();
@@ -217,12 +236,22 @@ void PrintFrameDiagnostics(const Renderer* renderer)
         ? renderer->FrameRectDrawCallCount() : 0;
     const std::uint64_t quadCalls = renderer
         ? renderer->FrameQuadDrawCallCount() : 0;
-    std::cout << "Frame " << frameNumber << " | draw calls "
+    std::cout << std::fixed << std::setprecision(1)
+        << "Frame " << frameNumber << " | draw calls "
         << (renderer ? renderer->FrameDrawCallCount() : 0)
         << " (rect " << rectCalls << ", quad " << quadCalls << ")"
+        << " [terrain " << diagnostics.terrainDrawCalls
+        << ", transport " << diagnostics.transportDrawCalls
+        << ", city " << diagnostics.cityDrawCalls
+        << ", actor " << diagnostics.actorDrawCalls << "]"
+        << " | frame ms " << frameMilliseconds
+        << " [terrain " << diagnostics.terrainMilliseconds
+        << ", transport " << diagnostics.transportMilliseconds
+        << ", city " << diagnostics.cityMilliseconds
+        << ", actor " << diagnostics.actorMilliseconds << "]"
         << " | FPS ";
     if (fps > 0.0)
-        std::cout << std::fixed << std::setprecision(1) << fps;
+        std::cout << fps;
     else
         std::cout << "sampling";
     std::cout << '\n';
@@ -230,25 +259,52 @@ void PrintFrameDiagnostics(const Renderer* renderer)
 
 void RenderScene()
 {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point frameStart = Clock::now();
+    FrameDiagnostics diagnostics;
     if (gRenderer)
         gRenderer->BeginFrame();
     glClearColor(0.015f, 0.019f, 0.035f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (gRenderer && gRenderer->IsInitialized() && gPlayer)
     {
+        const Clock::time_point terrainStart = Clock::now();
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize, gViewMode, &gCities);
+        diagnostics.terrainMilliseconds = ElapsedMilliseconds(terrainStart,
+            Clock::now());
+        diagnostics.terrainDrawCalls = gRenderer->FrameDrawCallCount();
+
+        const Clock::time_point transportStart = Clock::now();
         const std::uint64_t auditRevision = gTransportView.AuditRevision();
         gTransportView.Render(*gRenderer, gTransport, gPlayer->Position(),
-            gPixelsPerMeter);
+            gPixelsPerMeter, kWindowSize);
         if (auditRevision != gTransportView.AuditRevision())
             UpdateDebugTitle();
+        diagnostics.transportMilliseconds = ElapsedMilliseconds(
+            transportStart, Clock::now());
+        const std::uint64_t afterTransport = gRenderer->FrameDrawCallCount();
+        diagnostics.transportDrawCalls = afterTransport
+            - diagnostics.terrainDrawCalls;
+
+        const Clock::time_point cityStart = Clock::now();
         gCityView.Render(*gRenderer, gCities, gPlayer->Position(),
-            gPixelsPerMeter);
+            gPixelsPerMeter, kWindowSize);
+        diagnostics.cityMilliseconds = ElapsedMilliseconds(cityStart,
+            Clock::now());
+        const std::uint64_t afterCity = gRenderer->FrameDrawCallCount();
+        diagnostics.cityDrawCalls = afterCity - afterTransport;
+
+        const Clock::time_point actorStart = Clock::now();
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
+        diagnostics.actorMilliseconds = ElapsedMilliseconds(actorStart,
+            Clock::now());
+        diagnostics.actorDrawCalls = gRenderer->FrameDrawCallCount()
+            - afterCity;
     }
     glutSwapBuffers();
-    PrintFrameDiagnostics(gRenderer.get());
+    PrintFrameDiagnostics(gRenderer.get(), diagnostics,
+        ElapsedMilliseconds(frameStart, Clock::now()));
 }
 
 void KeyInput(unsigned char key, int, int)

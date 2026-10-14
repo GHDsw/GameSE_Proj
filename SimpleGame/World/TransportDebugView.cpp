@@ -13,7 +13,7 @@ namespace world
 {
 void TransportDebugView::Render(Renderer& renderer,
     const TransportGenerator& generator, WorldPosition focus,
-    float pixelsPerMeter)
+    float pixelsPerMeter, int viewportSize)
 {
     if (pixelsPerMeter > 0.12f)
         return;
@@ -149,6 +149,8 @@ void TransportDebugView::Render(Renderer& renderer,
                 { to.x - normalX, to.y - normalY },
                 { from.x - normalX, from.y - normalY }
             };
+            if (!IntersectsViewport(corners, viewportSize, viewportSize))
+                continue;
             renderer.DrawSolidQuad(corners, segmentRed, segmentGreen,
                 segmentBlue, 1.0f);
         }
@@ -169,6 +171,10 @@ void TransportDebugView::Render(Renderer& renderer,
                     - focus.x),
                 static_cast<float>(static_cast<double>(city.position.z)
                     - focus.z), pixelsPerMeter);
+            const float visibleLimit = 0.5f * viewportSize + 25.0f;
+            if (std::fabs(point.x) > visibleLimit
+                || std::fabs(point.y) > visibleLimit)
+                continue;
             renderer.DrawSolidRect(point.x, point.y, 0.0f, 25.0f,
                 1.0f, 0.08f, 0.08f, 1.0f);
             renderer.DrawSolidRect(point.x, point.y, 0.0f, 20.0f,

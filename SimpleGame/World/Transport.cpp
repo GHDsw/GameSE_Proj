@@ -339,7 +339,7 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                 || (ownedIds.count(link.settlementB) != 0
                     && ownedIds.count(link.settlementA) == 0);
         });
-    if (!TryMaterializeRoutes(generated))
+    if (!TryMaterializeRoutes(generated, cacheMacroRoutes_))
         return false;
     output = std::move(generated);
     return true;
@@ -350,7 +350,7 @@ bool TransportGenerator::TryBuildNetwork(std::vector<CityAnchor> settlements,
 {
     TransportNetwork generated;
     if (!TryBuildTopology(std::move(settlements), generated)
-        || !TryMaterializeRoutes(generated))
+        || !TryMaterializeRoutes(generated, false))
         return false;
     output = std::move(generated);
     return true;
@@ -473,7 +473,8 @@ bool TransportGenerator::TryBuildTopology(std::vector<CityAnchor> settlements,
     return true;
 }
 
-bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network) const
+bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network,
+    bool useCache) const
 {
     std::map<std::uint64_t, WorldPosition> positions;
     for (const CityAnchor& city : network.settlements)
@@ -482,14 +483,56 @@ bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network) const
     {
         const auto a = positions.find(link.settlementA);
         const auto b = positions.find(link.settlementB);
-        if (a == positions.end() || b == positions.end()
-            || !TryRoute(a->second, b->second, link.roadClass, link.route))
+        if (a == positions.end() || b == positions.end())
+            return false;
+        if (useCache)
+        {
+            std::lock_guard<std::mutex> lock(routeCacheMutex_);
+            const auto found = cachedRoutes_.find(link.id);
+            if (found != cachedRoutes_.end()
+                && found->second.link.settlementA == link.settlementA
+                && found->second.link.settlementB == link.settlementB
+                && found->second.link.roadClass == link.roadClass
+                && !found->second.link.route.empty()
+                && SamePosition(found->second.link.route.front(), a->second)
+                && SamePosition(found->second.link.route.back(), b->second))
+            {
+                recentRoutes_.splice(recentRoutes_.begin(), recentRoutes_,
+                    found->second.recent);
+                link.route = found->second.link.route;
+                link.routeSurfaces = found->second.link.routeSurfaces;
+                link.crossedChunks = found->second.link.crossedChunks;
+                if (std::find(link.routeSurfaces.begin(),
+                    link.routeSurfaces.end(), RouteSurface::Ferry)
+                    != link.routeSurfaces.end())
+                    link.hasFreightRail = false;
+                continue;
+            }
+        }
+        if (!TryRoute(a->second, b->second, link.roadClass, link.route))
             return false;
         ClassifyRouteSurfaces(link);
         if (std::find(link.routeSurfaces.begin(), link.routeSurfaces.end(),
             RouteSurface::Ferry) != link.routeSurfaces.end())
             link.hasFreightRail = false;
         CollectTransportChunks(link.route, link.crossedChunks);
+        if (useCache)
+        {
+            std::lock_guard<std::mutex> lock(routeCacheMutex_);
+            if (cachedRoutes_.count(link.id) == 0)
+            {
+                recentRoutes_.push_front(link.id);
+                CachedRoute cached;
+                cached.link = link;
+                cached.recent = recentRoutes_.begin();
+                cachedRoutes_.emplace(link.id, std::move(cached));
+                if (cachedRoutes_.size() > kMaximumCachedRoutes)
+                {
+                    cachedRoutes_.erase(recentRoutes_.back());
+                    recentRoutes_.pop_back();
+                }
+            }
+        }
     }
     return true;
 }

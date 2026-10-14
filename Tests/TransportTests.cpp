@@ -270,6 +270,21 @@ void TestMacroRegionOwnership()
         Check(snapshots[{ region->x, region->z }] == Fingerprint(network),
             "macro transport is independent of camera visit order");
     }
+    if (!owned.empty())
+    {
+        const auto source = [&cities](world::GridCoordinate coordinate,
+            std::vector<world::CityAnchor>& output)
+        { return cities.TryGenerateMacroRegion(coordinate, output); };
+        const world::TransportGenerator uncached(terrain, source);
+        const world::GridCoordinate coordinate = {
+            owned.begin()->first.first, owned.begin()->first.second
+        };
+        world::TransportNetwork direct;
+        Check(uncached.TryGenerateMacroRegion(coordinate, direct)
+            && snapshots[{ coordinate.x, coordinate.z }]
+                == Fingerprint(direct),
+            "cached routes match uncached regional generation");
+    }
 }
 
 void TestSparseBackbone()

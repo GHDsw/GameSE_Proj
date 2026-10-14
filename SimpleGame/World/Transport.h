@@ -1,7 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <list>
+#include <map>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -89,7 +93,8 @@ public:
             std::vector<CityAnchor>& output)
             { return cities.TryGenerateMacroRegion(coordinate, output); }),
           worldSeed_(worldSeed),
-          version_(version), parameters_(parameters) {}
+          version_(version), parameters_(parameters),
+          cacheMacroRoutes_(true) {}
 
     TransportGenerator(const TerrainGenerator& terrain,
         SettlementSource settlements, std::uint64_t worldSeed = kWorldSeed,
@@ -119,9 +124,17 @@ public:
         TransportNetwork& output) const;
 
 private:
+    struct CachedRoute
+    {
+        TransportLink link;
+        std::list<std::uint64_t>::iterator recent;
+    };
+    static constexpr std::size_t kMaximumCachedRoutes = 128;
+
     bool TryBuildTopology(std::vector<CityAnchor> settlements,
         TransportNetwork& output) const;
-    bool TryMaterializeRoutes(TransportNetwork& network) const;
+    bool TryMaterializeRoutes(TransportNetwork& network,
+        bool useCache) const;
     bool TryRoute(WorldPosition a, WorldPosition b, RoadClass roadClass,
         std::vector<WorldPosition>& output) const;
     bool TryRouteWindow(WorldPosition a, WorldPosition b, RoadClass roadClass,
@@ -133,5 +146,11 @@ private:
     std::uint64_t worldSeed_;
     std::uint32_t version_;
     TransportParameters parameters_;
+    // Only the immutable TerrainGenerator + CityGenerator constructor enables
+    // this bounded cache. Custom data sources may change between calls.
+    bool cacheMacroRoutes_ = false;
+    mutable std::mutex routeCacheMutex_;
+    mutable std::list<std::uint64_t> recentRoutes_;
+    mutable std::map<std::uint64_t, CachedRoute> cachedRoutes_;
 };
 }

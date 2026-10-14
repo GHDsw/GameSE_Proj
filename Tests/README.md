@@ -103,3 +103,10 @@ metadata, exact crossed-chunk coverage, local gateway exhaustion, and observed
 connected components. An observed disconnected component can still connect
 through uninspected regions when the audit boundary is open. The tests include
 deliberately corrupted links and disconnected major cities.
+The runtime transport overlay audits its cached nearby macro regions whenever
+that cache changes, without copying route data. At transport-map zoom the
+window title shows observed city/link/component and warning counts. A red
+outline marks a city in a macro region whose bounded gateway search was
+exhausted. An open audit boundary or disconnected observed component is not
+proof of global isolation. The owning and non-owning audit inputs are compared
+in tests.

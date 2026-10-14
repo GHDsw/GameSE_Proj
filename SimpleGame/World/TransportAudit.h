@@ -14,6 +14,12 @@ struct TransportRegionSnapshot
     TransportNetwork network;
 };
 
+struct TransportRegionView
+{
+    GridCoordinate coordinate;
+    const TransportNetwork* network = nullptr;
+};
+
 enum class TransportAuditIssueKind : std::uint8_t
 {
     DuplicateRegion,
@@ -27,7 +33,8 @@ enum class TransportAuditIssueKind : std::uint8_t
     InvalidChunkCoverage,
     GatewaySearchExhausted,
     DisconnectedObservedGraph,
-    DisconnectedMajorCities
+    DisconnectedMajorCities,
+    InvalidRegionReference
 };
 
 struct TransportAuditIssue
@@ -57,5 +64,11 @@ struct TransportAuditParameters
 // proof of global isolation when hasOpenBoundary is true.
 TransportAuditReport AuditTransportRegions(
     const std::vector<TransportRegionSnapshot>& snapshots,
+    TransportAuditParameters parameters = {});
+
+// The networks must remain alive for the duration of this call. This form
+// avoids copying route data from the live debug-view cache.
+TransportAuditReport AuditTransportRegions(
+    const std::vector<TransportRegionView>& regions,
     TransportAuditParameters parameters = {});
 }

@@ -593,6 +593,28 @@ void TestTransportAudit()
         && !healthy.hasOpenBoundary,
         "complete sampled corridor passes transport audit");
 
+    const std::vector<world::TransportRegionView> views = {
+        { snapshots[0].coordinate, &snapshots[0].network },
+        { snapshots[1].coordinate, &snapshots[1].network }
+    };
+    const world::TransportAuditReport live =
+        world::AuditTransportRegions(views);
+    Check(live.issues.empty()
+        && live.ownedSettlements == healthy.ownedSettlements
+        && live.uniqueLinks == healthy.uniqueLinks
+        && live.observedComponents == healthy.observedComponents
+        && live.observedMajorComponents == healthy.observedMajorComponents
+        && live.hasOpenBoundary == healthy.hasOpenBoundary,
+        "live region views match owning snapshot audit");
+    const std::vector<world::TransportRegionView> invalidView = {
+        { { 0, 0 }, nullptr }
+    };
+    const world::TransportAuditReport invalid =
+        world::AuditTransportRegions(invalidView);
+    Check(invalid.issues.size() == 1 && invalid.issues.front().kind
+        == world::TransportAuditIssueKind::InvalidRegionReference,
+        "null live region reference is reported");
+
     const auto hasIssue = [](const world::TransportAuditReport& report,
         world::TransportAuditIssueKind kind)
     {
@@ -608,7 +630,8 @@ void TestTransportAudit()
         && reversed.observedComponents == healthy.observedComponents,
         "audit result is independent of snapshot order");
     const world::TransportAuditReport partial =
-        world::AuditTransportRegions({ snapshots.front() });
+        world::AuditTransportRegions(
+            std::vector<world::TransportRegionSnapshot>{ snapshots.front() });
     Check(partial.hasOpenBoundary,
         "single-endpoint audit cannot claim global connectivity");
 

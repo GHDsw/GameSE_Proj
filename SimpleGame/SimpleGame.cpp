@@ -93,6 +93,24 @@ void UpdateDebugTitle()
     const world::TerrainSample terrain = gTerrain.Sample(position);
     std::wostringstream title;
     title << std::fixed << std::setprecision(2);
+    if (gPixelsPerMeter <= 0.12f && gTransportView.AuditRevision() != 0)
+    {
+        const world::TransportAuditReport& audit = gTransportView.LastAudit();
+        const std::size_t exhausted = static_cast<std::size_t>(std::count_if(
+            audit.issues.begin(), audit.issues.end(),
+            [](const world::TransportAuditIssue& issue)
+            {
+                return issue.kind
+                    == world::TransportAuditIssueKind::GatewaySearchExhausted;
+            }));
+        title << L"주변 교통: 도시 " << audit.ownedSettlements
+            << L", 길 " << audit.uniqueLinks
+            << L", 관측 연결망 " << audit.observedComponents
+            << L", 경고 " << audit.issues.size()
+            << L"(탐색한계 " << exhausted << L")"
+            << (audit.hasOpenBoundary ? L", 미조사 경계 있음" : L"")
+            << L" | ";
+    }
     if (gViewMode == world::TerrainViewMode::CityScore)
     {
         const world::CityScore score = gCities.EvaluateSite(position);
@@ -181,8 +199,11 @@ void RenderScene()
     {
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize, gViewMode, &gCities);
+        const std::uint64_t auditRevision = gTransportView.AuditRevision();
         gTransportView.Render(*gRenderer, gTransport, gPlayer->Position(),
             gPixelsPerMeter);
+        if (auditRevision != gTransportView.AuditRevision())
+            UpdateDebugTitle();
         gCityView.Render(*gRenderer, gCities, gPlayer->Position(),
             gPixelsPerMeter);
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);

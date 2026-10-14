@@ -80,17 +80,17 @@ std::uint64_t Root(std::map<std::uint64_t, std::uint64_t>& parents,
 }
 
 TransportAuditReport AuditTransportRegions(
-    const std::vector<TransportRegionSnapshot>& snapshots,
+    const std::vector<TransportRegionView>& regions,
     TransportAuditParameters parameters)
 {
     TransportAuditReport report;
-    std::vector<const TransportRegionSnapshot*> ordered;
-    ordered.reserve(snapshots.size());
-    for (const TransportRegionSnapshot& snapshot : snapshots)
-        ordered.push_back(&snapshot);
+    std::vector<const TransportRegionView*> ordered;
+    ordered.reserve(regions.size());
+    for (const TransportRegionView& region : regions)
+        ordered.push_back(&region);
     std::sort(ordered.begin(), ordered.end(),
-        [](const TransportRegionSnapshot* a,
-            const TransportRegionSnapshot* b)
+        [](const TransportRegionView* a,
+            const TransportRegionView* b)
         { return Key(a->coordinate) < Key(b->coordinate); });
 
     std::set<RegionKey> sampledRegions;
@@ -103,16 +103,21 @@ TransportAuditReport AuditTransportRegions(
         GridCoordinate region, std::uint64_t featureId)
     { report.issues.push_back({ kind, region, featureId }); };
 
-    for (const TransportRegionSnapshot* snapshot : ordered)
+    for (const TransportRegionView* snapshot : ordered)
     {
         const GridCoordinate region = snapshot->coordinate;
+        if (!snapshot->network)
+        {
+            issue(TransportAuditIssueKind::InvalidRegionReference, region, 0);
+            continue;
+        }
         if (!sampledRegions.insert(Key(region)).second)
         {
             issue(TransportAuditIssueKind::DuplicateRegion, region, 0);
             continue;
         }
         bool ownsSettlement = false;
-        for (const CityAnchor& city : snapshot->network.settlements)
+        for (const CityAnchor& city : snapshot->network->settlements)
         {
             const auto inserted = cities.emplace(city.id, city);
             if (!inserted.second
@@ -127,10 +132,10 @@ TransportAuditReport AuditTransportRegions(
                     ownedMajorIds.insert(city.id);
             }
         }
-        if (ownsSettlement && snapshot->network.gatewaySearchExhausted)
+        if (ownsSettlement && snapshot->network->gatewaySearchExhausted)
             issue(TransportAuditIssueKind::GatewaySearchExhausted,
                 region, 0);
-        for (const TransportLink& link : snapshot->network.links)
+        for (const TransportLink& link : snapshot->network->links)
         {
             const auto inserted = links.emplace(link.id, link);
             if (!inserted.second && !SameLink(inserted.first->second, link))
@@ -260,5 +265,16 @@ TransportAuditReport AuditTransportRegions(
                 < std::tie(b.kind, b.region.x, b.region.z, b.featureId);
         });
     return report;
+}
+
+TransportAuditReport AuditTransportRegions(
+    const std::vector<TransportRegionSnapshot>& snapshots,
+    TransportAuditParameters parameters)
+{
+    std::vector<TransportRegionView> regions;
+    regions.reserve(snapshots.size());
+    for (const TransportRegionSnapshot& snapshot : snapshots)
+        regions.push_back({ snapshot.coordinate, &snapshot.network });
+    return AuditTransportRegions(regions, parameters);
 }
 }

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <set>
 #include <utility>
+#include <vector>
 
 #include "ViewProjection.h"
 
@@ -18,6 +19,7 @@ void TransportDebugView::Render(Renderer& renderer,
         return;
     const GridCoordinate center = GridAt(focus, kMacroRegionSize);
     const std::int64_t radius = pixelsPerMeter <= 0.015625f ? 2 : 1;
+    bool regionsChanged = false;
     std::set<std::pair<std::int64_t, std::int64_t>> visibleRegions;
     for (std::int64_t dz = -radius; dz <= radius; ++dz)
     {
@@ -37,15 +39,30 @@ void TransportDebugView::Render(Renderer& renderer,
                 for (const TransportLink& link : generated.links)
                     knownLinks_.emplace(link.id, link);
                 regions_.emplace(key, std::move(generated));
+                regionsChanged = true;
             }
         }
     }
     for (auto region = regions_.begin(); region != regions_.end();)
     {
         if (visibleRegions.count(region->first) == 0)
+        {
             region = regions_.erase(region);
+            regionsChanged = true;
+        }
         else
             ++region;
+    }
+
+    if (regionsChanged)
+    {
+        std::vector<TransportRegionView> views;
+        views.reserve(regions_.size());
+        for (const auto& region : regions_)
+            views.push_back({ { region.first.first, region.first.second },
+                &region.second });
+        audit_ = AuditTransportRegions(views);
+        ++auditRevision_;
     }
 
     // Keep discovered long links while crossing empty macro regions. Evict
@@ -134,6 +151,28 @@ void TransportDebugView::Render(Renderer& renderer,
             };
             renderer.DrawSolidQuad(corners, segmentRed, segmentGreen,
                 segmentBlue, 1.0f);
+        }
+    }
+
+    for (const auto& region : regions_)
+    {
+        if (!region.second.gatewaySearchExhausted)
+            continue;
+        for (const CityAnchor& city : region.second.settlements)
+        {
+            const GridCoordinate owner = GridAt(city.position,
+                kMacroRegionSize);
+            if (std::make_pair(owner.x, owner.z) != region.first)
+                continue;
+            const ScreenPoint point = ProjectGround(
+                static_cast<float>(static_cast<double>(city.position.x)
+                    - focus.x),
+                static_cast<float>(static_cast<double>(city.position.z)
+                    - focus.z), pixelsPerMeter);
+            renderer.DrawSolidRect(point.x, point.y, 0.0f, 25.0f,
+                1.0f, 0.08f, 0.08f, 1.0f);
+            renderer.DrawSolidRect(point.x, point.y, 0.0f, 20.0f,
+                0.08f, 0.02f, 0.08f, 1.0f);
         }
     }
 }

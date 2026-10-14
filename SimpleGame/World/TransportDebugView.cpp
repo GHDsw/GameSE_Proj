@@ -50,6 +50,29 @@ bool TransportDebugView::Update(const TransportGenerator& generator,
             {
                 std::shared_ptr<const TransportNetwork> network =
                     std::make_shared<TransportNetwork>(std::move(result.network));
+                if (!network->settlements.empty())
+                {
+                    const std::size_t ownedCities =
+                        static_cast<std::size_t>(std::count_if(
+                            network->settlements.begin(),
+                            network->settlements.end(),
+                            [this](const CityAnchor& city)
+                            {
+                                const GridCoordinate owner = GridAt(
+                                    city.position, kMacroRegionSize);
+                                return RegionKey{ owner.x, owner.z }
+                                    == pendingKey_;
+                            }));
+                    std::size_t segmentCount = 0;
+                    for (const TransportLink& link : network->links)
+                        segmentCount += link.routeSurfaces.size();
+                    std::cerr << "Transport region " << pendingKey_.first
+                        << ',' << pendingKey_.second << " | generation "
+                        << result.generationMilliseconds << " ms | cities "
+                        << ownedCities << " | links "
+                        << network->links.size() << " | segments "
+                        << segmentCount << '\n';
+                }
                 for (std::size_t i = 0; i < network->links.size(); ++i)
                     knownLinks_.emplace(network->links[i].id,
                         KnownLink{ network, i });
@@ -151,8 +174,13 @@ bool TransportDebugView::Update(const TransportGenerator& generator,
                     [source, coordinate]()
                     {
                         PendingRegion result;
+                        const auto start = std::chrono::steady_clock::now();
                         result.success = source->TryGenerateMacroRegion(
                             coordinate, result.network);
+                        result.generationMilliseconds =
+                            std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - start)
+                                .count();
                         return result;
                     });
                 return changed;

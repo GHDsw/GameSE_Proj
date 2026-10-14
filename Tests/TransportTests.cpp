@@ -5,6 +5,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "../SimpleGame/World/Transport.h"
@@ -547,6 +548,55 @@ void TestSparseBackbone()
         "gateway exhaustion is reported beyond regional search limit");
 }
 
+void TestRegionalMajorCityAudit()
+{
+    using Key = std::pair<std::int64_t, std::int64_t>;
+    const std::int64_t macro = world::kMacroRegionSize;
+    const std::vector<world::GridCoordinate> coordinates = {
+        { 0, 0 }, { 5, 3 }, { 5, 4 }, { 8, 4 }, { 9, 6 }
+    };
+    std::map<Key, std::vector<world::CityAnchor>> cities;
+    std::uint64_t id = 1201;
+    for (world::GridCoordinate coordinate : coordinates)
+    {
+        cities[{ coordinate.x, coordinate.z }] = {
+            MakeCity(id++, coordinate.x * macro + 10000,
+                coordinate.z * macro + 10000,
+                world::SettlementType::MajorCity,
+                world::IndustryType::Services)
+        };
+    }
+    const auto source = [&cities](world::GridCoordinate coordinate,
+        std::vector<world::CityAnchor>& output)
+    {
+        const auto found = cities.find({ coordinate.x, coordinate.z });
+        output = found == cities.end()
+            ? std::vector<world::CityAnchor>{} : found->second;
+        return true;
+    };
+    const auto flatTerrain = [](world::WorldPosition)
+    { return world::TerrainSample{}; };
+    const world::TransportGenerator generator(flatTerrain, source);
+    std::vector<world::TransportRegionSnapshot> snapshots;
+    for (world::GridCoordinate coordinate : coordinates)
+    {
+        world::TransportRegionSnapshot snapshot;
+        snapshot.coordinate = coordinate;
+        Check(generator.TryGenerateMacroRegion(coordinate, snapshot.network),
+            "regional major-city transport generates");
+        snapshots.push_back(std::move(snapshot));
+    }
+    const world::TransportAuditReport report =
+        world::AuditTransportRegions(snapshots);
+    Check(report.ownedSettlements == coordinates.size()
+        && report.observedMajorComponents == 1,
+        "all sampled major cities share one transport component");
+    Check(report.issues.empty() && !report.hasOpenBoundary,
+        "sampled regional network has no reciprocal or route defects");
+    Check(report.uniqueLinks <= coordinates.size() * 2,
+        "sparse regional links do not grow into a dense graph");
+}
+
 void TestRoadClasses()
 {
     const world::TerrainGenerator terrain;
@@ -847,6 +897,7 @@ int main()
     TestTransport();
     TestMacroRegionOwnership();
     TestSparseBackbone();
+    TestRegionalMajorCityAudit();
     TestRoadClasses();
     TestWaterCrossings();
     TestTransportAudit();

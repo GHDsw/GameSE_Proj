@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <cstdlib>
 #include <fstream>
@@ -15,6 +16,10 @@ public:
 	~Renderer();
 
 	bool IsInitialized();
+	void BeginFrame();
+	std::uint64_t FrameDrawCallCount() const;
+	std::uint64_t FrameRectDrawCallCount() const;
+	std::uint64_t FrameQuadDrawCallCount() const;
 	void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
 	void DrawSolidQuad(const world::ScreenPoint (&corners)[4],
 		float r, float g, float b, float a);
@@ -35,5 +40,7 @@ private:
 	GLuint m_VBORect = 0;
 	GLuint m_VBOQuad = 0;
 	GLuint m_SolidRectShader = 0;
+	std::uint64_t m_FrameRectDrawCalls = 0;
+	std::uint64_t m_FrameQuadDrawCalls = 0;
 };
 

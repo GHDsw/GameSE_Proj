@@ -12,6 +12,7 @@ but WITHOUT ANY WARRANTY.
 
 #include <Windows.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
@@ -191,8 +192,46 @@ void UpdateMovement(int)
     glutTimerFunc(kMovementTickMilliseconds, UpdateMovement, 0);
 }
 
+void PrintFrameDiagnostics(const Renderer* renderer)
+{
+    using Clock = std::chrono::steady_clock;
+    static const Clock::time_point firstFrame = Clock::now();
+    static Clock::time_point fpsWindowStart = firstFrame;
+    static std::uint64_t fpsWindowFrames = 0;
+    static std::uint64_t frameNumber = 0;
+    static double fps = 0.0;
+
+    ++frameNumber;
+    ++fpsWindowFrames;
+    const Clock::time_point now = Clock::now();
+    const double elapsed = std::chrono::duration<double>(
+        now - fpsWindowStart).count();
+    if (elapsed >= 1.0)
+    {
+        fps = fpsWindowFrames / elapsed;
+        fpsWindowFrames = 0;
+        fpsWindowStart = now;
+    }
+
+    const std::uint64_t rectCalls = renderer
+        ? renderer->FrameRectDrawCallCount() : 0;
+    const std::uint64_t quadCalls = renderer
+        ? renderer->FrameQuadDrawCallCount() : 0;
+    std::cout << "Frame " << frameNumber << " | draw calls "
+        << (renderer ? renderer->FrameDrawCallCount() : 0)
+        << " (rect " << rectCalls << ", quad " << quadCalls << ")"
+        << " | FPS ";
+    if (fps > 0.0)
+        std::cout << std::fixed << std::setprecision(1) << fps;
+    else
+        std::cout << "sampling";
+    std::cout << '\n';
+}
+
 void RenderScene()
 {
+    if (gRenderer)
+        gRenderer->BeginFrame();
     glClearColor(0.015f, 0.019f, 0.035f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (gRenderer && gRenderer->IsInitialized() && gPlayer)
@@ -209,6 +248,7 @@ void RenderScene()
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
     }
     glutSwapBuffers();
+    PrintFrameDiagnostics(gRenderer.get());
 }
 
 void KeyInput(unsigned char key, int, int)

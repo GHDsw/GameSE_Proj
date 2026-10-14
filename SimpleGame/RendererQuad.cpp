@@ -28,6 +28,7 @@ void Renderer::DrawSolidQuad(const world::ScreenPoint (&corners)[4],
     glEnableVertexAttribArray(position);
     glVertexAttribPointer(position, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
     glDrawArrays(GL_TRIANGLES, 0, 6);
+    ++m_FrameQuadDrawCalls;
     glDisableVertexAttribArray(position);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }

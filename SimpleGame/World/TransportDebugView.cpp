@@ -71,7 +71,17 @@ bool TransportDebugView::Update(const TransportGenerator& generator,
                         << result.generationMilliseconds << " ms | cities "
                         << ownedCities << " | links "
                         << network->links.size() << " | segments "
-                        << segmentCount << '\n';
+                        << segmentCount << " | city lookup "
+                        << result.stats.cityLookupMilliseconds << " ms ("
+                        << result.stats.cityRegionQueries << " regions)"
+                        << " | topology "
+                        << result.stats.topologyMilliseconds << " ms"
+                        << " | gateways "
+                        << result.stats.gatewayMilliseconds << " ms"
+                        << " | routes "
+                        << result.stats.routeMilliseconds << " ms ("
+                        << result.stats.routeCacheHits << " cached, "
+                        << result.stats.routeComputations << " computed)\n";
                 }
                 for (std::size_t i = 0; i < network->links.size(); ++i)
                     knownLinks_.emplace(network->links[i].id,
@@ -176,7 +186,7 @@ bool TransportDebugView::Update(const TransportGenerator& generator,
                         PendingRegion result;
                         const auto start = std::chrono::steady_clock::now();
                         result.success = source->TryGenerateMacroRegion(
-                            coordinate, result.network);
+                            coordinate, result.network, &result.stats);
                         result.generationMilliseconds =
                             std::chrono::duration<double, std::milli>(
                                 std::chrono::steady_clock::now() - start)

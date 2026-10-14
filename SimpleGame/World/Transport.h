@@ -52,6 +52,18 @@ struct TransportNetwork
     bool gatewaySearchExhausted = false;
 };
 
+// Optional diagnostic data; it does not influence generated world content.
+struct TransportGenerationStats
+{
+    double cityLookupMilliseconds = 0.0;
+    double topologyMilliseconds = 0.0;
+    double gatewayMilliseconds = 0.0;
+    double routeMilliseconds = 0.0;
+    std::size_t cityRegionQueries = 0;
+    std::size_t routeCacheHits = 0;
+    std::size_t routeComputations = 0;
+};
+
 // Returns the exact ordered set of chunks traversed by a materialized route.
 void CollectTransportChunks(const std::vector<WorldPosition>& route,
     std::vector<GridCoordinate>& output);
@@ -119,7 +131,8 @@ public:
     // position. Links incident to its settlements may be shared with another
     // macro region; stable IDs allow consumers to deduplicate them.
     bool TryGenerateMacroRegion(GridCoordinate coordinate,
-        TransportNetwork& output) const;
+        TransportNetwork& output,
+        TransportGenerationStats* stats = nullptr) const;
     bool TryBuildNetwork(std::vector<CityAnchor> settlements,
         TransportNetwork& output) const;
 
@@ -134,7 +147,7 @@ private:
     bool TryBuildTopology(std::vector<CityAnchor> settlements,
         TransportNetwork& output) const;
     bool TryMaterializeRoutes(TransportNetwork& network,
-        bool useCache) const;
+        bool useCache, TransportGenerationStats* stats = nullptr) const;
     bool TryRoute(WorldPosition a, WorldPosition b, RoadClass roadClass,
         std::vector<WorldPosition>& output) const;
     bool TryRouteWindow(WorldPosition a, WorldPosition b, RoadClass roadClass,

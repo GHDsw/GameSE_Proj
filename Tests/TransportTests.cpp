@@ -262,16 +262,22 @@ void TestMacroRegionOwnership()
             Check(connected, "adjacent occupied macro regions have a gateway");
         }
     }
+    std::size_t reusedRoutes = 0;
     for (auto region = coordinates.rbegin(); region != coordinates.rend(); ++region)
     {
         world::TransportNetwork network;
-        Check(generator.TryGenerateMacroRegion(*region, network),
+        world::TransportGenerationStats stats;
+        Check(generator.TryGenerateMacroRegion(*region, network, &stats),
             "reverse-order macro transport generates");
         Check(snapshots[{ region->x, region->z }] == Fingerprint(network),
             "macro transport is independent of camera visit order");
+        reusedRoutes += stats.routeCacheHits;
     }
     if (!owned.empty())
     {
+        if (!sharedLinks.empty())
+            Check(reusedRoutes > 0,
+                "reverse-order transport reuses generated routes");
         const auto source = [&cities](world::GridCoordinate coordinate,
             std::vector<world::CityAnchor>& output)
         { return cities.TryGenerateMacroRegion(coordinate, output); };
@@ -313,8 +319,17 @@ void TestSparseBackbone()
     };
     world::TransportNetwork east;
     world::TransportNetwork west;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, east),
+    world::TransportGenerationStats stats;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, east, &stats),
         "backbone crosses two empty macro regions");
+    Check(stats.cityRegionQueries > 0
+        && stats.routeComputations == east.links.size()
+        && stats.routeCacheHits == 0
+        && stats.cityLookupMilliseconds >= 0.0
+        && stats.topologyMilliseconds >= 0.0
+        && stats.gatewayMilliseconds >= 0.0
+        && stats.routeMilliseconds >= 0.0,
+        "transport diagnostics count uncached work without changing links");
     Check(generator.TryGenerateMacroRegion({ 3, 0 }, west),
         "reverse-side sparse region generates");
     Check(east.links.size() == 1 && west.links.size() == 1,

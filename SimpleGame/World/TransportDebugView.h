@@ -33,6 +33,7 @@ private:
     {
         bool success = false;
         TransportNetwork network;
+        TransportGenerationStats stats;
         double generationMilliseconds = 0.0;
     };
     struct KnownLink

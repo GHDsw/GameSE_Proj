@@ -1,6 +1,7 @@
 #include "Transport.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -78,6 +79,12 @@ bool SamePosition(WorldPosition a, WorldPosition b)
     return a.x == b.x && a.z == b.z;
 }
 
+double Milliseconds(std::chrono::steady_clock::time_point start,
+    std::chrono::steady_clock::time_point end)
+{
+    return std::chrono::duration<double, std::milli>(end - start).count();
+}
+
 TransportLink MakeLink(std::uint64_t seed, std::uint32_t version,
     const CityAnchor& a, const CityAnchor& b)
 {
@@ -94,10 +101,26 @@ TransportLink MakeLink(std::uint64_t seed, std::uint32_t version,
 }
 
 bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
-    TransportNetwork& output) const
+    TransportNetwork& output, TransportGenerationStats* stats) const
 {
+    using Clock = std::chrono::steady_clock;
+    if (stats)
+        *stats = TransportGenerationStats{};
+    if (!settlements_)
+        return false;
+    const auto queryCities = [this, stats](GridCoordinate coordinate,
+        std::vector<CityAnchor>& cities)
+    {
+        if (!stats)
+            return settlements_(coordinate, cities);
+        const auto start = Clock::now();
+        const bool success = settlements_(coordinate, cities);
+        stats->cityLookupMilliseconds += Milliseconds(start, Clock::now());
+        ++stats->cityRegionQueries;
+        return success;
+    };
     std::vector<CityAnchor> settlements;
-    if (!settlements_ || !settlements_(center, settlements))
+    if (!queryCities(center, settlements))
         return false;
     if (settlements.empty())
     {
@@ -116,14 +139,18 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                 || !TryAdd(center.z, dz, coordinate.z))
                 return false;
             std::vector<CityAnchor> local;
-            if (!settlements_(coordinate, local))
+            if (!queryCities(coordinate, local))
                 return false;
             settlements.insert(settlements.end(), local.begin(), local.end());
         }
     }
     TransportNetwork generated;
+    const auto topologyStart = stats ? Clock::now() : Clock::time_point{};
     if (!TryBuildTopology(std::move(settlements), generated))
         return false;
+    if (stats)
+        stats->topologyMilliseconds += Milliseconds(topologyStart,
+            Clock::now());
     std::set<std::uint64_t> ownedIds;
     for (const CityAnchor& city : generated.settlements)
     {
@@ -144,8 +171,13 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     // The 3x3 graph alone can connect local cities through links owned by
     // neighboring regions. Keep a local MST so every region is self-connected.
     TransportNetwork local;
+    const auto localTopologyStart = stats ? Clock::now()
+        : Clock::time_point{};
     if (!TryBuildTopology(ownedCities, local))
         return false;
+    if (stats)
+        stats->topologyMilliseconds += Milliseconds(localTopologyStart,
+            Clock::now());
     for (const TransportLink& link : local.links)
     {
         if (linkIds.insert(link.id).second)
@@ -154,6 +186,7 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
 
     // Scan from both ends of a sparse corridor. Each endpoint can reproduce
     // the same stable link even when the other endpoint is outside the view.
+    const auto gatewayStart = stats ? Clock::now() : Clock::time_point{};
     constexpr std::int64_t directions[][2] = {
         { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
         { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 },
@@ -162,7 +195,7 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     };
     std::map<std::pair<std::int64_t, std::int64_t>,
         std::vector<CityAnchor>> distantCities;
-    const auto loadDistant = [this, &distantCities](GridCoordinate coordinate,
+    const auto loadDistant = [&queryCities, &distantCities](GridCoordinate coordinate,
         const std::vector<CityAnchor>*& cities) -> bool
     {
         const auto key = std::make_pair(coordinate.x, coordinate.z);
@@ -170,7 +203,7 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
         if (found == distantCities.end())
         {
             std::vector<CityAnchor> generatedCities;
-            if (!settlements_(coordinate, generatedCities))
+            if (!queryCities(coordinate, generatedCities))
                 return false;
             found = distantCities.emplace(key, std::move(generatedCities)).first;
         }
@@ -325,6 +358,8 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
             }
         }
     }
+    if (stats)
+        stats->gatewayMilliseconds = Milliseconds(gatewayStart, Clock::now());
     std::sort(generated.settlements.begin(), generated.settlements.end(),
         [](const CityAnchor& a, const CityAnchor& b)
         { return a.id < b.id; });
@@ -339,8 +374,11 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                 || (ownedIds.count(link.settlementB) != 0
                     && ownedIds.count(link.settlementA) == 0);
         });
-    if (!TryMaterializeRoutes(generated, cacheMacroRoutes_))
+    const auto routeStart = stats ? Clock::now() : Clock::time_point{};
+    if (!TryMaterializeRoutes(generated, cacheMacroRoutes_, stats))
         return false;
+    if (stats)
+        stats->routeMilliseconds = Milliseconds(routeStart, Clock::now());
     output = std::move(generated);
     return true;
 }
@@ -474,7 +512,7 @@ bool TransportGenerator::TryBuildTopology(std::vector<CityAnchor> settlements,
 }
 
 bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network,
-    bool useCache) const
+    bool useCache, TransportGenerationStats* stats) const
 {
     std::map<std::uint64_t, WorldPosition> positions;
     for (const CityAnchor& city : network.settlements)
@@ -506,9 +544,13 @@ bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network,
                     link.routeSurfaces.end(), RouteSurface::Ferry)
                     != link.routeSurfaces.end())
                     link.hasFreightRail = false;
+                if (stats)
+                    ++stats->routeCacheHits;
                 continue;
             }
         }
+        if (stats)
+            ++stats->routeComputations;
         if (!TryRoute(a->second, b->second, link.roadClass, link.route))
             return false;
         ClassifyRouteSurfaces(link);

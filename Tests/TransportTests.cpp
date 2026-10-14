@@ -263,12 +263,113 @@ void TestMacroRegionOwnership()
             "macro transport is independent of camera visit order");
     }
 }
+
+void TestSparseBackbone()
+{
+    const world::TerrainGenerator terrain;
+    using Key = std::pair<std::int64_t, std::int64_t>;
+    std::map<Key, std::vector<world::CityAnchor>> citiesByMacro;
+    const auto source = [&citiesByMacro](world::GridCoordinate coordinate,
+        std::vector<world::CityAnchor>& output)
+    {
+        const auto found = citiesByMacro.find({ coordinate.x, coordinate.z });
+        output = found == citiesByMacro.end()
+            ? std::vector<world::CityAnchor>{} : found->second;
+        return true;
+    };
+    const world::TransportGenerator generator(terrain, source);
+    const std::int64_t macro = world::kMacroRegionSize;
+    citiesByMacro[{ 0, 0 }] = {
+        MakeCity(101, 10000, 10000, world::SettlementType::City,
+            world::IndustryType::Manufacturing)
+    };
+    citiesByMacro[{ 3, 0 }] = {
+        MakeCity(202, 3 * macro + 10000, 10000,
+            world::SettlementType::Town, world::IndustryType::Logistics)
+    };
+    world::TransportNetwork east;
+    world::TransportNetwork west;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, east),
+        "backbone crosses two empty macro regions");
+    Check(generator.TryGenerateMacroRegion({ 3, 0 }, west),
+        "reverse-side sparse region generates");
+    Check(east.links.size() == 1 && west.links.size() == 1,
+        "sparse corridor contains one shared link");
+    Check(Fingerprint(east) == Fingerprint(west),
+        "both ends agree on sparse corridor route and chunk coverage");
+    world::TransportNetwork repeated;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, repeated)
+        && Fingerprint(east) == Fingerprint(repeated),
+        "sparse corridor is independent of generation order");
+
+    citiesByMacro.clear();
+    citiesByMacro[{ -2, -2 }] = {
+        MakeCity(303, -2 * macro + 10000, -2 * macro + 10000,
+            world::SettlementType::Town, world::IndustryType::Agriculture)
+    };
+    citiesByMacro[{ 0, -1 }] = {
+        MakeCity(404, 10000, -macro + 10000,
+            world::SettlementType::Town, world::IndustryType::Medical)
+    };
+    world::TransportNetwork offAxis;
+    Check(generator.TryGenerateMacroRegion({ -2, -2 }, offAxis),
+        "off-axis sparse region generates");
+    Check(offAxis.links.size() == 1,
+        "isolated city connects to first populated outer ring");
+
+    citiesByMacro.clear();
+    citiesByMacro[{ 0, 0 }] = {
+        MakeCity(505, 10000, 10000, world::SettlementType::Town,
+            world::IndustryType::Services)
+    };
+    citiesByMacro[{ 5, 0 }] = {
+        MakeCity(606, 5 * macro + 10000, 10000,
+            world::SettlementType::Town, world::IndustryType::Services)
+    };
+    world::TransportNetwork beyondLimit;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, beyondLimit),
+        "bounded search succeeds without a nearby destination");
+    Check(beyondLimit.links.empty(),
+        "backbone does not extend beyond configured macro gap");
+}
+
+void TestRoadClasses()
+{
+    const world::TerrainGenerator terrain;
+    const world::CityGenerator cities(terrain);
+    const world::TransportGenerator generator(terrain, cities);
+    world::CityAnchor a = MakeCity(701, -20000, 10000,
+        world::SettlementType::MajorCity, world::IndustryType::Extraction);
+    world::CityAnchor b = MakeCity(702, 20000, 10000,
+        world::SettlementType::MajorCity, world::IndustryType::Logistics);
+    world::TransportNetwork network;
+    Check(generator.TryBuildNetwork({ a, b }, network)
+        && network.links.size() == 1,
+        "major-city link generates");
+    if (!network.links.empty())
+    {
+        Check(network.links.front().roadClass == world::RoadClass::Interstate,
+            "major cities receive an interstate");
+        Check(network.links.front().hasFreightRail,
+            "complementary industry receives freight rail eligibility");
+    }
+    a.profile.corporateControl = 0.9f;
+    b.profile.corporateControl = 0.9f;
+    Check(generator.TryBuildNetwork({ a, b }, network),
+        "corporate link generates");
+    if (!network.links.empty())
+        Check(network.links.front().roadClass
+            == world::RoadClass::CorporateExpressway,
+            "corporate major cities receive an expressway");
+}
 }
 
 int main()
 {
     TestTransport();
     TestMacroRegionOwnership();
+    TestSparseBackbone();
+    TestRoadClasses();
     if (failures == 0)
         std::cout << "Transport tests passed.\n";
     return failures == 0 ? 0 : 1;

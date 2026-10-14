@@ -97,7 +97,7 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     TransportNetwork& output) const
 {
     std::vector<CityAnchor> settlements;
-    if (!cities_.TryGenerateMacroRegion(center, settlements))
+    if (!settlements_ || !settlements_(center, settlements))
         return false;
     if (settlements.empty())
     {
@@ -116,7 +116,7 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                 || !TryAdd(center.z, dz, coordinate.z))
                 return false;
             std::vector<CityAnchor> local;
-            if (!cities_.TryGenerateMacroRegion(coordinate, local))
+            if (!settlements_(coordinate, local))
                 return false;
             settlements.insert(settlements.end(), local.begin(), local.end());
         }
@@ -124,6 +124,8 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     TransportNetwork generated;
     if (!TryBuildTopology(std::move(settlements), generated))
         return false;
+    const bool hasAdjacentSettlement =
+        generated.settlements.size() > ownedCities.size();
     std::set<std::uint64_t> ownedIds;
     for (const CityAnchor& city : generated.settlements)
     {
@@ -152,46 +154,142 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
             generated.links.push_back(link);
     }
 
-    // Exactly one side emits each adjacent macro-region gateway. Together
-    // these gates connect every 8-neighbor-connected occupied region cluster.
+    // Exactly one side emits each directional gateway. Scan through bounded
+    // empty regions so a sparse settlement corridor does not fragment merely
+    // because neighboring macro regions contain no city.
     constexpr std::int64_t directions[4][2] = {
         { 1, 0 }, { 0, 1 }, { 1, 1 }, { -1, 1 }
     };
+    std::map<std::pair<std::int64_t, std::int64_t>,
+        std::vector<CityAnchor>> distantCities;
+    const auto loadDistant = [this, &distantCities](GridCoordinate coordinate,
+        const std::vector<CityAnchor>*& cities) -> bool
+    {
+        const auto key = std::make_pair(coordinate.x, coordinate.z);
+        auto found = distantCities.find(key);
+        if (found == distantCities.end())
+        {
+            std::vector<CityAnchor> generatedCities;
+            if (!settlements_(coordinate, generatedCities))
+                return false;
+            found = distantCities.emplace(key, std::move(generatedCities)).first;
+        }
+        cities = &found->second;
+        return true;
+    };
+    bool hasDirectionalGateway = false;
     for (const auto& direction : directions)
     {
-        GridCoordinate neighbor;
-        if (!TryAdd(center.x, direction[0], neighbor.x)
-            || !TryAdd(center.z, direction[1], neighbor.z))
-            continue;
-        const CityAnchor* bestA = nullptr;
-        const CityAnchor* bestB = nullptr;
-        double bestDistance = (std::numeric_limits<double>::infinity)();
-        for (const CityAnchor& a : ownedCities)
+        for (int step = 1; step <= parameters_.maximumBackboneGapMacroRegions;
+            ++step)
         {
-            for (const CityAnchor& b : generated.settlements)
+            GridCoordinate neighbor;
+            if (!TryAdd(center.x, direction[0] * step, neighbor.x)
+                || !TryAdd(center.z, direction[1] * step, neighbor.z))
+                break;
+            std::vector<CityAnchor> adjacent;
+            const std::vector<CityAnchor>* candidates = &adjacent;
+            if (step == 1)
             {
-                const GridCoordinate owner = GridAt(b.position, kMacroRegionSize);
-                if (owner.x != neighbor.x || owner.z != neighbor.z)
-                    continue;
-                const double distance = Distance(a.position, b.position);
-                if (distance < bestDistance
-                    || (distance == bestDistance && bestA
-                        && std::make_pair(a.id, b.id)
-                            < std::make_pair(bestA->id, bestB->id)))
+                for (const CityAnchor& city : generated.settlements)
                 {
-                    bestA = &a;
-                    bestB = &b;
-                    bestDistance = distance;
+                    const GridCoordinate owner = GridAt(city.position,
+                        kMacroRegionSize);
+                    if (owner.x == neighbor.x && owner.z == neighbor.z)
+                        adjacent.push_back(city);
                 }
             }
-        }
-        if (bestA)
-        {
+            else if (!loadDistant(neighbor, candidates))
+                return false;
+            if (candidates->empty())
+                continue;
+
+            const CityAnchor* bestA = nullptr;
+            const CityAnchor* bestB = nullptr;
+            double bestDistance = (std::numeric_limits<double>::infinity)();
+            for (const CityAnchor& a : ownedCities)
+            {
+                for (const CityAnchor& b : *candidates)
+                {
+                    const double distance = Distance(a.position, b.position);
+                    if (distance < bestDistance
+                        || (distance == bestDistance && bestA
+                            && std::make_pair(a.id, b.id)
+                                < std::make_pair(bestA->id, bestB->id)))
+                    {
+                        bestA = &a;
+                        bestB = &b;
+                        bestDistance = distance;
+                    }
+                }
+            }
+            if (step > 1)
+                generated.settlements.push_back(*bestB);
             TransportLink link = MakeLink(worldSeed_, version_, *bestA, *bestB);
             if (linkIds.insert(link.id).second)
                 generated.links.push_back(std::move(link));
+            hasDirectionalGateway = true;
+            break;
         }
     }
+    // A settlement with no immediate neighbor may sit off all four corridor
+    // rays. Connect it to the closest city on the first populated outer ring.
+    if (!hasAdjacentSettlement && !hasDirectionalGateway)
+    {
+        for (int radius = 2;
+            radius <= parameters_.maximumBackboneGapMacroRegions; ++radius)
+        {
+            const CityAnchor* bestA = nullptr;
+            const CityAnchor* bestB = nullptr;
+            double bestDistance = (std::numeric_limits<double>::infinity)();
+            for (int dz = -radius; dz <= radius; ++dz)
+            {
+                for (int dx = -radius; dx <= radius; ++dx)
+                {
+                    if ((std::max)(std::abs(dx), std::abs(dz)) != radius)
+                        continue;
+                    GridCoordinate neighbor;
+                    if (!TryAdd(center.x, dx, neighbor.x)
+                        || !TryAdd(center.z, dz, neighbor.z))
+                        continue;
+                    const std::vector<CityAnchor>* candidates = nullptr;
+                    if (!loadDistant(neighbor, candidates))
+                        return false;
+                    for (const CityAnchor& a : ownedCities)
+                    {
+                        for (const CityAnchor& b : *candidates)
+                        {
+                            const double distance = Distance(a.position,
+                                b.position);
+                            if (distance < bestDistance
+                                || (distance == bestDistance && bestA
+                                    && std::make_pair(a.id, b.id)
+                                        < std::make_pair(bestA->id, bestB->id)))
+                            {
+                                bestA = &a;
+                                bestB = &b;
+                                bestDistance = distance;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!bestB)
+                continue;
+            const auto existing = std::find_if(generated.settlements.begin(),
+                generated.settlements.end(), [bestB](const CityAnchor& city)
+                { return city.id == bestB->id; });
+            if (existing == generated.settlements.end())
+                generated.settlements.push_back(*bestB);
+            TransportLink link = MakeLink(worldSeed_, version_, *bestA, *bestB);
+            if (linkIds.insert(link.id).second)
+                generated.links.push_back(std::move(link));
+            break;
+        }
+    }
+    std::sort(generated.settlements.begin(), generated.settlements.end(),
+        [](const CityAnchor& a, const CityAnchor& b)
+        { return a.id < b.id; });
     std::sort(generated.links.begin(), generated.links.end(),
         [](const TransportLink& a, const TransportLink& b)
         { return a.id < b.id; });
@@ -216,7 +314,15 @@ bool TransportGenerator::TryBuildTopology(std::vector<CityAnchor> settlements,
     TransportNetwork& output) const
 {
     if (parameters_.routeCellMeters <= 0 || parameters_.routeMarginCells < 0
-        || parameters_.maximumRouteSideCells <= 0)
+        || parameters_.maximumRouteSideCells <= 0
+        || parameters_.maximumBackboneGapMacroRegions < 1
+        || parameters_.maximumBackboneGapMacroRegions > 4
+        || !std::isfinite(parameters_.highwayTerrainPenaltyScale)
+        || !std::isfinite(parameters_.interstateTerrainPenaltyScale)
+        || !std::isfinite(parameters_.corporateTerrainPenaltyScale)
+        || parameters_.highwayTerrainPenaltyScale < 0.0f
+        || parameters_.interstateTerrainPenaltyScale < 0.0f
+        || parameters_.corporateTerrainPenaltyScale < 0.0f)
         return false;
     std::sort(settlements.begin(), settlements.end(),
         [](const CityAnchor& a, const CityAnchor& b) { return a.id < b.id; });
@@ -314,7 +420,7 @@ bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network) const
         const auto a = positions.find(link.settlementA);
         const auto b = positions.find(link.settlementB);
         if (a == positions.end() || b == positions.end()
-            || !TryRoute(a->second, b->second, link.route))
+            || !TryRoute(a->second, b->second, link.roadClass, link.route))
             return false;
         CollectCrossedChunks(link.route, link.crossedChunks);
     }
@@ -322,8 +428,16 @@ bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network) const
 }
 
 bool TransportGenerator::TryRoute(WorldPosition a, WorldPosition b,
+    RoadClass roadClass,
     std::vector<WorldPosition>& output) const
 {
+    float terrainPenaltyScale = 1.0f;
+    if (roadClass == RoadClass::Highway)
+        terrainPenaltyScale = parameters_.highwayTerrainPenaltyScale;
+    else if (roadClass == RoadClass::Interstate)
+        terrainPenaltyScale = parameters_.interstateTerrainPenaltyScale;
+    else if (roadClass == RoadClass::CorporateExpressway)
+        terrainPenaltyScale = parameters_.corporateTerrainPenaltyScale;
     const std::int64_t spacing = parameters_.routeCellMeters;
     const GridCoordinate start = GridAt(a, spacing);
     const GridCoordinate goal = GridAt(b, spacing);
@@ -400,12 +514,12 @@ bool TransportGenerator::TryRoute(WorldPosition a, WorldPosition b,
             const TerrainSample& terrain = sampleAt(neighbor);
             const double slope = std::fabs(terrain.elevationMeters
                 - fromTerrain.elevationMeters) / spacing;
-            const double penalty = 1.0
-                + parameters_.slopePenalty * slope
+            const double penalty = 1.0 + terrainPenaltyScale * (
+                parameters_.slopePenalty * slope
                 + (terrain.ocean || terrain.river
                     ? parameters_.waterPenalty : 0.0)
                 + (terrain.biome == BiomeType::Mountain
-                    ? parameters_.mountainPenalty : 0.0);
+                    ? parameters_.mountainPenalty : 0.0));
             const double distance = offset[0] != 0 && offset[1] != 0
                 ? 1.4142135623730951 : 1.0;
             const double nextCost = costs[index] + distance * penalty;

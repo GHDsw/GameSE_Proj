@@ -53,5 +53,13 @@ corporate expressway. Each macro region now generates the same incident road
 links regardless of camera position. Shared links use identical stable IDs,
 routes and chunk coverage; the debug view deduplicates them. Local minimum
 connections and nearest-city gateways connect all 8-neighbor-adjacent occupied
-macro regions. Sparse regions separated by empty macro regions still need a
-higher-level backbone before continent-wide connectivity can be guaranteed.
+macro regions. Bounded sparse-region links extend that graph through gaps.
+
+Transport v3 adds a bounded backbone search through up to three empty macro
+regions in four corridor directions. A city with no adjacent settlement can
+also connect to the nearest city on the first populated outer ring. Road
+classes now use different terrain-penalty scales when finding paths. A gap
+beyond the configured search limit is intentionally left unconnected rather
+than causing an unbounded scan. This is not a proof of continent-wide
+connectivity. Long water crossings can still appear as roads until bridge and
+ferry rules are implemented.

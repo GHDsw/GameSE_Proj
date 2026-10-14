@@ -1,14 +1,16 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <utility>
 #include <vector>
 
 #include "CityPlacement.h"
 
 namespace world
 {
-// Transport selection changed from camera-centered to macro-owned in v2.
-constexpr std::uint32_t kTransportGeneratorVersion = 2;
+// v3 adds bounded backbone links across empty macro regions.
+constexpr std::uint32_t kTransportGeneratorVersion = 3;
 
 enum class RoadClass : std::uint8_t
 {
@@ -43,19 +45,37 @@ struct TransportParameters
     float slopePenalty = 14.0f;
     float waterPenalty = 18.0f;
     float mountainPenalty = 4.0f;
+    float highwayTerrainPenaltyScale = 0.85f;
+    float interstateTerrainPenaltyScale = 0.60f;
+    float corporateTerrainPenaltyScale = 0.35f;
     float economicLinkMaximumDistanceMeters = 115000.0f;
     float economicLinkMinimumValue = 1.25f;
+    int maximumBackboneGapMacroRegions = 4;
 };
 
 class TransportGenerator
 {
 public:
+    using SettlementSource = std::function<bool(GridCoordinate,
+        std::vector<CityAnchor>&)>;
+
     TransportGenerator(const TerrainGenerator& terrain,
         const CityGenerator& cities, std::uint64_t worldSeed = kWorldSeed,
         std::uint32_t version = kTransportGeneratorVersion,
         TransportParameters parameters = {})
-        : terrain_(terrain), cities_(cities), worldSeed_(worldSeed),
+        : terrain_(terrain), settlements_([&cities](GridCoordinate coordinate,
+            std::vector<CityAnchor>& output)
+            { return cities.TryGenerateMacroRegion(coordinate, output); }),
+          worldSeed_(worldSeed),
           version_(version), parameters_(parameters) {}
+
+    TransportGenerator(const TerrainGenerator& terrain,
+        SettlementSource settlements, std::uint64_t worldSeed = kWorldSeed,
+        std::uint32_t version = kTransportGeneratorVersion,
+        TransportParameters parameters = {})
+        : terrain_(terrain), settlements_(std::move(settlements)),
+          worldSeed_(worldSeed), version_(version),
+          parameters_(parameters) {}
 
     // Each macro region owns its local topology decision regardless of camera
     // position. Links incident to its settlements may be shared with another
@@ -69,13 +89,13 @@ private:
     bool TryBuildTopology(std::vector<CityAnchor> settlements,
         TransportNetwork& output) const;
     bool TryMaterializeRoutes(TransportNetwork& network) const;
-    bool TryRoute(WorldPosition a, WorldPosition b,
+    bool TryRoute(WorldPosition a, WorldPosition b, RoadClass roadClass,
         std::vector<WorldPosition>& output) const;
     void CollectCrossedChunks(const std::vector<WorldPosition>& route,
         std::vector<GridCoordinate>& output) const;
 
     const TerrainGenerator& terrain_;
-    const CityGenerator& cities_;
+    SettlementSource settlements_;
     std::uint64_t worldSeed_;
     std::uint32_t version_;
     TransportParameters parameters_;

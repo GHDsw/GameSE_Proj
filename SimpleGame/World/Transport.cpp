@@ -180,7 +180,7 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     bool hasDirectionalGateway = false;
     for (const auto& direction : directions)
     {
-        for (int step = 1; step <= parameters_.maximumBackboneGapMacroRegions;
+        for (int step = 1; step <= parameters_.maximumRegionalGapMacroRegions;
             ++step)
         {
             GridCoordinate neighbor;
@@ -232,8 +232,9 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
             break;
         }
     }
-    // A settlement with no immediate neighbor may sit off all four corridor
-    // rays. Connect it to the closest city on the first populated outer ring.
+    // An isolated settlement may sit off all eight corridor rays. Search
+    // nearby rings without expanding the expensive regional search to every
+    // macro region in its square.
     if (!hasAdjacentSettlement && !hasDirectionalGateway)
     {
         for (int radius = 2;
@@ -326,6 +327,18 @@ bool TransportGenerator::TryBuildTopology(std::vector<CityAnchor> settlements,
         || parameters_.maximumRouteSideCells <= 0
         || parameters_.maximumBackboneGapMacroRegions < 1
         || parameters_.maximumBackboneGapMacroRegions > 8
+        || parameters_.maximumRegionalGapMacroRegions
+            < parameters_.maximumBackboneGapMacroRegions
+        || parameters_.maximumRegionalGapMacroRegions > 16
+        || parameters_.regionalRouteCellMeters < parameters_.routeCellMeters
+        || parameters_.regionalRouteCellMeters
+            % parameters_.routeCellMeters != 0
+        || static_cast<std::int64_t>(parameters_.maximumRouteSideCells)
+            <= 2LL * parameters_.routeMarginCells + 4
+        || static_cast<double>(parameters_.regionalRouteCellMeters)
+            > (static_cast<double>(parameters_.maximumRouteSideCells)
+                - 2.0 * parameters_.routeMarginCells - 3.0)
+                * parameters_.routeCellMeters
         || parameters_.surfaceProbeMeters < 256
         || parameters_.surfaceProbeMeters > parameters_.routeCellMeters
         || !std::isfinite(parameters_.maximumBridgeSpanMeters)
@@ -448,6 +461,48 @@ bool TransportGenerator::TryRoute(WorldPosition a, WorldPosition b,
     RoadClass roadClass,
     std::vector<WorldPosition>& output) const
 {
+    std::vector<WorldPosition> direct;
+    if (TryRouteWindow(a, b, roadClass, parameters_.routeCellMeters, direct))
+    {
+        output = std::move(direct);
+        return true;
+    }
+
+    std::vector<WorldPosition> coarse;
+    if (!TryRouteWindow(a, b, roadClass,
+        parameters_.regionalRouteCellMeters, coarse))
+        return false;
+    const int availableFineCells = parameters_.maximumRouteSideCells
+        - 2 * parameters_.routeMarginCells - 3;
+    const int maximumCoarseSteps = static_cast<int>(
+        static_cast<double>(availableFineCells)
+        * parameters_.routeCellMeters / parameters_.regionalRouteCellMeters);
+    const std::size_t stride = static_cast<std::size_t>(
+        (std::min)(12, (std::max)(1, maximumCoarseSteps)));
+    std::vector<WorldPosition> refined;
+    for (std::size_t first = 0; first + 1 < coarse.size();)
+    {
+        const std::size_t last = (std::min)(first + stride,
+            coarse.size() - 1);
+        std::vector<WorldPosition> section;
+        if (!TryRouteWindow(coarse[first], coarse[last], roadClass,
+            parameters_.routeCellMeters, section))
+            return false;
+        if (refined.empty())
+            refined = std::move(section);
+        else
+            refined.insert(refined.end(), section.begin() + 1,
+                section.end());
+        first = last;
+    }
+    output = std::move(refined);
+    return true;
+}
+
+bool TransportGenerator::TryRouteWindow(WorldPosition a, WorldPosition b,
+    RoadClass roadClass, std::int64_t spacing,
+    std::vector<WorldPosition>& output) const
+{
     float terrainPenaltyScale = 1.0f;
     if (roadClass == RoadClass::Highway)
         terrainPenaltyScale = parameters_.highwayTerrainPenaltyScale;
@@ -455,7 +510,6 @@ bool TransportGenerator::TryRoute(WorldPosition a, WorldPosition b,
         terrainPenaltyScale = parameters_.interstateTerrainPenaltyScale;
     else if (roadClass == RoadClass::CorporateExpressway)
         terrainPenaltyScale = parameters_.corporateTerrainPenaltyScale;
-    const std::int64_t spacing = parameters_.routeCellMeters;
     const GridCoordinate start = GridAt(a, spacing);
     const GridCoordinate goal = GridAt(b, spacing);
     const std::int64_t minX = (std::min)(start.x, goal.x)

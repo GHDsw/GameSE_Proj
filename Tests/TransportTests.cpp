@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <future>
 #include <iostream>
@@ -271,7 +272,6 @@ void TestMacroRegionOwnership()
 
 void TestSparseBackbone()
 {
-    const world::TerrainGenerator terrain;
     using Key = std::pair<std::int64_t, std::int64_t>;
     std::map<Key, std::vector<world::CityAnchor>> citiesByMacro;
     const auto source = [&citiesByMacro](world::GridCoordinate coordinate,
@@ -282,7 +282,9 @@ void TestSparseBackbone()
             ? std::vector<world::CityAnchor>{} : found->second;
         return true;
     };
-    const world::TransportGenerator generator(terrain, source);
+    const auto flatTerrain = [](world::WorldPosition)
+    { return world::TerrainSample{}; };
+    const world::TransportGenerator generator(flatTerrain, source);
     const std::int64_t macro = world::kMacroRegionSize;
     citiesByMacro[{ 0, 0 }] = {
         MakeCity(101, 10000, 10000, world::SettlementType::City,
@@ -387,15 +389,66 @@ void TestSparseBackbone()
         MakeCity(707, 10000, 10000, world::SettlementType::Town,
             world::IndustryType::Services)
     };
-    citiesByMacro[{ 9, 0 }] = {
-        MakeCity(808, 9 * macro + 10000, 10000,
+    citiesByMacro[{ 12, 0 }] = {
+        MakeCity(808, 12 * macro + 10000, 10000,
+            world::SettlementType::Town, world::IndustryType::Services)
+    };
+    world::TransportNetwork regional;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, regional),
+        "regional gateway spans more than eight macro regions");
+    Check(regional.links.size() == 1
+        && !regional.gatewaySearchExhausted,
+        "regional search finds a distant city");
+    world::TransportNetwork regionalReverse;
+    Check(generator.TryGenerateMacroRegion({ 12, 0 }, regionalReverse),
+        "distant endpoint regenerates regional gateway");
+    Check(Fingerprint(regional) == Fingerprint(regionalReverse),
+        "regional gateway is independent of endpoint visit order");
+    if (!regional.links.empty())
+    {
+        const world::TransportLink& link = regional.links.front();
+        Check(link.route.size() > 2
+            && link.routeSurfaces.size() + 1 == link.route.size(),
+            "coarse regional route is refined into classified segments");
+        bool fineSegments = true;
+        for (std::size_t i = 1; i < link.route.size(); ++i)
+        {
+            const double length = std::hypot(
+                static_cast<double>(link.route[i].x) - link.route[i - 1].x,
+                static_cast<double>(link.route[i].z) - link.route[i - 1].z);
+            fineSegments = fineSegments && length < 12000.0;
+        }
+        Check(fineSegments, "regional route contains no coarse map jumps");
+    }
+
+    citiesByMacro.clear();
+    citiesByMacro[{ 0, 0 }] = {
+        MakeCity(811, 10000, 10000, world::SettlementType::Town,
+            world::IndustryType::Services)
+    };
+    citiesByMacro[{ 16, 0 }] = {
+        MakeCity(812, 16 * macro + 10000, 10000,
+            world::SettlementType::Town, world::IndustryType::Services)
+    };
+    world::TransportNetwork regionalLimit;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, regionalLimit)
+        && regionalLimit.links.size() == 1,
+        "regional search reaches its sixteenth macro region");
+
+    citiesByMacro.clear();
+    citiesByMacro[{ 0, 0 }] = {
+        MakeCity(901, 10000, 10000, world::SettlementType::Town,
+            world::IndustryType::Services)
+    };
+    citiesByMacro[{ 17, 0 }] = {
+        MakeCity(902, 17 * macro + 10000, 10000,
             world::SettlementType::Town, world::IndustryType::Services)
     };
     world::TransportNetwork beyondLimit;
     Check(generator.TryGenerateMacroRegion({ 0, 0 }, beyondLimit),
-        "bounded search succeeds without a reachable destination");
+        "bounded regional search succeeds without a reachable destination");
     Check(beyondLimit.links.empty() && beyondLimit.gatewaySearchExhausted,
-        "gateway exhaustion is reported beyond the configured gap");
+        "gateway exhaustion is reported beyond regional search limit");
 }
 
 void TestRoadClasses()

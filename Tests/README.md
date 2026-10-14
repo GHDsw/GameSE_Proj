@@ -77,5 +77,14 @@ including when one endpoint has other nearby cities. The debug map retains
 discovered links while the camera crosses empty regions and evicts them after
 both ends are far away. `gatewaySearchExhausted` marks a populated macro region
 whose search found no external gateway. It is a local warning, not a proof that
-the city is globally isolated; gaps longer than eight macro regions still need
-a higher-level transport graph.
+the city is globally isolated. The next version extends straight regional
+corridors, while the off-axis search remains local.
+
+Transport v6 adds a bounded regional corridor search through sixteen macro
+regions in the eight compass directions. Routes that do not fit the detailed
+4096-meter A* window are first planned at 16384-meter cells, then each short
+section is replanned at the detailed resolution before surface and chunk
+classification. Discovered regional links remain visible while crossing the
+empty intervening regions. The off-axis outer-ring search remains limited to
+eight macro regions, and longer or unaligned gaps may still report gateway
+exhaustion. This is not yet continent-wide connectivity.

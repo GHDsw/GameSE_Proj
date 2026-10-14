@@ -9,8 +9,8 @@
 
 namespace world
 {
-// v5 extends bounded sparse gateways and reports exhausted searches.
-constexpr std::uint32_t kTransportGeneratorVersion = 5;
+// v6 adds regional gateways and coarse-to-fine route planning.
+constexpr std::uint32_t kTransportGeneratorVersion = 6;
 
 enum class RoadClass : std::uint8_t
 {
@@ -62,6 +62,8 @@ struct TransportParameters
     float economicLinkMaximumDistanceMeters = 115000.0f;
     float economicLinkMinimumValue = 1.25f;
     int maximumBackboneGapMacroRegions = 8;
+    int maximumRegionalGapMacroRegions = 16;
+    std::int64_t regionalRouteCellMeters = 16384;
     std::int64_t surfaceProbeMeters = 1024;
     float maximumBridgeSpanMeters = 10000.0f;
 };
@@ -118,6 +120,8 @@ private:
     bool TryMaterializeRoutes(TransportNetwork& network) const;
     bool TryRoute(WorldPosition a, WorldPosition b, RoadClass roadClass,
         std::vector<WorldPosition>& output) const;
+    bool TryRouteWindow(WorldPosition a, WorldPosition b, RoadClass roadClass,
+        std::int64_t spacing, std::vector<WorldPosition>& output) const;
     void ClassifyRouteSurfaces(TransportLink& link) const;
     void CollectCrossedChunks(const std::vector<WorldPosition>& route,
         std::vector<GridCoordinate>& output) const;

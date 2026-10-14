@@ -50,7 +50,7 @@ void TransportDebugView::Render(Renderer& renderer,
 
     // Keep discovered long links while crossing empty macro regions. Evict
     // them once both endpoints are well outside the possible view corridor.
-    constexpr double kKnownLinkReachMacroRegions = 10.0;
+    constexpr double kKnownLinkReachMacroRegions = 18.0;
     for (auto known = knownLinks_.begin(); known != knownLinks_.end();)
     {
         const TransportLink& link = known->second;

@@ -69,6 +69,24 @@ void TransportDebugView::Render(Renderer& renderer,
             }
             for (std::size_t i = 1; i < link.route.size(); ++i)
             {
+                float segmentRed = red;
+                float segmentGreen = green;
+                float segmentBlue = blue;
+                if (i - 1 < link.routeSurfaces.size())
+                {
+                    if (link.routeSurfaces[i - 1] == RouteSurface::Bridge)
+                    {
+                        segmentRed = 0.72f;
+                        segmentGreen = 0.86f;
+                        segmentBlue = 0.96f;
+                    }
+                    else if (link.routeSurfaces[i - 1] == RouteSurface::Ferry)
+                    {
+                        segmentRed = 0.17f;
+                        segmentGreen = 0.46f;
+                        segmentBlue = 0.92f;
+                    }
+                }
                 const WorldPosition a = link.route[i - 1];
                 const WorldPosition b = link.route[i];
                 const ScreenPoint from = ProjectGround(
@@ -92,7 +110,8 @@ void TransportDebugView::Render(Renderer& renderer,
                     { to.x - normalX, to.y - normalY },
                     { from.x - normalX, from.y - normalY }
                 };
-                renderer.DrawSolidQuad(corners, red, green, blue, 1.0f);
+                renderer.DrawSolidQuad(corners, segmentRed, segmentGreen,
+                    segmentBlue, 1.0f);
             }
         }
     }

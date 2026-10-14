@@ -313,10 +313,15 @@ bool TransportGenerator::TryBuildNetwork(std::vector<CityAnchor> settlements,
 bool TransportGenerator::TryBuildTopology(std::vector<CityAnchor> settlements,
     TransportNetwork& output) const
 {
-    if (parameters_.routeCellMeters <= 0 || parameters_.routeMarginCells < 0
+    if (!terrainSource_ || parameters_.routeCellMeters <= 0
+        || parameters_.routeMarginCells < 0
         || parameters_.maximumRouteSideCells <= 0
         || parameters_.maximumBackboneGapMacroRegions < 1
         || parameters_.maximumBackboneGapMacroRegions > 4
+        || parameters_.surfaceProbeMeters < 256
+        || parameters_.surfaceProbeMeters > parameters_.routeCellMeters
+        || !std::isfinite(parameters_.maximumBridgeSpanMeters)
+        || parameters_.maximumBridgeSpanMeters <= 0.0f
         || !std::isfinite(parameters_.highwayTerrainPenaltyScale)
         || !std::isfinite(parameters_.interstateTerrainPenaltyScale)
         || !std::isfinite(parameters_.corporateTerrainPenaltyScale)
@@ -422,6 +427,10 @@ bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network) const
         if (a == positions.end() || b == positions.end()
             || !TryRoute(a->second, b->second, link.roadClass, link.route))
             return false;
+        ClassifyRouteSurfaces(link);
+        if (std::find(link.routeSurfaces.begin(), link.routeSurfaces.end(),
+            RouteSurface::Ferry) != link.routeSurfaces.end())
+            link.hasFreightRail = false;
         CollectCrossedChunks(link.route, link.crossedChunks);
     }
     return true;
@@ -468,7 +477,7 @@ bool TransportGenerator::TryRoute(WorldPosition a, WorldPosition b,
         {
             const int x = index % width;
             const int z = index / width;
-            terrainCache[index] = terrain_.Sample({
+            terrainCache[index] = terrainSource_({
                 (minX + x) * spacing + spacing / 2,
                 (minZ + z) * spacing + spacing / 2 });
             sampled[index] = 1;
@@ -556,6 +565,56 @@ bool TransportGenerator::TryRoute(WorldPosition a, WorldPosition b,
         route.push_back(b);
     output = std::move(route);
     return true;
+}
+
+void TransportGenerator::ClassifyRouteSurfaces(TransportLink& link) const
+{
+    const std::size_t segmentCount = link.route.size() - 1;
+    link.routeSurfaces.assign(segmentCount, RouteSurface::Land);
+    std::vector<double> lengths(segmentCount, 0.0);
+    for (std::size_t i = 0; i < segmentCount; ++i)
+    {
+        const WorldPosition a = link.route[i];
+        const WorldPosition b = link.route[i + 1];
+        const double dx = static_cast<double>(b.x) - a.x;
+        const double dz = static_cast<double>(b.z) - a.z;
+        const double length = std::hypot(dx, dz);
+        lengths[i] = length;
+        const int probes = (std::max)(1, static_cast<int>(std::ceil(
+            length / parameters_.surfaceProbeMeters)));
+        bool river = false;
+        bool ocean = false;
+        for (int probe = 0; probe < probes; ++probe)
+        {
+            const double t = (static_cast<double>(probe) + 0.5) / probes;
+            const TerrainSample sample = terrainSource_({
+                static_cast<std::int64_t>(std::llround(a.x + dx * t)),
+                static_cast<std::int64_t>(std::llround(a.z + dz * t)) });
+            river = river || sample.river;
+            ocean = ocean || sample.ocean;
+        }
+        link.routeSurfaces[i] = ocean ? RouteSurface::Ferry
+            : (river ? RouteSurface::Bridge : RouteSurface::Land);
+    }
+    for (std::size_t first = 0; first < segmentCount;)
+    {
+        if (link.routeSurfaces[first] != RouteSurface::Ferry)
+        {
+            ++first;
+            continue;
+        }
+        std::size_t last = first;
+        double span = 0.0;
+        while (last < segmentCount
+            && link.routeSurfaces[last] == RouteSurface::Ferry)
+            span += lengths[last++];
+        if (span <= parameters_.maximumBridgeSpanMeters)
+        {
+            for (std::size_t i = first; i < last; ++i)
+                link.routeSurfaces[i] = RouteSurface::Bridge;
+        }
+        first = last;
+    }
 }
 
 void TransportGenerator::CollectCrossedChunks(

@@ -46,6 +46,8 @@ std::uint64_t Fingerprint(const world::TransportNetwork& network)
         hash = world::Mix64(hash ^ link.settlementB);
         hash = world::Mix64(hash ^ static_cast<std::uint64_t>(link.roadClass));
         hash = world::Mix64(hash ^ (link.hasFreightRail ? 1 : 0));
+        for (world::RouteSurface surface : link.routeSurfaces)
+            hash = world::Mix64(hash ^ static_cast<std::uint64_t>(surface));
         for (world::WorldPosition point : link.route)
         {
             hash = world::Mix64(hash ^ static_cast<std::uint64_t>(point.x));
@@ -91,6 +93,8 @@ void TestTransport()
         Check(ids.insert(link.id).second, "link IDs are unique");
         Check(link.settlementA != link.settlementB, "no self links");
         Check(link.route.size() >= 2, "route contains endpoints");
+        Check(link.routeSurfaces.size() + 1 == link.route.size(),
+            "each route segment has a surface type");
         if (link.route.size() >= 2)
         {
             const world::WorldPosition a = positions[link.settlementA];
@@ -362,6 +366,76 @@ void TestRoadClasses()
             == world::RoadClass::CorporateExpressway,
             "corporate major cities receive an expressway");
 }
+
+void TestWaterCrossings()
+{
+    std::int64_t waterStart = 0;
+    std::int64_t waterEnd = 0;
+    bool ocean = false;
+    bool river = false;
+    const auto sample = [&waterStart, &waterEnd, &ocean, &river](
+        world::WorldPosition position)
+    {
+        world::TerrainSample terrain;
+        const bool withinWater = position.x >= waterStart
+            && position.x <= waterEnd;
+        terrain.ocean = withinWater && ocean;
+        terrain.river = withinWater && river;
+        return terrain;
+    };
+    const world::TransportGenerator generator(sample,
+        world::TransportGenerator::SettlementSource{});
+    const world::CityAnchor a = MakeCity(801, 0, 0,
+        world::SettlementType::MajorCity, world::IndustryType::Extraction);
+    const world::CityAnchor b = MakeCity(802, 32768, 0,
+        world::SettlementType::MajorCity, world::IndustryType::Logistics);
+    const auto hasSurface = [](const world::TransportLink& link,
+        world::RouteSurface surface)
+    {
+        return std::find(link.routeSurfaces.begin(), link.routeSurfaces.end(),
+            surface) != link.routeSurfaces.end();
+    };
+    world::TransportNetwork network;
+    Check(generator.TryBuildNetwork({ a, b }, network),
+        "dry synthetic transport generates");
+    if (network.links.empty())
+        return;
+    Check(!hasSurface(network.links.front(), world::RouteSurface::Bridge)
+        && !hasSurface(network.links.front(), world::RouteSurface::Ferry),
+        "dry route stays on land");
+
+    waterStart = 9000;
+    waterEnd = 11000;
+    river = true;
+    Check(generator.TryBuildNetwork({ a, b }, network),
+        "river crossing generates");
+    Check(hasSurface(network.links.front(), world::RouteSurface::Bridge)
+        && !hasSurface(network.links.front(), world::RouteSurface::Ferry),
+        "river crossing uses bridge sections");
+    Check(network.links.front().hasFreightRail,
+        "bridge crossing retains freight rail eligibility");
+
+    river = false;
+    ocean = true;
+    Check(generator.TryBuildNetwork({ a, b }, network),
+        "short coastal crossing generates");
+    Check(hasSurface(network.links.front(), world::RouteSurface::Bridge)
+        && !hasSurface(network.links.front(), world::RouteSurface::Ferry),
+        "short coastal crossing uses a bridge");
+
+    waterStart = 6000;
+    waterEnd = 21000;
+    Check(generator.TryBuildNetwork({ a, b }, network),
+        "open-water crossing generates");
+    Check(hasSurface(network.links.front(), world::RouteSurface::Ferry),
+        "long open-water crossing uses a ferry");
+    Check(!network.links.front().hasFreightRail,
+        "ferry crossing disables through freight rail");
+    world::TransportNetwork repeated;
+    Check(generator.TryBuildNetwork({ b, a }, repeated)
+        && Fingerprint(network) == Fingerprint(repeated),
+        "ferry classification is independent of settlement input order");
+}
 }
 
 int main()
@@ -370,6 +444,7 @@ int main()
     TestMacroRegionOwnership();
     TestSparseBackbone();
     TestRoadClasses();
+    TestWaterCrossings();
     if (failures == 0)
         std::cout << "Transport tests passed.\n";
     return failures == 0 ? 0 : 1;

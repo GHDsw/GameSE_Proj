@@ -61,5 +61,12 @@ also connect to the nearest city on the first populated outer ring. Road
 classes now use different terrain-penalty scales when finding paths. A gap
 beyond the configured search limit is intentionally left unconnected rather
 than causing an unbounded scan. This is not a proof of continent-wide
-connectivity. Long water crossings can still appear as roads until bridge and
-ferry rules are implemented.
+connectivity.
+
+Transport v4 labels every route segment as land, bridge, or ferry. Short ocean
+crossings and rivers use pale bridge segments; longer ocean crossings use blue
+ferry segments. A route containing a ferry is not eligible for through freight
+rail. The span classification samples terrain every 1024 meters along each
+route segment. It is a transport-plan/debug visualization, not yet a built
+bridge model, dock, boat, or playable travel interaction. A* still chooses the
+route, and searches beyond the bounded macro gap remain future work.

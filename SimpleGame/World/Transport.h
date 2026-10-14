@@ -9,8 +9,8 @@
 
 namespace world
 {
-// v3 adds bounded backbone links across empty macro regions.
-constexpr std::uint32_t kTransportGeneratorVersion = 3;
+// v4 distinguishes land, bridge, and ferry sections of a route.
+constexpr std::uint32_t kTransportGeneratorVersion = 4;
 
 enum class RoadClass : std::uint8_t
 {
@@ -18,6 +18,13 @@ enum class RoadClass : std::uint8_t
     Highway,
     Interstate,
     CorporateExpressway
+};
+
+enum class RouteSurface : std::uint8_t
+{
+    Land,
+    Bridge,
+    Ferry
 };
 
 struct TransportLink
@@ -28,6 +35,8 @@ struct TransportLink
     RoadClass roadClass = RoadClass::LocalRoad;
     bool hasFreightRail = false;
     std::vector<WorldPosition> route;
+    // One surface per pair of consecutive route waypoints.
+    std::vector<RouteSurface> routeSurfaces;
     std::vector<GridCoordinate> crossedChunks;
 };
 
@@ -51,6 +60,8 @@ struct TransportParameters
     float economicLinkMaximumDistanceMeters = 115000.0f;
     float economicLinkMinimumValue = 1.25f;
     int maximumBackboneGapMacroRegions = 4;
+    std::int64_t surfaceProbeMeters = 1024;
+    float maximumBridgeSpanMeters = 10000.0f;
 };
 
 class TransportGenerator
@@ -58,12 +69,15 @@ class TransportGenerator
 public:
     using SettlementSource = std::function<bool(GridCoordinate,
         std::vector<CityAnchor>&)>;
+    using TerrainSource = std::function<TerrainSample(WorldPosition)>;
 
     TransportGenerator(const TerrainGenerator& terrain,
         const CityGenerator& cities, std::uint64_t worldSeed = kWorldSeed,
         std::uint32_t version = kTransportGeneratorVersion,
         TransportParameters parameters = {})
-        : terrain_(terrain), settlements_([&cities](GridCoordinate coordinate,
+        : terrainSource_([&terrain](WorldPosition position)
+            { return terrain.Sample(position); }),
+          settlements_([&cities](GridCoordinate coordinate,
             std::vector<CityAnchor>& output)
             { return cities.TryGenerateMacroRegion(coordinate, output); }),
           worldSeed_(worldSeed),
@@ -73,7 +87,18 @@ public:
         SettlementSource settlements, std::uint64_t worldSeed = kWorldSeed,
         std::uint32_t version = kTransportGeneratorVersion,
         TransportParameters parameters = {})
-        : terrain_(terrain), settlements_(std::move(settlements)),
+        : terrainSource_([&terrain](WorldPosition position)
+            { return terrain.Sample(position); }),
+          settlements_(std::move(settlements)),
+          worldSeed_(worldSeed), version_(version),
+          parameters_(parameters) {}
+
+    TransportGenerator(TerrainSource terrainSource,
+        SettlementSource settlements, std::uint64_t worldSeed = kWorldSeed,
+        std::uint32_t version = kTransportGeneratorVersion,
+        TransportParameters parameters = {})
+        : terrainSource_(std::move(terrainSource)),
+          settlements_(std::move(settlements)),
           worldSeed_(worldSeed), version_(version),
           parameters_(parameters) {}
 
@@ -91,10 +116,11 @@ private:
     bool TryMaterializeRoutes(TransportNetwork& network) const;
     bool TryRoute(WorldPosition a, WorldPosition b, RoadClass roadClass,
         std::vector<WorldPosition>& output) const;
+    void ClassifyRouteSurfaces(TransportLink& link) const;
     void CollectCrossedChunks(const std::vector<WorldPosition>& route,
         std::vector<GridCoordinate>& output) const;
 
-    const TerrainGenerator& terrain_;
+    TerrainSource terrainSource_;
     SettlementSource settlements_;
     std::uint64_t worldSeed_;
     std::uint32_t version_;

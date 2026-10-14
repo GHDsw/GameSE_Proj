@@ -38,7 +38,8 @@ world::CityAnchor MakeCity(std::uint64_t id, std::int64_t x,
 
 std::uint64_t Fingerprint(const world::TransportNetwork& network)
 {
-    std::uint64_t hash = 0;
+    std::uint64_t hash = world::Mix64(
+        network.gatewaySearchExhausted ? 1ULL : 0ULL);
     for (const world::TransportLink& link : network.links)
     {
         hash = world::Mix64(hash ^ link.id);
@@ -320,6 +321,8 @@ void TestSparseBackbone()
         "off-axis sparse region generates");
     Check(offAxis.links.size() == 1,
         "isolated city connects to first populated outer ring");
+    Check(!offAxis.gatewaySearchExhausted,
+        "off-axis gateway search reports a connection");
 
     citiesByMacro.clear();
     citiesByMacro[{ 0, 0 }] = {
@@ -330,11 +333,69 @@ void TestSparseBackbone()
         MakeCity(606, 5 * macro + 10000, 10000,
             world::SettlementType::Town, world::IndustryType::Services)
     };
+    citiesByMacro[{ 5, 1 }] = {
+        MakeCity(607, 5 * macro + 10000, macro + 10000,
+            world::SettlementType::Town, world::IndustryType::Services)
+    };
+    world::TransportNetwork longGapSource;
+    world::TransportNetwork longGapDestination;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, longGapSource),
+        "gateway crosses four empty macro regions");
+    Check(generator.TryGenerateMacroRegion({ 5, 0 }, longGapDestination),
+        "populated far endpoint regenerates its gateway");
+    Check(!longGapSource.gatewaySearchExhausted
+        && !longGapDestination.gatewaySearchExhausted,
+        "both endpoint searches find an external gateway");
+    if (!longGapSource.links.empty())
+    {
+        const world::TransportLink& shared = longGapSource.links.front();
+        const auto counterpart = std::find_if(longGapDestination.links.begin(),
+            longGapDestination.links.end(), [&shared](
+                const world::TransportLink& link)
+            { return link.id == shared.id; });
+        Check(counterpart != longGapDestination.links.end(),
+            "both long-gap endpoints emit the same link");
+        if (counterpart != longGapDestination.links.end())
+        {
+            world::TransportNetwork a;
+            world::TransportNetwork b;
+            a.links.push_back(shared);
+            b.links.push_back(*counterpart);
+            Check(Fingerprint(a) == Fingerprint(b),
+                "long-gap endpoints agree on route and surfaces");
+        }
+    }
+
+    citiesByMacro.clear();
+    citiesByMacro[{ 0, 0 }] = {
+        MakeCity(701, 10000, 10000, world::SettlementType::Town,
+            world::IndustryType::Services)
+    };
+    citiesByMacro[{ 8, 0 }] = {
+        MakeCity(702, 8 * macro + 10000, 10000,
+            world::SettlementType::Town, world::IndustryType::Services)
+    };
+    world::TransportNetwork maximumGap;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, maximumGap),
+        "maximum supported sparse gap fits the route window");
+    Check(maximumGap.links.size() == 1
+        && !maximumGap.gatewaySearchExhausted,
+        "gateway reaches the eighth macro region");
+
+    citiesByMacro.clear();
+    citiesByMacro[{ 0, 0 }] = {
+        MakeCity(707, 10000, 10000, world::SettlementType::Town,
+            world::IndustryType::Services)
+    };
+    citiesByMacro[{ 9, 0 }] = {
+        MakeCity(808, 9 * macro + 10000, 10000,
+            world::SettlementType::Town, world::IndustryType::Services)
+    };
     world::TransportNetwork beyondLimit;
     Check(generator.TryGenerateMacroRegion({ 0, 0 }, beyondLimit),
-        "bounded search succeeds without a nearby destination");
-    Check(beyondLimit.links.empty(),
-        "backbone does not extend beyond configured macro gap");
+        "bounded search succeeds without a reachable destination");
+    Check(beyondLimit.links.empty() && beyondLimit.gatewaySearchExhausted,
+        "gateway exhaustion is reported beyond the configured gap");
 }
 
 void TestRoadClasses()

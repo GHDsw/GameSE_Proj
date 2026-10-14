@@ -9,8 +9,8 @@
 
 namespace world
 {
-// v4 distinguishes land, bridge, and ferry sections of a route.
-constexpr std::uint32_t kTransportGeneratorVersion = 4;
+// v5 extends bounded sparse gateways and reports exhausted searches.
+constexpr std::uint32_t kTransportGeneratorVersion = 5;
 
 enum class RoadClass : std::uint8_t
 {
@@ -44,6 +44,8 @@ struct TransportNetwork
 {
     std::vector<CityAnchor> settlements;
     std::vector<TransportLink> links;
+    // Only meaningful for a generated macro region with owned settlements.
+    bool gatewaySearchExhausted = false;
 };
 
 struct TransportParameters
@@ -59,7 +61,7 @@ struct TransportParameters
     float corporateTerrainPenaltyScale = 0.35f;
     float economicLinkMaximumDistanceMeters = 115000.0f;
     float economicLinkMinimumValue = 1.25f;
-    int maximumBackboneGapMacroRegions = 4;
+    int maximumBackboneGapMacroRegions = 8;
     std::int64_t surfaceProbeMeters = 1024;
     float maximumBridgeSpanMeters = 10000.0f;
 };

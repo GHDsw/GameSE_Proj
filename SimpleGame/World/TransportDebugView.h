@@ -16,5 +16,6 @@ public:
 
 private:
     std::map<std::pair<std::int64_t, std::int64_t>, TransportNetwork> regions_;
+    std::map<std::uint64_t, TransportLink> knownLinks_;
 };
 }

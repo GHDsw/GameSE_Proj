@@ -154,11 +154,11 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
             generated.links.push_back(link);
     }
 
-    // Exactly one side emits each directional gateway. Scan through bounded
-    // empty regions so a sparse settlement corridor does not fragment merely
-    // because neighboring macro regions contain no city.
-    constexpr std::int64_t directions[4][2] = {
-        { 1, 0 }, { 0, 1 }, { 1, 1 }, { -1, 1 }
+    // Scan from both ends of a sparse corridor. Each endpoint can reproduce
+    // the same stable link even when the other endpoint is outside the view.
+    constexpr std::int64_t directions[8][2] = {
+        { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
+        { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 }
     };
     std::map<std::pair<std::int64_t, std::int64_t>,
         std::vector<CityAnchor>> distantCities;
@@ -293,6 +293,14 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     std::sort(generated.links.begin(), generated.links.end(),
         [](const TransportLink& a, const TransportLink& b)
         { return a.id < b.id; });
+    generated.gatewaySearchExhausted = std::none_of(generated.links.begin(),
+        generated.links.end(), [&ownedIds](const TransportLink& link)
+        {
+            return (ownedIds.count(link.settlementA) != 0
+                    && ownedIds.count(link.settlementB) == 0)
+                || (ownedIds.count(link.settlementB) != 0
+                    && ownedIds.count(link.settlementA) == 0);
+        });
     if (!TryMaterializeRoutes(generated))
         return false;
     output = std::move(generated);
@@ -317,7 +325,7 @@ bool TransportGenerator::TryBuildTopology(std::vector<CityAnchor> settlements,
         || parameters_.routeMarginCells < 0
         || parameters_.maximumRouteSideCells <= 0
         || parameters_.maximumBackboneGapMacroRegions < 1
-        || parameters_.maximumBackboneGapMacroRegions > 4
+        || parameters_.maximumBackboneGapMacroRegions > 8
         || parameters_.surfaceProbeMeters < 256
         || parameters_.surfaceProbeMeters > parameters_.routeCellMeters
         || !std::isfinite(parameters_.maximumBridgeSpanMeters)

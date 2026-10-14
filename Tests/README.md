@@ -70,3 +70,12 @@ rail. The span classification samples terrain every 1024 meters along each
 route segment. It is a transport-plan/debug visualization, not yet a built
 bridge model, dock, boat, or playable travel interaction. A* still chooses the
 route, and searches beyond the bounded macro gap remain future work.
+
+Transport v5 extends the sparse-city search to eight macro regions in all
+eight compass directions. Both endpoints reproduce a directional gateway,
+including when one endpoint has other nearby cities. The debug map retains
+discovered links while the camera crosses empty regions and evicts them after
+both ends are far away. `gatewaySearchExhausted` marks a populated macro region
+whose search found no external gateway. It is a local warning, not a proof that
+the city is globally isolated; gaps longer than eight macro regions still need
+a higher-level transport graph.

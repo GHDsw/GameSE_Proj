@@ -1,6 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <list>
+#include <map>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 #include "Terrain.h"
@@ -102,6 +107,16 @@ public:
     }
 
 private:
+    using RegionKey = std::pair<std::int64_t, std::int64_t>;
+    struct CachedRegion
+    {
+        std::vector<CityAnchor> cities;
+        std::list<RegionKey>::iterator recent;
+    };
+    // Transport generation repeatedly probes overlapping neighborhoods.
+    // The cache is bounded and never participates in placement decisions.
+    static constexpr std::size_t kMaximumCachedRegions = 1024;
+
     struct Candidate
     {
         GridCoordinate cell;
@@ -119,5 +134,8 @@ private:
     std::uint64_t worldSeed_;
     std::uint32_t version_;
     CityPlacementParameters parameters_;
+    mutable std::mutex cacheMutex_;
+    mutable std::list<RegionKey> recentRegions_;
+    mutable std::map<RegionKey, CachedRegion> cachedRegions_;
 };
 }

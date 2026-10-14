@@ -145,16 +145,27 @@ void TestCityPlacement()
                 "generation order leaves full city data unchanged");
         }
     }
+    const world::CityGenerator fresh(terrain);
+    std::vector<world::CityAnchor> uncached;
+    Check(fresh.TryGenerateMacroRegion({ -1, 1 }, uncached)
+        && snapshots[{ -1, 1 }] == Fingerprint(uncached),
+        "cached city anchors match a fresh generator");
 
     const auto worker = [&generator]()
     {
         std::vector<world::CityAnchor> cities;
-        return generator.TryGenerateMacroRegion({ -1, 1 }, cities)
+        return generator.TryGenerateMacroRegion({ 7, 7 }, cities)
             ? Fingerprint(cities) : 0ULL;
     };
     auto first = std::async(std::launch::async, worker);
     auto second = std::async(std::launch::async, worker);
-    Check(first.get() == second.get(), "parallel city generation is deterministic");
+    const std::uint64_t firstResult = first.get();
+    const std::uint64_t secondResult = second.get();
+    std::vector<world::CityAnchor> freshConcurrent;
+    Check(fresh.TryGenerateMacroRegion({ 7, 7 }, freshConcurrent)
+        && firstResult == secondResult
+        && firstResult == Fingerprint(freshConcurrent),
+        "parallel cache misses match an uncached city result");
 
     std::vector<world::CityAnchor> unchanged(1);
     unchanged[0].id = 123;

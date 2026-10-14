@@ -232,6 +232,18 @@ CityAnchor CityGenerator::BuildCity(const Candidate& candidate) const
 bool CityGenerator::TryGenerateMacroRegion(GridCoordinate coordinate,
     std::vector<CityAnchor>& output) const
 {
+    const RegionKey key = { coordinate.x, coordinate.z };
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex_);
+        const auto found = cachedRegions_.find(key);
+        if (found != cachedRegions_.end())
+        {
+            recentRegions_.splice(recentRegions_.begin(), recentRegions_,
+                found->second.recent);
+            output = found->second.cities;
+            return true;
+        }
+    }
     WorldPosition origin;
     WorldPosition lastPosition;
     if (!TryScale(coordinate.x, kMacroRegionSize, origin.x)
@@ -259,6 +271,27 @@ bool CityGenerator::TryGenerateMacroRegion(GridCoordinate coordinate,
                 return false;
             if (IsSelected(candidate))
                 generated.push_back(BuildCity(candidate));
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex_);
+        const auto found = cachedRegions_.find(key);
+        if (found != cachedRegions_.end())
+        {
+            recentRegions_.splice(recentRegions_.begin(), recentRegions_,
+                found->second.recent);
+            output = found->second.cities;
+            return true;
+        }
+        recentRegions_.push_front(key);
+        CachedRegion cached;
+        cached.cities = generated;
+        cached.recent = recentRegions_.begin();
+        cachedRegions_.emplace(key, std::move(cached));
+        if (cachedRegions_.size() > kMaximumCachedRegions)
+        {
+            cachedRegions_.erase(recentRegions_.back());
+            recentRegions_.pop_back();
         }
     }
     output = std::move(generated);

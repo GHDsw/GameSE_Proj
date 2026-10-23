@@ -14,10 +14,13 @@ but WITHOUT ANY WARRANTY.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
 #include <sstream>
+#include <string>
+#include <vector>
 
 #include "Dependencies/glew.h"
 #include "Dependencies/freeglut.h"
@@ -51,6 +54,129 @@ world::TransportDebugView gTransportView;
 world::CityDebugView gCityView;
 world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
 float gPixelsPerMeter = 4.0f;
+
+struct Phase4Verification
+{
+    bool enabled = false;
+    std::string capturePath;
+    int stage = 0;
+    int stageStart = 0;
+    int exitCode = 0;
+    std::size_t frames = 0;
+    std::uint64_t maximumDrawCalls = 0;
+    double totalFrameMilliseconds = 0.0;
+    double maximumFrameMilliseconds = 0.0;
+};
+Phase4Verification gVerification;
+void RenderScene();
+
+void SetVerificationStage(int stage)
+{
+    constexpr world::GridCoordinate locations[] = {
+        { 0, 0 }, { -9, 15 }, { -8, 16 }, { 4, -3 }, { -9, 15 }
+    };
+    gVerification.stage = stage;
+    gVerification.stageStart = glutGet(GLUT_ELAPSED_TIME);
+    gVerification.frames = 0;
+    gVerification.totalFrameMilliseconds = 0.0;
+    gVerification.maximumFrameMilliseconds = 0.0;
+    gVerification.maximumDrawCalls = 0;
+    gPixelsPerMeter = stage == 0 ? 0.0625f : 0.0078125f;
+    const auto location = locations[stage];
+    gPlayer->SetPosition({ location.x * world::kMacroRegionSize
+        + world::kMacroRegionSize / 2,
+        location.z * world::kMacroRegionSize + world::kMacroRegionSize / 2 });
+    gOrigin.Rebase(gPlayer->Position());
+    gMovement = {};
+}
+
+bool SaveVerificationCapture()
+{
+    std::vector<unsigned char> pixels(kWindowSize * kWindowSize * 3);
+    glReadBuffer(GL_BACK);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, kWindowSize, kWindowSize, GL_BGR, GL_UNSIGNED_BYTE,
+        pixels.data());
+    BITMAPFILEHEADER fileHeader = {};
+    BITMAPINFOHEADER imageHeader = {};
+    fileHeader.bfType = 0x4d42;
+    fileHeader.bfOffBits = sizeof(fileHeader) + sizeof(imageHeader);
+    fileHeader.bfSize = fileHeader.bfOffBits + static_cast<DWORD>(pixels.size());
+    imageHeader.biSize = sizeof(imageHeader);
+    imageHeader.biWidth = kWindowSize;
+    imageHeader.biHeight = kWindowSize;
+    imageHeader.biPlanes = 1;
+    imageHeader.biBitCount = 24;
+    imageHeader.biSizeImage = static_cast<DWORD>(pixels.size());
+    std::ofstream output(gVerification.capturePath, std::ios::binary);
+    output.write(reinterpret_cast<const char*>(&fileHeader), sizeof(fileHeader));
+    output.write(reinterpret_cast<const char*>(&imageHeader), sizeof(imageHeader));
+    output.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+    return output.good();
+}
+
+void VerifyRenderedFrame(double milliseconds)
+{
+    ++gVerification.frames;
+    gVerification.totalFrameMilliseconds += milliseconds;
+    gVerification.maximumFrameMilliseconds = (std::max)(
+        gVerification.maximumFrameMilliseconds, milliseconds);
+    gVerification.maximumDrawCalls = (std::max)(
+        gVerification.maximumDrawCalls, gRenderer->FrameDrawCallCount());
+    const auto fail = [](const char* message)
+    {
+        std::cerr << "Phase4 verification failed: " << message << '\n';
+        gVerification.exitCode = 1;
+        glutLeaveMainLoop();
+    };
+    if (glGetError() != GL_NO_ERROR)
+    {
+        fail("OpenGL error");
+        return;
+    }
+    if (glutGet(GLUT_ELAPSED_TIME) - gVerification.stageStart > 30000)
+    {
+        fail("region loading timeout");
+        return;
+    }
+    const std::size_t expectedTransport = gVerification.stage == 0 ? 25 : 49;
+    if (gCityView.CachedRegionCount() != 49 || gCityView.IsLoading()
+        || gTransportView.CachedRegionCount() != expectedTransport
+        || gTransportView.IsLoading() || gTransportView.IsAuditing())
+        return;
+    const auto& audit = gTransportView.LastAudit();
+    for (const auto& issue : audit.issues)
+    {
+        const bool boundaryWarning = audit.hasOpenBoundary
+            && (issue.kind == world::TransportAuditIssueKind::DisconnectedObservedGraph
+                || issue.kind == world::TransportAuditIssueKind::DisconnectedMajorCities);
+        if (!boundaryWarning)
+        {
+            fail("transport audit issue");
+            return;
+        }
+    }
+    std::cout << "Phase4 stage " << gVerification.stage
+        << " | frames " << gVerification.frames << " | mean render ms "
+        << gVerification.totalFrameMilliseconds / gVerification.frames
+        << " | max render ms " << gVerification.maximumFrameMilliseconds
+        << " | max draws " << gVerification.maximumDrawCalls
+        << " | cities " << audit.ownedSettlements << " | links "
+        << audit.uniqueLinks << " | major components "
+        << audit.observedMajorComponents << '\n';
+    if (gVerification.stage == 1 && !SaveVerificationCapture())
+    {
+        fail("frame capture failed");
+        return;
+    }
+    if (gVerification.stage == 4)
+    {
+        std::cout << "Phase4 OpenGL verification passed.\n";
+        glutLeaveMainLoop();
+        return;
+    }
+    SetVerificationStage(gVerification.stage + 1);
+}
 
 const wchar_t* BiomeName(world::BiomeType biome)
 {
@@ -172,7 +298,7 @@ void UpdateMovement(int)
         ? static_cast<double>(now - gLastMovementTick) / 1000.0 : 0.0;
     gLastMovementTick = now;
 
-    if (gPlayer && gWindow
+    if (!gVerification.enabled && gPlayer && gWindow
         && GetForegroundWindow() == GetAncestor(gWindow, GA_ROOT))
     {
         const world::MovementInput input = {
@@ -201,6 +327,8 @@ void UpdateMovement(int)
         gLastTitleUpdate = now;
         gTitleDirty = false;
     }
+    if (gVerification.enabled)
+        RenderScene();
     glutTimerFunc(kMovementTickMilliseconds, UpdateMovement, 0);
 }
 
@@ -315,9 +443,13 @@ void RenderScene()
         diagnostics.actorDrawCalls = gRenderer->FrameDrawCallCount()
             - afterCity;
     }
+    const double milliseconds = ElapsedMilliseconds(frameStart, Clock::now());
+    if (gVerification.enabled)
+        VerifyRenderedFrame(milliseconds);
     glutSwapBuffers();
-    PrintFrameDiagnostics(gRenderer.get(), diagnostics,
-        ElapsedMilliseconds(frameStart, Clock::now()));
+    if (!gVerification.enabled)
+        PrintFrameDiagnostics(gRenderer.get(), diagnostics,
+            ElapsedMilliseconds(frameStart, Clock::now()));
 }
 
 void KeyInput(unsigned char key, int, int)
@@ -372,7 +504,14 @@ void SpecialKeyInput(int key, int, int)
 
 int main(int argc, char** argv)
 {
+    if (argc == 3 && std::string(argv[1]) == "--verify-phase4")
+    {
+        gVerification.enabled = true;
+        gVerification.capturePath = argv[2];
+        argc = 1;
+    }
     glutInit(&argc, argv);
+    glutSetOption(GLUT_ACTION_ON_WINDOW_CLOSE, GLUT_ACTION_GLUTMAINLOOP_RETURNS);
     glutInitContextVersion(3, 3);
     glutInitContextProfile(GLUT_COMPATIBILITY_PROFILE);
     glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
@@ -398,6 +537,11 @@ int main(int argc, char** argv)
     gPlayer = &gScene.AddRootActor(std::unique_ptr<Actor>(new Actor(
         { 0, 0 }, 16.0f, { 0.1f, 0.9f, 0.95f, 1.0f })));
     gOrigin.Rebase(gPlayer->Position());
+    if (gVerification.enabled)
+    {
+        SetVerificationStage(0);
+        glutHideWindow();
+    }
     UpdateDebugTitle();
 
     glutDisplayFunc(RenderScene);
@@ -412,5 +556,5 @@ int main(int argc, char** argv)
     gPlayer = nullptr;
     gWindow = nullptr;
     gRenderer.reset();
-    return 0;
+    return gVerification.exitCode;
 }

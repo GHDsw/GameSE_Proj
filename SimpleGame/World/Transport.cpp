@@ -145,12 +145,7 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
         }
     }
     TransportNetwork generated;
-    const auto topologyStart = stats ? Clock::now() : Clock::time_point{};
-    if (!TryBuildTopology(std::move(settlements), generated))
-        return false;
-    if (stats)
-        stats->topologyMilliseconds += Milliseconds(topologyStart,
-            Clock::now());
+    generated.settlements = std::move(settlements);
     std::set<std::uint64_t> ownedIds;
     for (const CityAnchor& city : generated.settlements)
     {
@@ -158,18 +153,11 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
         if (owner.x == center.x && owner.z == center.z)
             ownedIds.insert(city.id);
     }
-    generated.links.erase(std::remove_if(generated.links.begin(),
-        generated.links.end(), [&ownedIds](const TransportLink& link)
-        {
-            return ownedIds.count(link.settlementA) == 0
-                && ownedIds.count(link.settlementB) == 0;
-        }), generated.links.end());
     std::set<std::uint64_t> linkIds;
-    for (const TransportLink& link : generated.links)
-        linkIds.insert(link.id);
 
-    // The 3x3 graph alone can connect local cities through links owned by
-    // neighboring regions. Keep a local MST so every region is self-connected.
+    // Each region owns its internal MST and economic links. Cross-region
+    // connections use symmetric pair rules below, not a 3x3 MST whose edge
+    // selection changes with the endpoint's surrounding neighborhood.
     TransportNetwork local;
     const auto localTopologyStart = stats ? Clock::now()
         : Clock::time_point{};
@@ -214,11 +202,15 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
         std::int64_t dx, std::int64_t dz, bool& occupied) -> bool
     {
         occupied = false;
-        for (std::int64_t betweenZ = (std::min)(std::int64_t{ 0 }, dz);
-            betweenZ <= (std::max)(std::int64_t{ 0 }, dz); ++betweenZ)
+        const std::int64_t backbone =
+            parameters_.maximumBackboneGapMacroRegions;
+        // The diameter disk extends outside the endpoints' bounding box.
+        // Intersect both backbone windows, then test the disk exactly.
+        for (std::int64_t betweenZ = (std::max)(-backbone, dz - backbone);
+            betweenZ <= (std::min)(backbone, dz + backbone); ++betweenZ)
         {
-            for (std::int64_t betweenX = (std::min)(std::int64_t{ 0 }, dx);
-                betweenX <= (std::max)(std::int64_t{ 0 }, dx); ++betweenX)
+            for (std::int64_t betweenX = (std::max)(-backbone, dx - backbone);
+                betweenX <= (std::min)(backbone, dx + backbone); ++betweenX)
             {
                 if ((betweenX == 0 && betweenZ == 0)
                     || (betweenX == dx && betweenZ == dz)
@@ -227,13 +219,6 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                     continue;
                 // Remove a long link only when both shorter hops remain
                 // inside the full off-axis backbone search range.
-                const std::int64_t backbone =
-                    parameters_.maximumBackboneGapMacroRegions;
-                if ((std::max)(std::abs(betweenX), std::abs(betweenZ))
-                        > backbone
-                    || (std::max)(std::abs(dx - betweenX),
-                        std::abs(dz - betweenZ)) > backbone)
-                    continue;
                 GridCoordinate intermediate;
                 if (!TryAdd(center.x, betweenX, intermediate.x)
                     || !TryAdd(center.z, betweenZ, intermediate.z))
@@ -266,7 +251,8 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                 break;
             std::vector<CityAnchor> adjacent;
             const std::vector<CityAnchor>* candidates = &adjacent;
-            if (step == 1)
+            if (step == 1 && (std::max)(std::abs(direction[0]),
+                std::abs(direction[1])) <= 1)
             {
                 for (const CityAnchor& city : generated.settlements)
                 {
@@ -302,10 +288,15 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                 for (const CityAnchor& b : *candidates)
                 {
                     const double distance = Distance(a.position, b.position);
+                    const auto ids = std::make_pair((std::min)(a.id, b.id),
+                        (std::max)(a.id, b.id));
+                    const auto bestIds = bestA
+                        ? std::make_pair((std::min)(bestA->id, bestB->id),
+                            (std::max)(bestA->id, bestB->id))
+                        : std::pair<std::uint64_t, std::uint64_t>{};
                     if (distance < bestDistance
                         || (distance == bestDistance && bestA
-                            && std::make_pair(a.id, b.id)
-                                < std::make_pair(bestA->id, bestB->id)))
+                            && ids < bestIds))
                     {
                         bestA = &a;
                         bestB = &b;
@@ -313,7 +304,9 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                     }
                 }
             }
-            if (step > 1)
+            if (std::none_of(generated.settlements.begin(),
+                generated.settlements.end(), [bestB](const CityAnchor& city)
+                { return city.id == bestB->id; }))
                 generated.settlements.push_back(*bestB);
             TransportLink link = MakeLink(worldSeed_, version_, *bestA, *bestB);
             if (linkIds.insert(link.id).second)

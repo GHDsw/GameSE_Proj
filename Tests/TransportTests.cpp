@@ -692,6 +692,64 @@ void TestRedundantLongGateway()
         "long direct road remains when intermediary cannot bridge both ends");
 }
 
+void TestGatewayTieBreaking()
+{
+    const std::int64_t macro = world::kMacroRegionSize;
+    const auto source = [macro](world::GridCoordinate coordinate,
+        std::vector<world::CityAnchor>& output)
+    {
+        output.clear();
+        if (coordinate.x == 0 && coordinate.z == 0)
+            output = {
+                MakeCity(10, 10000, 10000, world::SettlementType::Town,
+                    world::IndustryType::Services),
+                MakeCity(40, 10000, 20000, world::SettlementType::Town,
+                    world::IndustryType::Services)
+            };
+        if (coordinate.x == 1 && coordinate.z == 0)
+            output = {
+                MakeCity(30, macro + 10000, 10000, world::SettlementType::Town,
+                    world::IndustryType::Services),
+                MakeCity(20, macro + 10000, 20000, world::SettlementType::Town,
+                    world::IndustryType::Services)
+            };
+        return true;
+    };
+    const auto flatTerrain = [](world::WorldPosition)
+    { return world::TerrainSample{}; };
+    const world::TransportGenerator generator(flatTerrain, source);
+    std::vector<world::TransportRegionSnapshot> snapshots(2);
+    snapshots[0].coordinate = { 0, 0 };
+    snapshots[1].coordinate = { 1, 0 };
+    Check(generator.TryGenerateMacroRegion(snapshots[0].coordinate,
+        snapshots[0].network)
+        && generator.TryGenerateMacroRegion(snapshots[1].coordinate,
+            snapshots[1].network), "equal-distance gateways generate");
+    const auto report = world::AuditTransportRegions(snapshots);
+    Check(report.issues.empty() && report.uniqueLinks == 3
+        && report.observedComponents == 1,
+        "equal-distance gateways choose the same city pair from both ends");
+}
+
+void TestProceduralReciprocityRegression()
+{
+    const world::TerrainGenerator terrain;
+    const world::CityGenerator cities(terrain);
+    const world::TransportGenerator generator(terrain, cities);
+    std::vector<world::TransportRegionSnapshot> snapshots(2);
+    snapshots[0].coordinate = { -9, 15 };
+    snapshots[1].coordinate = { -8, 16 };
+    Check(generator.TryGenerateMacroRegion(snapshots[0].coordinate,
+        snapshots[0].network)
+        && generator.TryGenerateMacroRegion(snapshots[1].coordinate,
+            snapshots[1].network), "procedural reciprocal regression generates");
+    const auto report = world::AuditTransportRegions(snapshots);
+    Check(std::none_of(report.issues.begin(), report.issues.end(),
+        [](const world::TransportAuditIssue& issue)
+        { return issue.kind == world::TransportAuditIssueKind::MissingReciprocalLink; }),
+        "procedural adjacent regions reproduce every shared gateway");
+}
+
 void TestRoadClasses()
 {
     const world::TerrainGenerator terrain;
@@ -790,6 +848,42 @@ void TestWaterCrossings()
     Check(generator.TryBuildNetwork({ b, a }, repeated)
         && Fingerprint(network) == Fingerprint(repeated),
         "ferry classification is independent of settlement input order");
+}
+
+void TestRoadTerrainResponse()
+{
+    const auto mountains = [](world::WorldPosition position)
+    {
+        world::TerrainSample sample;
+        if (std::abs(position.x) < 8192 && std::abs(position.z) < 28672)
+            sample.biome = world::BiomeType::Mountain;
+        return sample;
+    };
+    const world::TransportGenerator generator(mountains,
+        world::TransportGenerator::SettlementSource{});
+    auto a = MakeCity(1401, -32768, 0, world::SettlementType::Village,
+        world::IndustryType::Services);
+    auto b = MakeCity(1402, 32768, 0, world::SettlementType::Village,
+        world::IndustryType::Services);
+    world::TransportNetwork local;
+    world::TransportNetwork corporate;
+    const bool localGenerated = generator.TryBuildNetwork({ a, b }, local);
+    a.type = b.type = world::SettlementType::MajorCity;
+    a.profile.corporateControl = b.profile.corporateControl = 0.9f;
+    const bool corporateGenerated = generator.TryBuildNetwork({ a, b }, corporate);
+    Check(localGenerated && corporateGenerated,
+        "road grades generate over the same mountain barrier");
+    if (!localGenerated || !corporateGenerated)
+        return;
+    const auto entersMountain = [&mountains](const world::TransportLink& link)
+    {
+        return std::any_of(link.route.begin(), link.route.end(),
+            [&mountains](world::WorldPosition point)
+            { return mountains(point).biome == world::BiomeType::Mountain; });
+    };
+    Check(!entersMountain(local.links.front())
+        && entersMountain(corporate.links.front()),
+        "local roads detour while corporate roads cross the mountain barrier");
 }
 
 void TestTransportAudit()
@@ -994,8 +1088,11 @@ int main()
     TestSparseBackbone();
     TestRegionalMajorCityAudit();
     TestRedundantLongGateway();
+    TestGatewayTieBreaking();
+    TestProceduralReciprocityRegression();
     TestRoadClasses();
     TestWaterCrossings();
+    TestRoadTerrainResponse();
     TestTransportAudit();
     if (failures == 0)
         std::cout << "Transport tests passed.\n";

@@ -129,3 +129,44 @@ macro-region generation inside a display callback, while a rapid jump may
 temporarily show terrain before city markers and roads finish loading. The
 existing city, terrain, and transport tests exercise concurrent deterministic
 generation; the UI cache lifecycle still needs an interactive check.
+
+## Current Phase 4 verification (transport v11)
+
+The earlier version notes above describe historical behavior. The current
+generator builds MST/economic links inside each owning macro region and uses
+symmetric city-pair rules for links between regions. Equal-distance pairs use
+canonical city IDs. Redundant distant corridors are removed only when a city
+inside the full diameter disk can bridge both ends within the eight-region
+backbone range. Adjacent gateways remain available. Regional searches still
+have a sixteen-region limit and do not prove infinite-world connectivity.
+
+Run the full verification from PowerShell at the repository root:
+
+```powershell
+.\Tests\VerifyPhase4.ps1 -Configuration Debug
+.\Tests\VerifyPhase4.ps1 -Configuration Release
+```
+
+The script finds Visual Studio when needed, builds and runs all five test
+executables, audits ten procedural-world windows across four seeds, builds the
+OpenGL application, and runs five hidden-window loading/zoom/return scenarios.
+The game checks OpenGL errors, cache completion, and structural audit issues,
+then saves a BMP frame. The default toolset is v145; use `-PlatformToolset v143`
+when running with a compatible older installation. `-SkipGame` runs the CPU
+tests and surveys only. Generated files stay under `.build/phase4`.
+
+Survey windows total 5,219 macro-region observations; windows overlap. Each
+survey reports owned cities, unique links, observed components, timing, cache
+reuse, and detailed structural errors. An open boundary is reported explicitly;
+disconnected observations across that boundary are warnings rather than proof
+of global isolation. Gateway exhaustion and structural errors fail the survey.
+
+To inspect another window after running the script:
+
+```powershell
+.\.build\phase4\Release\TransportSurvey.exe -11 13 8 7
+.\.build\phase4\Release\TransportSurvey.exe -5 -5 11 11 42
+```
+
+Arguments are minimum macro X/Z, width, height, and an optional world seed.
+See `Doc/PHASE4_STATUS.md` for measured results and remaining completion work.

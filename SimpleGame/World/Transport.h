@@ -13,8 +13,8 @@
 
 namespace world
 {
-// v9 removes long direct links with an intermediate settlement.
-constexpr std::uint32_t kTransportGeneratorVersion = 9;
+// v11 owns local topology separately from symmetric inter-region gateways.
+constexpr std::uint32_t kTransportGeneratorVersion = 11;
 
 enum class RoadClass : std::uint8_t
 {

@@ -66,7 +66,7 @@ bool TransportDebugView::Update(const TransportGenerator& generator,
                     std::size_t segmentCount = 0;
                     for (const TransportLink& link : network->links)
                         segmentCount += link.routeSurfaces.size();
-                    std::cerr << "Transport region " << pendingKey_.first
+                    std::cout << "Transport region " << pendingKey_.first
                         << ',' << pendingKey_.second << " | generation "
                         << result.generationMilliseconds << " ms | cities "
                         << ownedCities << " | links "

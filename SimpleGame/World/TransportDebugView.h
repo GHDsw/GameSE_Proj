@@ -23,6 +23,7 @@ public:
         float pixelsPerMeter, int viewportSize);
     std::size_t CachedRegionCount() const { return regions_.size(); }
     bool IsLoading() const { return pending_.valid(); }
+    bool IsAuditing() const { return auditDirty_ || auditPending_.valid(); }
 
     const TransportAuditReport& LastAudit() const { return audit_; }
     std::uint64_t AuditRevision() const { return auditRevision_; }

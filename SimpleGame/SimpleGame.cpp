@@ -93,6 +93,28 @@ bool ConfigureVerificationStages()
         world::kMacroRegionSize));
     gVerification.locations.push_back({ 4, -3 });
     gVerification.locations.push_back({ -9, 15 });
+    // Exercise the actual owner of the new parent-to-parent gateways, not
+    // merely a child representative which may own no cross-parent links.
+    const int parentSpan = span * world::TransportParameters{}.parentPlanningRegionSide;
+    std::vector<world::CityAnchor> parentCities;
+    for (int z = 0; z < parentSpan; ++z)
+    {
+        for (int x = 0; x < parentSpan; ++x)
+        {
+            std::vector<world::CityAnchor> cities;
+            if (!gCities.TryGenerateMacroRegion({ x, z }, cities))
+                return false;
+            parentCities.insert(parentCities.end(), cities.begin(), cities.end());
+        }
+    }
+    const auto* parentRepresentative = world::SelectRegionalRepresentative(parentCities);
+    if (!parentRepresentative)
+        return false;
+    const auto parentOwner = world::GridAt(parentRepresentative->position,
+        world::kMacroRegionSize);
+    gVerification.locations.push_back(parentOwner);
+    std::cout << "Phase4 parent gateway owner " << parentOwner.x << ','
+        << parentOwner.z << '\n';
     return true;
 }
 
@@ -187,9 +209,10 @@ void VerifyRenderedFrame(double milliseconds)
         << " | cities " << audit.ownedSettlements << " | links "
         << audit.uniqueLinks << " | major components "
         << audit.observedMajorComponents << '\n';
-    if ((gVerification.stage == 1 || gVerification.stage == 3)
+    if ((gVerification.stage == 1 || gVerification.stage == 3 || gVerification.stage == 6)
         && !SaveVerificationCapture(gVerification.capturePath
-            + (gVerification.stage == 3 ? ".regional.bmp" : "")))
+            + (gVerification.stage == 3 ? ".regional.bmp"
+                : gVerification.stage == 6 ? ".parent.bmp" : "")))
     {
         fail("frame capture failed");
         return;

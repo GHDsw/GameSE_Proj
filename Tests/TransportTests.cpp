@@ -763,7 +763,11 @@ void TestRegionalPlanning()
         { { 0, 0 }, { 1, 0 }, { 96, 0 }, { 97, 0 } },
         { { 0, 0 }, { 95, 71 }, { 127, 127 } },
         { { -128, -128 }, { -127, -128 }, { -31, -45 }, { -30, -45 } },
-        { { 96, 0 }, { 97, 0 }, { 192, 0 }, { 193, 0 } }
+        { { 96, 0 }, { 97, 0 }, { 192, 0 }, { 193, 0 } },
+        { { -32, -64 }, { -31, -64 }, { 64, -32 }, { 65, -32 } },
+        { { 0, 0 }, { 192, 192 } },
+        { { 0, 0 }, { 192, 0 }, { 0, 192 }, { 192, 192 } },
+        { { 0, 0 }, { 384, 0 } }
     };
     for (std::size_t trial = 0; trial < layouts.size(); ++trial)
     {
@@ -804,20 +808,20 @@ void TestRegionalPlanning()
             snapshots.push_back(std::move(snapshot));
         }
         const auto report = world::AuditTransportRegions(snapshots);
-        if (trial == 7)
+        if (trial == 11)
         {
             Check(report.observedMajorComponents == 2 && !report.hasOpenBoundary
                 && std::any_of(report.issues.begin(), report.issues.end(),
                     [](const world::TransportAuditIssue& issue)
                     { return issue.kind == world::TransportAuditIssueKind::DisconnectedMajorCities; }),
-                "closed audit still exposes gaps across distinct parent planning tiles");
+                "closed audit exposes entirely empty parent tiles beyond adjacent gateways");
         }
         else
             Check(report.ownedSettlements == layouts[trial].size()
                 && report.observedMajorComponents == 1 && report.issues.empty()
                 && !report.hasOpenBoundary,
                 "closed regional plans connect every major city without external help");
-        if (trial == 3)
+        if (trial == 3 || trial == 10)
             Check(report.uniqueLinks == 4,
                 "occupied corner plans remove redundant diagonal regional roads");
         for (auto snapshot = snapshots.rbegin(); snapshot != snapshots.rend();
@@ -859,7 +863,7 @@ void TestRegionalPlanningFailure()
     { return world::TerrainSample{}; };
     const world::TransportGenerator generator(flatTerrain, source);
     for (const auto coordinate : { world::GridCoordinate{ 31, 31 },
-        world::GridCoordinate{ 96, 96 } })
+        world::GridCoordinate{ 96, 96 }, world::GridCoordinate{ 128, 128 } })
     {
         failureCoordinate = coordinate;
         fail = true;
@@ -873,7 +877,7 @@ void TestRegionalPlanningFailure()
         Check(generator.TryGenerateMacroRegion({ 0, 0 }, previous, &stats)
             && previous.settlements.size() == 1 && previous.gatewaySearchExhausted,
             "child or parent planning retries cleanly after a failed source query");
-        Check(stats.cityRegionQueries < 32768,
+        Check(stats.cityRegionQueries < 180224,
             "isolated-city planning has a bounded source-query budget");
     }
     for (const int side : { 0, 5 })

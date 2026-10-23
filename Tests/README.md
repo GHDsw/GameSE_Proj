@@ -130,7 +130,7 @@ temporarily show terrain before city markers and roads finish loading. The
 existing city, terrain, and transport tests exercise concurrent deterministic
 generation; the UI cache lifecycle still needs an interactive check.
 
-## Current Phase 4 verification (transport v13)
+## Current Phase 4 verification (transport v14)
 
 The earlier version notes above describe historical behavior. The current
 generator builds MST/economic links inside each owning macro region and uses
@@ -151,6 +151,13 @@ materialized by each representative's owner. The two levels share a bounded
 32-entry immutable topology cache, keyed by level and coordinates, separately
 from the detailed route cache. Adaptive coarse-to-fine routing supports the
 longer inter-plan roads while retaining fine surface and chunk metadata.
+Parent representatives also connect adjacent occupied parent tiles, using the
+same symmetric corner rule. Only the owning parent representative performs
+this additional search; ordinary child representatives do not.
+Parent construction requests representative-only child summaries, not every
+child's complete MST. Summaries share the existing 32-entry cache budget.
+An individual neighbor search retains at most eight summaries until its
+corner checks finish, even if the global LRU evicts their entries meanwhile.
 
 Tests include closed sparse layouts at offsets (19,11), (37,23), negative
 coordinates, and a (63,47) ocean corridor. These layouts connect without
@@ -158,9 +165,12 @@ outside endpoints. Additional closed layouts test two empty planning tiles
 between clusters, arbitrary directions up to (127,127), and negative parent
 coordinates. Source failures in both levels preserve the caller's output;
 retries, invalid parent dimensions, and an isolated-city query budget are tested.
-Empty gaps across distinct parent tiles can still disconnect components;
-a deliberate closed example at macro X=96/97 and 192/193 verifies that the
-audit reports this limitation rather than accepting local gateways as proof.
+The previously disconnected clusters at macro X=96/97 and 192/193 now connect
+in a closed audit, as do negative parent boundaries and diagonal-only parents.
+Four occupied corner parents retain four cardinal links, not redundant diagonals.
+Entirely empty parent tiles can still disconnect more distant components;
+a separate closed example at macro X=0 and 384 verifies that the audit reports
+this limitation rather than accepting local gateways as proof.
 This implementation does not yet prove infinite-world connectivity.
 
 City siting memoizes up to 8,192 candidate probes in fixed hash slots (at most
@@ -178,10 +188,10 @@ Run the full verification from PowerShell at the repository root:
 
 The script finds Visual Studio when needed, builds and runs all five test
 executables plus the planning benchmark, audits ten procedural-world windows across four seeds, builds the
-OpenGL application, and runs six hidden-window loading/zoom/return scenarios,
-including a real representative city's long-distance roads.
+OpenGL application, and runs seven hidden-window loading/zoom/return scenarios,
+including real child and parent representatives' long-distance roads.
 The game checks OpenGL errors, cache completion, and structural audit issues,
-then saves local and regional BMP frames. The default toolset is v145; use `-PlatformToolset v143`
+then saves local, regional, and parent-gateway BMP frames. The default toolset is v145; use `-PlatformToolset v143`
 when running with a compatible older installation. `-SkipGame` runs the CPU
 tests and surveys only. Generated files stay under `.build/phase4`.
 
@@ -204,8 +214,9 @@ See `Doc/PHASE4_STATUS.md` for measured results and remaining completion work.
 `TransportPlanningBenchmark.exe` takes no arguments. It measures three fresh
 generators at the default plan's representative, then immediately repeats each
 query with warm caches. Representative discovery is outside the timed section.
-The benchmark checks the pre-optimization v13 route fingerprint, not a timing
-threshold; machine load must not make correctness tests flaky. The verification
+The benchmark checks cold/warm route identity, not a timing threshold. New
+generator versions may intentionally change the old v13 route fingerprint;
+machine load must not make correctness tests flaky. The verification
 script saves these measurements to `planning.log`. To compare implementations,
 compile the same benchmark against each version and run sequentially with the
 same configuration; do not compare overlapping Debug/Release verification runs.

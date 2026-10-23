@@ -15,8 +15,8 @@
 
 namespace world
 {
-// v13 connects sparse planning tiles through a fixed parent MST.
-constexpr std::uint32_t kTransportGeneratorVersion = 13;
+// v14 adds reciprocal gateways between occupied parent planning tiles.
+constexpr std::uint32_t kTransportGeneratorVersion = 14;
 
 enum class RoadClass : std::uint8_t
 {
@@ -165,6 +165,7 @@ private:
         TransportNetwork& output) const;
     bool TryMaterializeRoutes(TransportNetwork& network,
         bool useCache, TransportGenerationStats* stats = nullptr) const;
+    // 0: child topology, 1: parent topology, 2: child representative only.
     bool TryLoadRegionalPlan(GridCoordinate coordinate,
         const SettlementSource& queryCities,
         std::shared_ptr<const TransportNetwork>& output,

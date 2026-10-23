@@ -123,7 +123,11 @@ bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
     if (cacheMacroRoutes_)
     {
         std::lock_guard<std::mutex> lock(planCacheMutex_);
-        const auto found = cachedPlans_.find(key);
+        auto found = cachedPlans_.find(key);
+        // A completed child plan already contains the exact representative;
+        // avoid scanning its cities again just to build a summary.
+        if (level == 2 && found == cachedPlans_.end())
+            found = cachedPlans_.find({ 0, coordinate.x, coordinate.z });
         if (found != cachedPlans_.end())
         {
             recentPlans_.splice(recentPlans_.begin(), recentPlans_,
@@ -134,9 +138,9 @@ bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
             return true;
         }
     }
-    const std::int64_t span = level == 0
-        ? parameters_.planningRegionMacroRegions
-        : parameters_.parentPlanningRegionSide;
+    const std::int64_t span = level == 1
+        ? parameters_.parentPlanningRegionSide
+        : parameters_.planningRegionMacroRegions;
     const auto scale = [span](std::int64_t value, std::int64_t& result)
     {
         if (value > (std::numeric_limits<std::int64_t>::max)() / span
@@ -157,7 +161,7 @@ bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
             if (!TryAdd(origin.x, x, region.x)
                 || !TryAdd(origin.z, z, region.z))
                 return false;
-            if (level == 0)
+            if (level != 1)
             {
                 std::vector<CityAnchor> cities;
                 if (!queryCities(region, cities))
@@ -167,7 +171,7 @@ bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
             else
             {
                 std::shared_ptr<const TransportNetwork> child;
-                if (!TryLoadRegionalPlan(region, queryCities, child, stats))
+                if (!TryLoadRegionalPlan(region, queryCities, child, stats, 2))
                     return false;
                 const CityAnchor* representative =
                     SelectRegionalRepresentative(child->settlements);
@@ -177,7 +181,13 @@ bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
         }
     }
     auto plan = std::make_shared<TransportNetwork>();
-    if (!TryBuildTopology(std::move(settlements), *plan))
+    if (level == 2)
+    {
+        const auto* representative = SelectRegionalRepresentative(settlements);
+        if (representative)
+            plan->settlements.push_back(*representative);
+    }
+    else if (!TryBuildTopology(std::move(settlements), *plan))
         return false;
     output = plan;
     if (cacheMacroRoutes_)
@@ -546,46 +556,80 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
                 generated.links.push_back(link);
             }
         }
-        for (int dz = -1; dz <= 1; ++dz)
+        const auto connectNeighbors = [&](GridCoordinate origin,
+            const CityAnchor& source, int level)
         {
-            for (int dx = -1; dx <= 1; ++dx)
+            // Keep this call's eight neighbor summaries alive while checking
+            // corners. Loading their children can evict earlier summaries
+            // from the shared LRU; that must not cause repeated parent scans.
+            std::map<std::pair<std::int64_t, std::int64_t>,
+                std::shared_ptr<const TransportNetwork>> neighbors;
+            const auto loadNeighbor = [&](GridCoordinate coordinate,
+                std::shared_ptr<const TransportNetwork>& result)
             {
-                if (dx == 0 && dz == 0)
-                    continue;
-                GridCoordinate neighbor;
-                if (!TryAdd(planCoordinate.x, dx, neighbor.x)
-                    || !TryAdd(planCoordinate.z, dz, neighbor.z))
-                    continue;
-                std::shared_ptr<const TransportNetwork> other;
-                if (!TryLoadRegionalPlan(neighbor, queryCities, other, stats))
-                    return false;
-                if (other->settlements.empty())
-                    continue;
-                if (dx != 0 && dz != 0)
+                const auto key = std::make_pair(coordinate.x, coordinate.z);
+                const auto found = neighbors.find(key);
+                if (found != neighbors.end())
                 {
-                    std::shared_ptr<const TransportNetwork> sideX;
-                    std::shared_ptr<const TransportNetwork> sideZ;
-                    if (!TryLoadRegionalPlan({ neighbor.x, planCoordinate.z },
-                        queryCities, sideX, stats)
-                        || !TryLoadRegionalPlan({ planCoordinate.x, neighbor.z },
-                            queryCities, sideZ, stats))
-                        return false;
-                    // Both endpoints see the same two corner plans. An
-                    // occupied corner already supplies two cardinal hops.
-                    if (!sideX->settlements.empty() || !sideZ->settlements.empty())
-                        continue;
+                    result = found->second;
+                    if (stats)
+                        ++stats->planningCacheHits;
+                    return true;
                 }
-                const CityAnchor& destination =
-                    *SelectRegionalRepresentative(other->settlements);
-                TransportLink link = MakeLink(worldSeed_, version_,
-                    *representative, destination);
-                if (linkIds.insert(link.id).second)
+                if (!TryLoadRegionalPlan(coordinate, queryCities, result, stats, level))
+                    return false;
+                neighbors.emplace(key, result);
+                return true;
+            };
+            for (int dz = -1; dz <= 1; ++dz)
+            {
+                for (int dx = -1; dx <= 1; ++dx)
                 {
-                    includeCity(destination);
-                    generated.links.push_back(std::move(link));
+                    if (dx == 0 && dz == 0)
+                        continue;
+                    GridCoordinate neighbor;
+                    if (!TryAdd(origin.x, dx, neighbor.x)
+                        || !TryAdd(origin.z, dz, neighbor.z))
+                        continue;
+                    std::shared_ptr<const TransportNetwork> other;
+                    if (!loadNeighbor(neighbor, other))
+                        return false;
+                    if (other->settlements.empty())
+                        continue;
+                    if (dx != 0 && dz != 0)
+                    {
+                        std::shared_ptr<const TransportNetwork> sideX;
+                        std::shared_ptr<const TransportNetwork> sideZ;
+                        if (!loadNeighbor({ neighbor.x, origin.z }, sideX)
+                            || !loadNeighbor({ origin.x, neighbor.z }, sideZ))
+                            return false;
+                        // Both endpoints see the same two corner plans. An
+                        // occupied corner already supplies two cardinal hops.
+                        if (!sideX->settlements.empty() || !sideZ->settlements.empty())
+                            continue;
+                    }
+                    const CityAnchor& destination =
+                        *SelectRegionalRepresentative(other->settlements);
+                    TransportLink link = MakeLink(worldSeed_, version_,
+                        source, destination);
+                    if (linkIds.insert(link.id).second)
+                    {
+                        includeCity(destination);
+                        generated.links.push_back(std::move(link));
+                    }
                 }
             }
-        }
+            return true;
+        };
+        if (!connectNeighbors(planCoordinate, *representative, 0))
+            return false;
+        const auto* parentRepresentative =
+            SelectRegionalRepresentative(parent->settlements);
+        // All child representatives already reach this hub through the parent
+        // MST. Both parent endpoints use the same rank and corner rule.
+        if (parentRepresentative && parentRepresentative->id == representative->id
+            && !connectNeighbors(parentCoordinate, *parentRepresentative, 1))
+            return false;
     }
     if (stats)
         stats->planningMilliseconds = Milliseconds(planningStart, Clock::now());

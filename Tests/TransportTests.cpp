@@ -180,7 +180,7 @@ void TestMacroRegionOwnership()
     for (world::GridCoordinate coordinate : coordinates)
     {
         world::TransportNetwork network;
-        Check(generator.TryGenerateMacroRegion(coordinate, network),
+        Check(generator.TryGenerateRegionalPlan(coordinate, network),
             "owned macro-region transport generates");
         snapshots[{ coordinate.x, coordinate.z }] = Fingerprint(network);
         std::map<std::uint64_t, world::GridCoordinate> owners;
@@ -267,7 +267,7 @@ void TestMacroRegionOwnership()
     {
         world::TransportNetwork network;
         world::TransportGenerationStats stats;
-        Check(generator.TryGenerateMacroRegion(*region, network, &stats),
+        Check(generator.TryGenerateRegionalPlan(*region, network, &stats),
             "reverse-order macro transport generates");
         Check(snapshots[{ region->x, region->z }] == Fingerprint(network),
             "macro transport is independent of camera visit order");
@@ -286,7 +286,7 @@ void TestMacroRegionOwnership()
             owned.begin()->first.first, owned.begin()->first.second
         };
         world::TransportNetwork direct;
-        Check(uncached.TryGenerateMacroRegion(coordinate, direct)
+        Check(uncached.TryGenerateRegionalPlan(coordinate, direct)
             && snapshots[{ coordinate.x, coordinate.z }]
                 == Fingerprint(direct),
             "cached routes match uncached regional generation");
@@ -320,7 +320,7 @@ void TestSparseBackbone()
     world::TransportNetwork east;
     world::TransportNetwork west;
     world::TransportGenerationStats stats;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, east, &stats),
+    Check(generator.TryGenerateRegionalPlan({ 0, 0 }, east, &stats),
         "backbone crosses two empty macro regions");
     Check(stats.cityRegionQueries > 0
         && stats.routeComputations == east.links.size()
@@ -330,14 +330,14 @@ void TestSparseBackbone()
         && stats.gatewayMilliseconds >= 0.0
         && stats.routeMilliseconds >= 0.0,
         "transport diagnostics count uncached work without changing links");
-    Check(generator.TryGenerateMacroRegion({ 3, 0 }, west),
+    Check(generator.TryGenerateRegionalPlan({ 3, 0 }, west),
         "reverse-side sparse region generates");
     Check(east.links.size() == 1 && west.links.size() == 1,
         "sparse corridor contains one shared link");
     Check(Fingerprint(east) == Fingerprint(west),
         "both ends agree on sparse corridor route and chunk coverage");
     world::TransportNetwork repeated;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, repeated)
+    Check(generator.TryGenerateRegionalPlan({ 0, 0 }, repeated)
         && Fingerprint(east) == Fingerprint(repeated),
         "sparse corridor is independent of generation order");
 
@@ -351,7 +351,7 @@ void TestSparseBackbone()
             world::SettlementType::Town, world::IndustryType::Medical)
     };
     world::TransportNetwork offAxis;
-    Check(generator.TryGenerateMacroRegion({ -2, -2 }, offAxis),
+    Check(generator.TryGenerateRegionalPlan({ -2, -2 }, offAxis),
         "off-axis sparse region generates");
     Check(offAxis.links.size() == 1,
         "isolated city connects to first populated outer ring");
@@ -373,8 +373,8 @@ void TestSparseBackbone()
     };
     world::TransportNetwork offAxisSource;
     world::TransportNetwork offAxisDestination;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, offAxisSource)
-        && generator.TryGenerateMacroRegion({ 5, 3 }, offAxisDestination),
+    Check(generator.TryGenerateRegionalPlan({ 0, 0 }, offAxisSource)
+        && generator.TryGenerateRegionalPlan({ 5, 3 }, offAxisDestination),
         "off-axis gateway generates beside a populated destination neighbor");
     const auto sourceLink = std::find_if(offAxisSource.links.begin(),
         offAxisSource.links.end(), [](const world::TransportLink& link)
@@ -427,8 +427,8 @@ void TestSparseBackbone()
     };
     world::TransportNetwork slantedSource;
     world::TransportNetwork slantedDestination;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, slantedSource)
-        && generator.TryGenerateMacroRegion({ 10, 5 }, slantedDestination),
+    Check(generator.TryGenerateRegionalPlan({ 0, 0 }, slantedSource)
+        && generator.TryGenerateRegionalPlan({ 10, 5 }, slantedDestination),
         "distant 2:1 corridor generates from both ends");
     const auto outgoing = std::find_if(slantedSource.links.begin(),
         slantedSource.links.end(), [](const world::TransportLink& link)
@@ -468,9 +468,9 @@ void TestSparseBackbone()
     };
     world::TransportNetwork longGapSource;
     world::TransportNetwork longGapDestination;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, longGapSource),
+    Check(generator.TryGenerateRegionalPlan({ 0, 0 }, longGapSource),
         "gateway crosses four empty macro regions");
-    Check(generator.TryGenerateMacroRegion({ 5, 0 }, longGapDestination),
+    Check(generator.TryGenerateRegionalPlan({ 5, 0 }, longGapDestination),
         "populated far endpoint regenerates its gateway");
     Check(!longGapSource.gatewaySearchExhausted
         && !longGapDestination.gatewaySearchExhausted,
@@ -505,7 +505,7 @@ void TestSparseBackbone()
             world::SettlementType::Town, world::IndustryType::Services)
     };
     world::TransportNetwork maximumGap;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, maximumGap),
+    Check(generator.TryGenerateRegionalPlan({ 0, 0 }, maximumGap),
         "maximum supported sparse gap fits the route window");
     Check(maximumGap.links.size() == 1
         && !maximumGap.gatewaySearchExhausted,
@@ -521,13 +521,13 @@ void TestSparseBackbone()
             world::SettlementType::Town, world::IndustryType::Services)
     };
     world::TransportNetwork regional;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, regional),
+    Check(generator.TryGenerateRegionalPlan({ 0, 0 }, regional),
         "regional gateway spans more than eight macro regions");
     Check(regional.links.size() == 1
         && !regional.gatewaySearchExhausted,
         "regional search finds a distant city");
     world::TransportNetwork regionalReverse;
-    Check(generator.TryGenerateMacroRegion({ 12, 0 }, regionalReverse),
+    Check(generator.TryGenerateRegionalPlan({ 12, 0 }, regionalReverse),
         "distant endpoint regenerates regional gateway");
     Check(Fingerprint(regional) == Fingerprint(regionalReverse),
         "regional gateway is independent of endpoint visit order");
@@ -558,7 +558,7 @@ void TestSparseBackbone()
             world::SettlementType::Town, world::IndustryType::Services)
     };
     world::TransportNetwork regionalLimit;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, regionalLimit)
+    Check(generator.TryGenerateRegionalPlan({ 0, 0 }, regionalLimit)
         && regionalLimit.links.size() == 1,
         "regional search reaches its sixteenth macro region");
 
@@ -572,7 +572,7 @@ void TestSparseBackbone()
             world::SettlementType::Town, world::IndustryType::Services)
     };
     world::TransportNetwork beyondLimit;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, beyondLimit),
+    Check(generator.TryGenerateRegionalPlan({ 0, 0 }, beyondLimit),
         "planning region extends the old corridor search");
     Check(beyondLimit.links.size() == 1 && !beyondLimit.gatewaySearchExhausted,
         "regional MST connects a city beyond sixteen macro regions");
@@ -612,7 +612,7 @@ void TestRegionalMajorCityAudit()
     {
         world::TransportRegionSnapshot snapshot;
         snapshot.coordinate = coordinate;
-        Check(generator.TryGenerateMacroRegion(coordinate, snapshot.network),
+        Check(generator.TryGenerateRegionalPlan(coordinate, snapshot.network),
             "regional major-city transport generates");
         snapshots.push_back(std::move(snapshot));
     }
@@ -656,7 +656,7 @@ void TestRedundantLongGateway()
     snapshots[2].coordinate = { 3, 1 };
     bool generated = true;
     for (world::TransportRegionSnapshot& snapshot : snapshots)
-        generated = generator.TryGenerateMacroRegion(snapshot.coordinate,
+        generated = generator.TryGenerateRegionalPlan(snapshot.coordinate,
             snapshot.network) && generated;
     Check(generated, "intermediate-city transport generates");
     if (!generated)
@@ -679,8 +679,8 @@ void TestRedundantLongGateway()
         world::SettlementType::MajorCity, world::IndustryType::Services) };
     world::TransportNetwork distantSource;
     world::TransportNetwork distantDestination;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, distantSource)
-        && generator.TryGenerateMacroRegion({ 16, 0 }, distantDestination),
+    Check(generator.TryGenerateRegionalPlan({ 0, 0 }, distantSource)
+        && generator.TryGenerateRegionalPlan({ 16, 0 }, distantDestination),
         "long regional corridor with off-axis city generates");
     const auto hasLongLink = [](const world::TransportNetwork& network)
     {
@@ -724,9 +724,9 @@ void TestGatewayTieBreaking()
     std::vector<world::TransportRegionSnapshot> snapshots(2);
     snapshots[0].coordinate = { 0, 0 };
     snapshots[1].coordinate = { 1, 0 };
-    Check(generator.TryGenerateMacroRegion(snapshots[0].coordinate,
+    Check(generator.TryGenerateRegionalPlan(snapshots[0].coordinate,
         snapshots[0].network)
-        && generator.TryGenerateMacroRegion(snapshots[1].coordinate,
+        && generator.TryGenerateRegionalPlan(snapshots[1].coordinate,
             snapshots[1].network), "equal-distance gateways generate");
     const auto report = world::AuditTransportRegions(snapshots);
     Check(report.issues.empty() && report.uniqueLinks == 3
@@ -742,9 +742,9 @@ void TestProceduralReciprocityRegression()
     std::vector<world::TransportRegionSnapshot> snapshots(2);
     snapshots[0].coordinate = { -9, 15 };
     snapshots[1].coordinate = { -8, 16 };
-    Check(generator.TryGenerateMacroRegion(snapshots[0].coordinate,
+    Check(generator.TryGenerateRegionalPlan(snapshots[0].coordinate,
         snapshots[0].network)
-        && generator.TryGenerateMacroRegion(snapshots[1].coordinate,
+        && generator.TryGenerateRegionalPlan(snapshots[1].coordinate,
             snapshots[1].network), "procedural reciprocal regression generates");
     const auto report = world::AuditTransportRegions(snapshots);
     Check(std::none_of(report.issues.begin(), report.issues.end(),
@@ -803,7 +803,7 @@ void TestRegionalPlanning()
         {
             world::TransportRegionSnapshot snapshot;
             snapshot.coordinate = coordinate;
-            Check(generator.TryGenerateMacroRegion(coordinate, snapshot.network),
+            Check(generator.TryGenerateRegionalPlan(coordinate, snapshot.network),
                 "upper regional plan generates sparse arbitrary-direction cities");
             snapshots.push_back(std::move(snapshot));
         }
@@ -828,7 +828,7 @@ void TestRegionalPlanning()
             ++snapshot)
         {
             world::TransportNetwork reversed;
-            Check(generator.TryGenerateMacroRegion(snapshot->coordinate, reversed)
+            Check(generator.TryGenerateRegionalPlan(snapshot->coordinate, reversed)
                 && Fingerprint(reversed) == Fingerprint(snapshot->network),
                 "regional plans are independent of endpoint visit order");
         }
@@ -869,12 +869,12 @@ void TestRegionalPlanningFailure()
         fail = true;
         world::TransportNetwork previous;
         previous.gatewaySearchExhausted = true;
-        Check(!generator.TryGenerateMacroRegion({ 0, 0 }, previous)
+        Check(!generator.TryGenerateRegionalPlan({ 0, 0 }, previous)
             && previous.gatewaySearchExhausted && previous.settlements.empty(),
             "failed child or parent planning preserves the previous output");
         fail = false;
         world::TransportGenerationStats stats;
-        Check(generator.TryGenerateMacroRegion({ 0, 0 }, previous, &stats)
+        Check(generator.TryGenerateRegionalPlan({ 0, 0 }, previous, &stats)
             && previous.settlements.size() == 1 && previous.gatewaySearchExhausted,
             "child or parent planning retries cleanly after a failed source query");
         Check(stats.cityRegionQueries < 180224,
@@ -888,7 +888,7 @@ void TestRegionalPlanningFailure()
             world::kWorldSeed, world::kTransportGeneratorVersion, parameters);
         world::TransportNetwork previous;
         previous.gatewaySearchExhausted = true;
-        Check(!invalid.TryGenerateMacroRegion({ 0, 0 }, previous)
+        Check(!invalid.TryGenerateRegionalPlan({ 0, 0 }, previous)
             && previous.gatewaySearchExhausted,
             "invalid parent planning dimensions fail without changing output");
     }
@@ -920,7 +920,7 @@ void TestRegionalPlanningParallel()
         const auto worker = [&generator, coordinate]()
         {
             world::TransportNetwork network;
-            const bool success = generator.TryGenerateMacroRegion(coordinate, network);
+            const bool success = generator.TryGenerateRegionalPlan(coordinate, network);
             return std::make_pair(success, Fingerprint(network));
         };
         auto first = std::async(std::launch::async, worker);
@@ -931,7 +931,7 @@ void TestRegionalPlanningParallel()
             "concurrent child and parent caches produce identical world data");
         world::TransportNetwork warmed;
         world::TransportGenerationStats stats;
-        Check(generator.TryGenerateMacroRegion(coordinate, warmed, &stats)
+        Check(generator.TryGenerateRegionalPlan(coordinate, warmed, &stats)
             && Fingerprint(warmed) == a.second && stats.planningCacheHits > 0,
             "warm child and parent caches preserve topology and route fingerprints");
     }
@@ -1120,9 +1120,9 @@ void TestTransportAudit()
     std::vector<world::TransportRegionSnapshot> snapshots(2);
     snapshots[0].coordinate = { 0, 0 };
     snapshots[1].coordinate = { 3, 0 };
-    const bool generated = generator.TryGenerateMacroRegion(
+    const bool generated = generator.TryGenerateRegionalPlan(
         snapshots[0].coordinate, snapshots[0].network)
-        && generator.TryGenerateMacroRegion(snapshots[1].coordinate,
+        && generator.TryGenerateRegionalPlan(snapshots[1].coordinate,
             snapshots[1].network);
     Check(generated && snapshots[0].network.links.size() == 1
         && snapshots[1].network.links.size() == 1,

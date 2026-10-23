@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <iostream>
+#include <future>
 #include <map>
 #include <utility>
 
@@ -40,6 +41,8 @@ std::uint64_t Fingerprint(const world::TransportNetwork& network)
     for (const auto& link : network.links)
     {
         hash = world::Mix64(hash ^ link.id ^ link.settlementA ^ link.settlementB);
+        hash = world::Mix64(hash ^ static_cast<std::uint64_t>(link.roadClass));
+        hash = world::Mix64(hash ^ (link.hasFreightRail ? 1ULL : 0ULL));
         for (const auto point : link.route)
         {
             hash = world::Mix64(hash ^ static_cast<std::uint64_t>(point.x));
@@ -83,7 +86,7 @@ void TestCorridor(bool ocean)
     {
         world::TransportRegionSnapshot snapshot;
         snapshot.coordinate = macro;
-        Check(generator.TryGenerateConnectedMacroRegion(macro, snapshot.network),
+        Check(generator.TryGenerateMacroRegion(macro, snapshot.network),
             "connected corridor generation succeeds");
         Check(!snapshot.network.gatewaySearchExhausted && snapshot.network.globalBackbone,
             "empty regions retain a global route instead of exhausted city search");
@@ -119,7 +122,7 @@ void TestCorridor(bool ocean)
     for (auto it = snapshots.rbegin(); it != snapshots.rend(); ++it)
     {
         world::TransportNetwork repeated;
-        Check(generator.TryGenerateConnectedMacroRegion(it->coordinate, repeated),
+        Check(generator.TryGenerateMacroRegion(it->coordinate, repeated),
             "reverse corridor generation succeeds");
         Check(Fingerprint(repeated) == Fingerprint(it->network),
             "reverse generation preserves all routes, junctions, surfaces and chunks");
@@ -136,10 +139,22 @@ void TestEmptyAndTransfer()
     const auto flat = [](world::WorldPosition) { return world::TerrainSample{}; };
     const world::TransportGenerator emptyGenerator(flat, empty);
     world::TransportNetwork network;
-    Check(emptyGenerator.TryGenerateConnectedMacroRegion({ 0, 0 }, network)
+    Check(emptyGenerator.TryGenerateMacroRegion({ 0, 0 }, network)
         && network.settlements.empty() && network.links.size() == 4
         && network.junctions.size() == 5,
         "an entirely empty world still has a finite, lazily generated routing backbone");
+    auto duplicate = network;
+    duplicate.links.push_back(duplicate.links.front());
+    Check(Has(world::AuditTransportRegions(
+        std::vector<world::TransportRegionSnapshot>{ { { 0, 0 }, duplicate } }),
+        world::TransportAuditIssueKind::DuplicateConnection),
+        "duplicate links inside one region are detected");
+    duplicate = network;
+    duplicate.junctions.push_back(duplicate.junctions.front());
+    Check(Has(world::AuditTransportRegions(
+        std::vector<world::TransportRegionSnapshot>{ { { 0, 0 }, duplicate } }),
+        world::TransportAuditIssueKind::ConflictingJunction),
+        "duplicate junctions inside one region are detected");
     world::TransportJunction junction;
     Check(world::TryMakeTransportJunction({ 0, 0 }, world::kWorldSeed,
         world::kTransportGeneratorVersion, junction), "transfer junction generates");
@@ -154,7 +169,7 @@ void TestEmptyAndTransfer()
         return true;
     };
     const world::TransportGenerator generator(flat, source);
-    Check(generator.TryGenerateConnectedMacroRegion(owner, network)
+    Check(generator.TryGenerateMacroRegion(owner, network)
         && network.backboneRepresentative.has_value()
         && *network.backboneRepresentative == 0,
         "co-located city and junction preserve a zero-valued city ID");
@@ -173,18 +188,36 @@ void TestEmptyAndTransfer()
     unchanged.globalBackbone = true;
     const world::TransportGenerator failed(flat,
         [](world::GridCoordinate, std::vector<world::CityAnchor>&) { return false; });
-    Check(!failed.TryGenerateConnectedMacroRegion({ 0, 0 }, unchanged)
+    Check(!failed.TryGenerateMacroRegion({ 0, 0 }, unchanged)
         && unchanged.globalBackbone && unchanged.links.empty(),
         "failed connected generation preserves the caller's output");
     constexpr auto minimum = (std::numeric_limits<std::int64_t>::min)() / world::kMacroRegionSize;
     constexpr auto maximum = (std::numeric_limits<std::int64_t>::max)() / world::kMacroRegionSize;
     const world::GridCoordinate corner = { minimum, maximum };
-    Check(emptyGenerator.TryGenerateConnectedMacroRegion(corner, network)
+    Check(emptyGenerator.TryGenerateMacroRegion(corner, network)
         && network.links.size() == 2,
         "signed world corner generates bounded routes without overflow");
     Check(world::AuditTransportRegions(
         std::vector<world::TransportRegionSnapshot>{ { corner, network } }).issues.empty(),
         "world-edge surfaces, short deltas and chunk traversal remain valid");
+}
+
+void TestProceduralCaches()
+{
+    const world::TerrainGenerator terrain;
+    const world::CityGenerator cities(terrain);
+    const world::TransportGenerator generator(terrain, cities);
+    const auto worker = [&generator]()
+    {
+        world::TransportNetwork network;
+        return generator.TryGenerateMacroRegion({ 0, 0 }, network)
+            ? Fingerprint(network) : 0ULL;
+    };
+    auto first = std::async(std::launch::async, worker);
+    auto second = std::async(std::launch::async, worker);
+    const auto fingerprint = first.get();
+    Check(fingerprint != 0 && fingerprint == second.get() && fingerprint == worker(),
+        "concurrent cold backbone generation and warm caches produce identical routes");
 }
 }
 
@@ -193,6 +226,7 @@ int main()
     TestCorridor(false);
     TestCorridor(true);
     TestEmptyAndTransfer();
+    TestProceduralCaches();
     if (failures == 0) std::cout << "Connected transport tests passed.\n";
     return failures == 0 ? 0 : 1;
 }

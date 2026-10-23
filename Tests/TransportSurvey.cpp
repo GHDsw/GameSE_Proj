@@ -73,7 +73,7 @@ int main(int argc, char** argv)
                     || !world::TryAdd(minZ, z, snapshot.coordinate.z))
                     return 2;
                 world::TransportGenerationStats stats;
-                if (!transport.TryGenerateConnectedMacroRegion(snapshot.coordinate,
+                if (!transport.TryGenerateMacroRegion(snapshot.coordinate,
                     snapshot.network, &stats))
                 {
                     std::cerr << "Generation failed at "

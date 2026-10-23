@@ -130,93 +130,79 @@ temporarily show terrain before city markers and roads finish loading. The
 existing city, terrain, and transport tests exercise concurrent deterministic
 generation; the UI cache lifecycle still needs an interactive check.
 
-## Current Phase 4 verification (transport v14)
+## Current Phase 4 verification (transport v15)
 
-The earlier version notes above describe historical behavior. The current
-generator builds MST/economic links inside each owning macro region and uses
-symmetric city-pair rules for links between regions. Equal-distance pairs use
-canonical city IDs. Redundant distant corridors are removed only when a city
-inside the full diameter disk can bridge both ends within the eight-region
-backbone range. Adjacent gateways remain available.
+Earlier notes above are historical. The runtime/world API is
+`TransportGenerator::TryGenerateMacroRegion`; its explicit alias is
+`TryGenerateConnectedMacroRegion`. The regional-only diagnostic is now named
+`TryGenerateRegionalPlan` so it cannot be mistaken for a complete world.
 
-An upper plan now covers a fixed 32-by-32 macro-region tile. Every city's
-incident MST/economic links are materialized from that shared plan. The
-highest-grade, highest-population city is the tile's representative; stable
-IDs break ties. Representatives connect adjacent occupied planning tiles.
-A diagonal is omitted when one of its two corner tiles already provides
-cardinal connections. A parent tile covers four-by-four planning tiles
-(128-by-128 macro regions with the defaults). Its MST connects the occupied
-child representatives across empty child tiles; only incident links are
-materialized by each representative's owner. The two levels share a bounded
-32-entry immutable topology cache, keyed by level and coordinates, separately
-from the detailed route cache. Adaptive coarse-to-fine routing supports the
-longer inter-plan roads while retaining fine surface and chunk metadata.
-Parent representatives also connect adjacent occupied parent tiles, using the
-same symmetric corner rule. Only the owning parent representative performs
-this additional search; ordinary child representatives do not.
-Parent construction requests representative-only child summaries, not every
-child's complete MST. Summaries share the existing 32-entry cache budget.
-An individual neighbor search retains at most eight summaries until its
-corner checks finish, even if the global LRU evicts their entries meanwhile.
+City placement and regional MST/economic roads remain unchanged. Each regional
+representative attaches to a separate logical routing junction. A fixed
+32-by-32 macro-region backbone cell has one seed-jittered junction and shares
+cardinal links with adjacent cells. Empty cells also provide these links.
+Junctions are not cities, buildings, or population. Routes use the same
+terrain-cost A*, bridge/ferry classification, and exact chunk coverage.
 
-Tests include closed sparse layouts at offsets (19,11), (37,23), negative
-coordinates, and a (63,47) ocean corridor. These layouts connect without
-outside endpoints. Additional closed layouts test two empty planning tiles
-between clusters, arbitrary directions up to (127,127), and negative parent
-coordinates. Source failures in both levels preserve the caller's output;
-retries, invalid parent dimensions, and an isolated-city query budget are tested.
-The previously disconnected clusters at macro X=96/97 and 192/193 now connect
-in a closed audit, as do negative parent boundaries and diagonal-only parents.
-Four occupied corner parents retain four cardinal links, not redundant diagonals.
-Entirely empty parent tiles can still disconnect more distant components;
-a separate closed example at macro X=0 and 384 verifies that the audit reports
-this limitation rather than accepting local gateways as proof.
-This implementation does not yet prove infinite-world connectivity.
+The backbone's coordinate graph is connected: any two cells have a finite
+Manhattan path, including negative coordinates and clipped int64 world edges.
+Each city's regional MST reaches its representative, which reaches the backbone.
+This is a construction invariant, not an inference from finite survey windows.
+Only requested corridors are materialized; the entire world is not precomputed.
 
-City siting memoizes up to 8,192 candidate probes in fixed hash slots (at most
-one MiB of payload per generator). Collisions replace only cached values;
-placement rules and generator versions are unchanged. Tests pin full-city
-snapshots from four seeds before optimization, compare concurrent generation,
-and return to an evicted region after a 48-by-48 region traversal.
+Audits treat city and junction endpoints separately, verify complete incident
+backbone links for every requested region, and detect deleted representative
+attachments, malformed/duplicate junctions, duplicate local links, inconsistent
+shared routes, surfaces, and chunks. City attachments are owned by the city
+representative, not replicated by the junction's region.
 
-Run the full verification from PowerShell at the repository root:
+Run from the repository root:
 
 ```powershell
 .\Tests\VerifyPhase4.ps1 -Configuration Debug
 .\Tests\VerifyPhase4.ps1 -Configuration Release
 ```
 
-The script finds Visual Studio when needed, builds and runs all five test
-executables plus the planning benchmark, audits ten procedural-world windows across four seeds, builds the
-OpenGL application, and runs seven hidden-window loading/zoom/return scenarios,
-including real child and parent representatives' long-distance roads.
-The game checks OpenGL errors, cache completion, and structural audit issues,
-then saves local, regional, and parent-gateway BMP frames. The default toolset is v145; use `-PlatformToolset v143`
-when running with a compatible older installation. `-SkipGame` runs the CPU
-tests and surveys only. Generated files stay under `.build/phase4`.
+The script initializes Visual Studio, builds/runs seven test executables, runs
+the three-trial planning benchmark, audits ten procedural windows across four
+seeds, then builds and executes the OpenGL application. The project and tests
+use C++17. The default toolset is v145; use `-PlatformToolset v143` on a compatible
+older installation. `-SkipGame` omits the application build/run only.
 
-Survey windows total 5,219 macro-region observations; windows overlap. Each
-survey reports owned cities, unique links, observed components, timing, cache
-reuse, and detailed structural errors. An open boundary is reported explicitly;
-disconnected observations across that boundary are warnings rather than proof
-of global isolation. Gateway exhaustion and structural errors fail the survey.
+Tests cover unchanged full-city snapshots, generation order, concurrent cold
+and warm caches, cache eviction/return, both world-coordinate extremes,
+co-located city/junction transfers, source failure, mountain road-class response,
+and ferry classification without through freight rail. The explicit empty-cell
+corridor from macro (0,0) to (384,0) and a negative-coordinate diagonal sea route
+connect distant cities without inventing additional settlements.
 
-To inspect another window after running the script:
+The surveys observe 5,219 macro regions and 2,010 owned cities in overlapping
+windows. Junctions do not affect city counts. Each survey requires every region
+to have a complete backbone. Open-boundary disconnected observations remain
+warnings, not proof of global isolation; structural errors fail the survey.
+Global connectivity is established by the construction invariant plus explicit
+materialized witness-path tests, not by ignoring boundary warnings.
+
+Eight hidden-window OpenGL scenarios check zoom, adjacent movement, a real
+city representative, a distant region, return travel, a backbone junction, and
+a distant empty focus region. They wait for loading/auditing, require the
+verified backbone-region count to match the loaded count, and check GL errors.
+The captures are `phase4-frame.bmp`, `.regional.bmp`, `.backbone.bmp`, and
+`.empty.bmp` beneath `.build/phase4/<Configuration>`.
+
+Inspect another window after running the script:
 
 ```powershell
 .\.build\phase4\Release\TransportSurvey.exe -11 13 8 7
 .\.build\phase4\Release\TransportSurvey.exe -5 -5 11 11 42
 ```
 
-Arguments are minimum macro X/Z, width, height, and an optional world seed.
-See `Doc/PHASE4_STATUS.md` for measured results and remaining completion work.
+Arguments are minimum macro X/Z, width, height, and optional world seed.
+`TransportPlanningBenchmark.exe` measures three fresh generators at the default
+representative, then repeats each with warm caches. Representative discovery
+is outside the timed section. Cold/warm route identity is checked; there is no
+machine-dependent timing assertion. Measurements are saved to `planning.log`.
 
-`TransportPlanningBenchmark.exe` takes no arguments. It measures three fresh
-generators at the default plan's representative, then immediately repeats each
-query with warm caches. Representative discovery is outside the timed section.
-The benchmark checks cold/warm route identity, not a timing threshold. New
-generator versions may intentionally change the old v13 route fingerprint;
-machine load must not make correctness tests flaky. The verification
-script saves these measurements to `planning.log`. To compare implementations,
-compile the same benchmark against each version and run sequentially with the
-same configuration; do not compare overlapping Debug/Release verification runs.
+City candidate probes occupy at most 8,192 fixed slots (one MiB of payload).
+The other bounds remain 1,024 city regions, 32 plans, and 128 detailed routes.
+See `Doc/PHASE4_STATUS.md` for completion evidence and the Phase 5 handoff.

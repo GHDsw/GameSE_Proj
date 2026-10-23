@@ -120,8 +120,13 @@ TransportAuditReport AuditTransportRegions(
             continue;
         }
         bool ownsSettlement = false;
+        std::set<std::uint64_t> localCities;
+        std::set<std::uint64_t> localJunctions;
+        std::set<std::uint64_t> localLinks;
         for (const CityAnchor& city : snapshot->network->settlements)
         {
+            if (!localCities.insert(city.id).second)
+                issue(TransportAuditIssueKind::ConflictingSettlement, region, city.id);
             const auto inserted = cities.emplace(city.id, city);
             if (!inserted.second
                 && !SameSettlement(inserted.first->second, city))
@@ -140,6 +145,8 @@ TransportAuditReport AuditTransportRegions(
                 region, 0);
         for (const auto& junction : snapshot->network->junctions)
         {
+            if (!localJunctions.insert(junction.id).second)
+                issue(TransportAuditIssueKind::ConflictingJunction, region, junction.id);
             const auto inserted = junctions.emplace(junction.id, junction);
             const auto cell = junctionCells.emplace(Key(junction.cell), junction.id);
             if ((!inserted.second
@@ -151,6 +158,8 @@ TransportAuditReport AuditTransportRegions(
         }
         for (const TransportLink& link : snapshot->network->links)
         {
+            if (!localLinks.insert(link.id).second)
+                issue(TransportAuditIssueKind::DuplicateConnection, region, link.id);
             linkRegions[link.id].insert(Key(region));
             const auto inserted = links.emplace(link.id, link);
             if (!inserted.second && !SameLink(inserted.first->second, link))

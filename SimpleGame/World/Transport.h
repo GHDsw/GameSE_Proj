@@ -145,15 +145,18 @@ public:
           worldSeed_(worldSeed), version_(version),
           parameters_(parameters) {}
 
-    // Each macro region owns its local topology decision regardless of camera
-    // position. Links incident to its settlements may be shared with another
-    // macro region; stable IDs allow consumers to deduplicate them.
+    // Runtime/world API: connected backbone plus owned city-plan links.
+    // Stable shared IDs allow consumers to deduplicate across macro regions.
     bool TryGenerateMacroRegion(GridCoordinate coordinate,
         TransportNetwork& output,
         TransportGenerationStats* stats = nullptr) const;
-    // World/runtime entry point. Unlike the regional planning primitive above,
-    // it includes backbone corridors even in regions with no settlements.
+    // Explicit alias for the world API, including corridors in empty regions.
     bool TryGenerateConnectedMacroRegion(GridCoordinate coordinate,
+        TransportNetwork& output,
+        TransportGenerationStats* stats = nullptr) const;
+    // Intermediate regional planning only; not a globally connected world.
+    // Kept for isolated topology tests and diagnostics, never the runtime.
+    bool TryGenerateRegionalPlan(GridCoordinate coordinate,
         TransportNetwork& output,
         TransportGenerationStats* stats = nullptr) const;
     bool TryBuildNetwork(std::vector<CityAnchor> settlements,

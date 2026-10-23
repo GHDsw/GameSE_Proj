@@ -221,6 +221,12 @@ bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
 bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     TransportNetwork& output, TransportGenerationStats* stats) const
 {
+    return TryGenerateConnectedMacroRegion(center, output, stats);
+}
+
+bool TransportGenerator::TryGenerateRegionalPlan(GridCoordinate center,
+    TransportNetwork& output, TransportGenerationStats* stats) const
+{
     return TryGenerateRegionalImpl(center, output, stats, true, nullptr);
 }
 

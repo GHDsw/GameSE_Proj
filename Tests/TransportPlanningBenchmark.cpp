@@ -69,7 +69,7 @@ int main()
             world::TransportNetwork network;
             world::TransportGenerationStats stats;
             const auto start = std::chrono::steady_clock::now();
-            if (!transport.TryGenerateConnectedMacroRegion(owner, network, &stats))
+            if (!transport.TryGenerateMacroRegion(owner, network, &stats))
                 return 1;
             const double elapsed = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - start).count();

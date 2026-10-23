@@ -173,6 +173,7 @@
     <ClInclude Include="World\CityPlacement.h" />
     <ClInclude Include="World\CityDebugView.h" />
     <ClInclude Include="World\Transport.h" />
+    <ClInclude Include="World\TransportBackbone.h" />
     <ClInclude Include="World\TransportAudit.h" />
     <ClInclude Include="World\TransportDebugView.h" />
   </ItemGroup>

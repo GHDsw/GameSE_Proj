@@ -54,6 +54,9 @@
     <ClInclude Include="World\CityDebugView.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="World\TransportBackbone.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
     <ClInclude Include="World\Transport.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>

@@ -38,6 +38,7 @@ try {
     $audit = 'SimpleGame\World\TransportAudit.cpp'
     $cases = @(
         @('WorldCoreTests', 'Tests\WorldCoreTests.cpp'),
+        @('TransportBackboneTests', 'Tests\TransportBackboneTests.cpp'),
         @('PlayerMovementTests', 'Tests\PlayerMovementTests.cpp'),
         @('TerrainTests', 'Tests\TerrainTests.cpp', $terrain),
         @('CityPlacementTests', 'Tests\CityPlacementTests.cpp', $terrain, $cities),

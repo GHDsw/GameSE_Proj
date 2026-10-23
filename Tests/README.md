@@ -130,15 +130,29 @@ temporarily show terrain before city markers and roads finish loading. The
 existing city, terrain, and transport tests exercise concurrent deterministic
 generation; the UI cache lifecycle still needs an interactive check.
 
-## Current Phase 4 verification (transport v11)
+## Current Phase 4 verification (transport v12)
 
 The earlier version notes above describe historical behavior. The current
 generator builds MST/economic links inside each owning macro region and uses
 symmetric city-pair rules for links between regions. Equal-distance pairs use
 canonical city IDs. Redundant distant corridors are removed only when a city
 inside the full diameter disk can bridge both ends within the eight-region
-backbone range. Adjacent gateways remain available. Regional searches still
-have a sixteen-region limit and do not prove infinite-world connectivity.
+backbone range. Adjacent gateways remain available.
+
+An upper plan now covers a fixed 32-by-32 macro-region tile. Every city's
+incident MST/economic links are materialized from that shared plan. The
+highest-grade, highest-population city is the tile's representative; stable
+IDs break ties. Representatives connect adjacent occupied planning tiles.
+A diagonal is omitted when one of its two corner tiles already provides
+cardinal connections. Sixteen immutable topology plans are cached separately
+from the detailed route cache. Adaptive coarse-to-fine routing supports the
+longer inter-plan roads while retaining fine surface and chunk metadata.
+
+Tests include closed sparse layouts at offsets (19,11), (37,23), negative
+coordinates, and a (63,47) ocean corridor. These layouts connect without
+outside endpoints. Empty planning-tile gaps can still disconnect components;
+a deliberate closed example verifies that the audit reports this limitation.
+This implementation does not yet prove infinite-world connectivity.
 
 Run the full verification from PowerShell at the repository root:
 
@@ -149,9 +163,10 @@ Run the full verification from PowerShell at the repository root:
 
 The script finds Visual Studio when needed, builds and runs all five test
 executables, audits ten procedural-world windows across four seeds, builds the
-OpenGL application, and runs five hidden-window loading/zoom/return scenarios.
+OpenGL application, and runs six hidden-window loading/zoom/return scenarios,
+including a real representative city's long-distance roads.
 The game checks OpenGL errors, cache completion, and structural audit issues,
-then saves a BMP frame. The default toolset is v145; use `-PlatformToolset v143`
+then saves local and regional BMP frames. The default toolset is v145; use `-PlatformToolset v143`
 when running with a compatible older installation. `-SkipGame` runs the CPU
 tests and surveys only. Generated files stay under `.build/phase4`.
 

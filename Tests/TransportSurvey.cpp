@@ -58,6 +58,8 @@ int main(int argc, char** argv)
         const auto start = std::chrono::steady_clock::now();
         double lookupMs = 0.0;
         double routeMs = 0.0;
+        double planningMs = 0.0;
+        std::size_t cachedPlans = 0;
         std::size_t computed = 0;
         std::size_t reused = 0;
         for (int z = 0; z < height; ++z)
@@ -79,6 +81,8 @@ int main(int argc, char** argv)
                 }
                 lookupMs += stats.cityLookupMilliseconds;
                 routeMs += stats.routeMilliseconds;
+                planningMs += stats.planningMilliseconds;
+                cachedPlans += stats.planningCacheHits;
                 computed += stats.routeComputations;
                 reused += stats.routeCacheHits;
                 snapshots.push_back(std::move(snapshot));
@@ -88,14 +92,16 @@ int main(int argc, char** argv)
             world::AuditTransportRegions(snapshots);
         const double elapsed = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - start).count();
-        std::cout << "seed " << seed << " | regions " << snapshots.size()
+        std::cout << "seed " << seed << " | version "
+            << world::kTransportGeneratorVersion << " | regions " << snapshots.size()
             << " | cities " << report.ownedSettlements << " | links "
             << report.uniqueLinks << " | components " << report.observedComponents
             << " | major components " << report.observedMajorComponents
             << " | open boundary " << report.hasOpenBoundary
             << " | total ms " << elapsed << " | city lookup ms " << lookupMs
             << " | routes ms " << routeMs << " | computed " << computed
-            << " | cached " << reused << '\n';
+            << " | cached " << reused << " | planning ms " << planningMs
+            << " | cached plans " << cachedPlans << '\n';
         std::map<world::TransportAuditIssueKind, std::size_t> counts;
         std::map<std::uint64_t, world::CityAnchor> anchors;
         std::map<std::uint64_t, const world::TransportLink*> links;

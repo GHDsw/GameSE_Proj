@@ -41,6 +41,8 @@ private:
     {
         std::shared_ptr<const TransportNetwork> network;
         std::size_t index = 0;
+        GridCoordinate minimum;
+        GridCoordinate maximum;
     };
 
     std::map<RegionKey, std::shared_ptr<const TransportNetwork>> regions_;

@@ -81,11 +81,31 @@ bool TransportDebugView::Update(const TransportGenerator& generator,
                         << " | routes "
                         << result.stats.routeMilliseconds << " ms ("
                         << result.stats.routeCacheHits << " cached, "
-                        << result.stats.routeComputations << " computed)\n";
+                        << result.stats.routeComputations << " computed)"
+                        << " | planning " << result.stats.planningMilliseconds
+                        << " ms (" << result.stats.planningCacheHits
+                        << " cached plans)\n";
                 }
                 for (std::size_t i = 0; i < network->links.size(); ++i)
-                    knownLinks_.emplace(network->links[i].id,
-                        KnownLink{ network, i });
+                {
+                    const auto& link = network->links[i];
+                    if (link.route.empty() || knownLinks_.count(link.id) != 0)
+                        continue;
+                    KnownLink known;
+                    known.network = network;
+                    known.index = i;
+                    known.minimum = known.maximum = GridAt(link.route.front(),
+                        kMacroRegionSize);
+                    for (WorldPosition position : link.route)
+                    {
+                        const auto owner = GridAt(position, kMacroRegionSize);
+                        known.minimum.x = (std::min)(known.minimum.x, owner.x);
+                        known.minimum.z = (std::min)(known.minimum.z, owner.z);
+                        known.maximum.x = (std::max)(known.maximum.x, owner.x);
+                        known.maximum.z = (std::max)(known.maximum.z, owner.z);
+                    }
+                    knownLinks_.emplace(link.id, std::move(known));
+                }
                 regions_[pendingKey_] = std::move(network);
                 regionsChanged = true;
                 changed = true;
@@ -207,25 +227,24 @@ void TransportDebugView::Render(Renderer& renderer, WorldPosition focus,
         return;
     const GridCoordinate center = GridAt(focus, kMacroRegionSize);
 
-    // Keep discovered long links while crossing empty macro regions. Evict
-    // them once both endpoints are well outside the possible view corridor.
+    // Retain a discovered long corridor while crossing its interior, even
+    // when both endpoints are far away from the camera.
     constexpr double kKnownLinkReachMacroRegions = 18.0;
     for (auto known = knownLinks_.begin(); known != knownLinks_.end();)
     {
         const TransportLink& link =
             known->second.network->links[known->second.index];
-        const auto nearFocus = [center, kKnownLinkReachMacroRegions](
-            WorldPosition position)
-        {
-            const GridCoordinate owner = GridAt(position, kMacroRegionSize);
-            return std::fabs(static_cast<double>(owner.x) - center.x)
-                <= kKnownLinkReachMacroRegions
-                && std::fabs(static_cast<double>(owner.z) - center.z)
-                    <= kKnownLinkReachMacroRegions;
-        };
+        const KnownLink& bounds = known->second;
+        const bool outside = static_cast<double>(center.x)
+                < static_cast<double>(bounds.minimum.x) - kKnownLinkReachMacroRegions
+            || static_cast<double>(center.x)
+                > static_cast<double>(bounds.maximum.x) + kKnownLinkReachMacroRegions
+            || static_cast<double>(center.z)
+                < static_cast<double>(bounds.minimum.z) - kKnownLinkReachMacroRegions
+            || static_cast<double>(center.z)
+                > static_cast<double>(bounds.maximum.z) + kKnownLinkReachMacroRegions;
         if (link.route.empty()
-            || (!nearFocus(link.route.front())
-                && !nearFocus(link.route.back())))
+            || outside)
             known = knownLinks_.erase(known);
         else
             ++known;

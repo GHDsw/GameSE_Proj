@@ -66,15 +66,38 @@ struct Phase4Verification
     std::uint64_t maximumDrawCalls = 0;
     double totalFrameMilliseconds = 0.0;
     double maximumFrameMilliseconds = 0.0;
+    std::vector<world::GridCoordinate> locations;
 };
 Phase4Verification gVerification;
 void RenderScene();
 
+bool ConfigureVerificationStages()
+{
+    gVerification.locations = { { 0, 0 }, { -9, 15 }, { -8, 16 } };
+    const int span = world::TransportParameters{}.planningRegionMacroRegions;
+    std::vector<world::CityAnchor> plannedCities;
+    for (int z = 0; z < span; ++z)
+    {
+        for (int x = 0; x < span; ++x)
+        {
+            std::vector<world::CityAnchor> cities;
+            if (!gCities.TryGenerateMacroRegion({ x, z }, cities))
+                return false;
+            plannedCities.insert(plannedCities.end(), cities.begin(), cities.end());
+        }
+    }
+    const auto representative = world::SelectRegionalRepresentative(plannedCities);
+    if (!representative)
+        return false;
+    gVerification.locations.push_back(world::GridAt(representative->position,
+        world::kMacroRegionSize));
+    gVerification.locations.push_back({ 4, -3 });
+    gVerification.locations.push_back({ -9, 15 });
+    return true;
+}
+
 void SetVerificationStage(int stage)
 {
-    constexpr world::GridCoordinate locations[] = {
-        { 0, 0 }, { -9, 15 }, { -8, 16 }, { 4, -3 }, { -9, 15 }
-    };
     gVerification.stage = stage;
     gVerification.stageStart = glutGet(GLUT_ELAPSED_TIME);
     gVerification.frames = 0;
@@ -82,7 +105,7 @@ void SetVerificationStage(int stage)
     gVerification.maximumFrameMilliseconds = 0.0;
     gVerification.maximumDrawCalls = 0;
     gPixelsPerMeter = stage == 0 ? 0.0625f : 0.0078125f;
-    const auto location = locations[stage];
+    const auto location = gVerification.locations[stage];
     gPlayer->SetPosition({ location.x * world::kMacroRegionSize
         + world::kMacroRegionSize / 2,
         location.z * world::kMacroRegionSize + world::kMacroRegionSize / 2 });
@@ -90,7 +113,7 @@ void SetVerificationStage(int stage)
     gMovement = {};
 }
 
-bool SaveVerificationCapture()
+bool SaveVerificationCapture(const std::string& path)
 {
     std::vector<unsigned char> pixels(kWindowSize * kWindowSize * 3);
     glReadBuffer(GL_BACK);
@@ -108,7 +131,7 @@ bool SaveVerificationCapture()
     imageHeader.biPlanes = 1;
     imageHeader.biBitCount = 24;
     imageHeader.biSizeImage = static_cast<DWORD>(pixels.size());
-    std::ofstream output(gVerification.capturePath, std::ios::binary);
+    std::ofstream output(path, std::ios::binary);
     output.write(reinterpret_cast<const char*>(&fileHeader), sizeof(fileHeader));
     output.write(reinterpret_cast<const char*>(&imageHeader), sizeof(imageHeader));
     output.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
@@ -164,12 +187,15 @@ void VerifyRenderedFrame(double milliseconds)
         << " | cities " << audit.ownedSettlements << " | links "
         << audit.uniqueLinks << " | major components "
         << audit.observedMajorComponents << '\n';
-    if (gVerification.stage == 1 && !SaveVerificationCapture())
+    if ((gVerification.stage == 1 || gVerification.stage == 3)
+        && !SaveVerificationCapture(gVerification.capturePath
+            + (gVerification.stage == 3 ? ".regional.bmp" : "")))
     {
         fail("frame capture failed");
         return;
     }
-    if (gVerification.stage == 4)
+    if (static_cast<std::size_t>(gVerification.stage + 1)
+        == gVerification.locations.size())
     {
         std::cout << "Phase4 OpenGL verification passed.\n";
         glutLeaveMainLoop();
@@ -539,6 +565,11 @@ int main(int argc, char** argv)
     gOrigin.Rebase(gPlayer->Position());
     if (gVerification.enabled)
     {
+        if (!ConfigureVerificationStages())
+        {
+            std::cerr << "Phase4 verification setup failed.\n";
+            return 1;
+        }
         SetVerificationStage(0);
         glutHideWindow();
     }

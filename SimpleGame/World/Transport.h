@@ -5,6 +5,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -13,8 +14,8 @@
 
 namespace world
 {
-// v11 owns local topology separately from symmetric inter-region gateways.
-constexpr std::uint32_t kTransportGeneratorVersion = 11;
+// v12 adds fixed regional MST plans and symmetric representative gateways.
+constexpr std::uint32_t kTransportGeneratorVersion = 12;
 
 enum class RoadClass : std::uint8_t
 {
@@ -59,10 +60,16 @@ struct TransportGenerationStats
     double topologyMilliseconds = 0.0;
     double gatewayMilliseconds = 0.0;
     double routeMilliseconds = 0.0;
+    double planningMilliseconds = 0.0;
     std::size_t cityRegionQueries = 0;
     std::size_t routeCacheHits = 0;
     std::size_t routeComputations = 0;
+    std::size_t planningCacheHits = 0;
 };
+
+// The returned anchor belongs to the supplied vector. Higher settlement grade
+// and population take priority; stable IDs resolve equal ranks.
+const CityAnchor* SelectRegionalRepresentative(const std::vector<CityAnchor>& cities);
 
 // Returns the exact ordered set of chunks traversed by a materialized route.
 void CollectTransportChunks(const std::vector<WorldPosition>& route,
@@ -86,6 +93,7 @@ struct TransportParameters
     std::int64_t regionalRouteCellMeters = 16384;
     std::int64_t surfaceProbeMeters = 1024;
     float maximumBridgeSpanMeters = 10000.0f;
+    int planningRegionMacroRegions = 32;
 };
 
 class TransportGenerator
@@ -137,6 +145,13 @@ public:
         TransportNetwork& output) const;
 
 private:
+    using PlanKey = std::pair<std::int64_t, std::int64_t>;
+    struct CachedPlan
+    {
+        std::shared_ptr<const TransportNetwork> network;
+        std::list<PlanKey>::iterator recent;
+    };
+    static constexpr std::size_t kMaximumCachedPlans = 16;
     struct CachedRoute
     {
         TransportLink link;
@@ -148,8 +163,12 @@ private:
         TransportNetwork& output) const;
     bool TryMaterializeRoutes(TransportNetwork& network,
         bool useCache, TransportGenerationStats* stats = nullptr) const;
+    bool TryLoadRegionalPlan(GridCoordinate coordinate,
+        const SettlementSource& queryCities,
+        std::shared_ptr<const TransportNetwork>& output,
+        TransportGenerationStats* stats) const;
     bool TryRoute(WorldPosition a, WorldPosition b, RoadClass roadClass,
-        std::vector<WorldPosition>& output) const;
+        std::vector<WorldPosition>& output, int depth = 0) const;
     bool TryRouteWindow(WorldPosition a, WorldPosition b, RoadClass roadClass,
         std::int64_t spacing, std::vector<WorldPosition>& output) const;
     void ClassifyRouteSurfaces(TransportLink& link) const;
@@ -165,5 +184,8 @@ private:
     mutable std::mutex routeCacheMutex_;
     mutable std::list<std::uint64_t> recentRoutes_;
     mutable std::map<std::uint64_t, CachedRoute> cachedRoutes_;
+    mutable std::mutex planCacheMutex_;
+    mutable std::list<PlanKey> recentPlans_;
+    mutable std::map<PlanKey, CachedPlan> cachedPlans_;
 };
 }

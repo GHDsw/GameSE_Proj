@@ -573,9 +573,9 @@ void TestSparseBackbone()
     };
     world::TransportNetwork beyondLimit;
     Check(generator.TryGenerateMacroRegion({ 0, 0 }, beyondLimit),
-        "bounded regional search succeeds without a reachable destination");
-    Check(beyondLimit.links.empty() && beyondLimit.gatewaySearchExhausted,
-        "gateway exhaustion is reported beyond regional search limit");
+        "planning region extends the old corridor search");
+    Check(beyondLimit.links.size() == 1 && !beyondLimit.gatewaySearchExhausted,
+        "regional MST connects a city beyond sixteen macro regions");
 }
 
 void TestRegionalMajorCityAudit()
@@ -717,7 +717,10 @@ void TestGatewayTieBreaking()
     };
     const auto flatTerrain = [](world::WorldPosition)
     { return world::TerrainSample{}; };
-    const world::TransportGenerator generator(flatTerrain, source);
+    world::TransportParameters parameters;
+    parameters.economicLinkMinimumValue = 100.0f;
+    const world::TransportGenerator generator(flatTerrain, source,
+        world::kWorldSeed, world::kTransportGeneratorVersion, parameters);
     std::vector<world::TransportRegionSnapshot> snapshots(2);
     snapshots[0].coordinate = { 0, 0 };
     snapshots[1].coordinate = { 1, 0 };
@@ -748,6 +751,160 @@ void TestProceduralReciprocityRegression()
         [](const world::TransportAuditIssue& issue)
         { return issue.kind == world::TransportAuditIssueKind::MissingReciprocalLink; }),
         "procedural adjacent regions reproduce every shared gateway");
+}
+
+void TestRegionalPlanning()
+{
+    const std::vector<std::vector<world::GridCoordinate>> layouts = {
+        { { 0, 0 }, { 19, 11 }, { 37, 23 } },
+        { { -31, -29 }, { -13, -5 }, { 7, 9 } },
+        { { 0, 0 }, { 63, 47 } },
+        { { 0, 0 }, { 33, 0 }, { 0, 33 }, { 33, 33 } },
+        { { 0, 0 }, { 1, 0 }, { 96, 0 }, { 97, 0 } }
+    };
+    for (std::size_t trial = 0; trial < layouts.size(); ++trial)
+    {
+        std::map<std::pair<std::int64_t, std::int64_t>,
+            std::vector<world::CityAnchor>> cities;
+        std::uint64_t id = 1501;
+        for (const auto coordinate : layouts[trial])
+        {
+            cities[{ coordinate.x, coordinate.z }] = {
+                MakeCity(id++, coordinate.x * world::kMacroRegionSize + 10000,
+                    coordinate.z * world::kMacroRegionSize + 10000,
+                    world::SettlementType::MajorCity,
+                    world::IndustryType::Manufacturing)
+            };
+        }
+        const auto source = [&cities](world::GridCoordinate coordinate,
+            std::vector<world::CityAnchor>& output)
+        {
+            const auto found = cities.find({ coordinate.x, coordinate.z });
+            output = found == cities.end()
+                ? std::vector<world::CityAnchor>{} : found->second;
+            return true;
+        };
+        const auto terrain = [trial](world::WorldPosition)
+        {
+            world::TerrainSample sample;
+            sample.ocean = trial == 2;
+            return sample;
+        };
+        const world::TransportGenerator generator(terrain, source);
+        std::vector<world::TransportRegionSnapshot> snapshots;
+        for (const auto coordinate : layouts[trial])
+        {
+            world::TransportRegionSnapshot snapshot;
+            snapshot.coordinate = coordinate;
+            Check(generator.TryGenerateMacroRegion(coordinate, snapshot.network),
+                "upper regional plan generates sparse arbitrary-direction cities");
+            snapshots.push_back(std::move(snapshot));
+        }
+        const auto report = world::AuditTransportRegions(snapshots);
+        if (trial == 4)
+        {
+            Check(report.observedMajorComponents == 2 && !report.hasOpenBoundary
+                && std::any_of(report.issues.begin(), report.issues.end(),
+                    [](const world::TransportAuditIssue& issue)
+                    { return issue.kind == world::TransportAuditIssueKind::DisconnectedMajorCities; }),
+                "closed audit exposes empty-planning-region gaps instead of claiming connectivity");
+        }
+        else
+            Check(report.ownedSettlements == layouts[trial].size()
+                && report.observedMajorComponents == 1 && report.issues.empty()
+                && !report.hasOpenBoundary,
+                "closed regional plans connect every major city without external help");
+        if (trial == 3)
+            Check(report.uniqueLinks == 4,
+                "occupied corner plans remove redundant diagonal regional roads");
+        for (auto snapshot = snapshots.rbegin(); snapshot != snapshots.rend();
+            ++snapshot)
+        {
+            world::TransportNetwork reversed;
+            Check(generator.TryGenerateMacroRegion(snapshot->coordinate, reversed)
+                && Fingerprint(reversed) == Fingerprint(snapshot->network),
+                "regional plans are independent of endpoint visit order");
+        }
+        if (trial == 2 && !snapshots[0].network.links.empty())
+        {
+            const auto& link = snapshots[0].network.links.front();
+            Check(!link.hasFreightRail && std::all_of(link.routeSurfaces.begin(),
+                link.routeSurfaces.end(), [](world::RouteSurface surface)
+                { return surface == world::RouteSurface::Ferry; }),
+                "long ocean corridor retains ferry classification after refinement");
+        }
+    }
+}
+
+void TestRegionalPlanningFailure()
+{
+    bool fail = true;
+    const auto source = [&fail](world::GridCoordinate coordinate,
+        std::vector<world::CityAnchor>& output)
+    {
+        if (fail && coordinate.x == 31 && coordinate.z == 31)
+            return false;
+        output.clear();
+        if (coordinate.x == 0 && coordinate.z == 0)
+            output.push_back(MakeCity(1601, 10000, 10000,
+                world::SettlementType::MajorCity, world::IndustryType::Services));
+        return true;
+    };
+    const auto flatTerrain = [](world::WorldPosition)
+    { return world::TerrainSample{}; };
+    const world::TransportGenerator generator(flatTerrain, source);
+    world::TransportNetwork previous;
+    previous.gatewaySearchExhausted = true;
+    Check(!generator.TryGenerateMacroRegion({ 0, 0 }, previous)
+        && previous.gatewaySearchExhausted && previous.settlements.empty(),
+        "failed regional planning preserves the previous output");
+    fail = false;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, previous)
+        && previous.settlements.size() == 1 && previous.gatewaySearchExhausted,
+        "regional planning retries cleanly after a failed source query");
+}
+
+void TestRegionalPlanningParallel()
+{
+    const world::TerrainGenerator terrain;
+    const world::CityGenerator cities(terrain);
+    const world::TransportGenerator generator(terrain, cities);
+    const auto worker = [&generator]()
+    {
+        world::TransportNetwork network;
+        const bool success = generator.TryGenerateMacroRegion({ 0, 0 }, network);
+        return std::make_pair(success, Fingerprint(network));
+    };
+    auto first = std::async(std::launch::async, worker);
+    auto second = std::async(std::launch::async, worker);
+    const auto a = first.get();
+    const auto b = second.get();
+    Check(a.first && b.first && a.second == b.second,
+        "concurrent cold regional-plan caches produce identical world data");
+}
+
+void TestRegionalRepresentative()
+{
+    std::vector<world::CityAnchor> cities = {
+        MakeCity(1, 10000, 10000, world::SettlementType::Town,
+            world::IndustryType::Services),
+        MakeCity(2, 20000, 10000, world::SettlementType::MajorCity,
+            world::IndustryType::Services),
+        MakeCity(3, 30000, 10000, world::SettlementType::MajorCity,
+            world::IndustryType::Services),
+        MakeCity(4, 40000, 10000, world::SettlementType::MajorCity,
+            world::IndustryType::Services)
+    };
+    cities[0].populationPotential = 0.99f;
+    cities[1].populationPotential = 0.6f;
+    const auto first = world::SelectRegionalRepresentative(cities);
+    Check(first && first->id == 3,
+        "regional representative prefers major hubs and stable population ties");
+    std::reverse(cities.begin(), cities.end());
+    const auto reversed = world::SelectRegionalRepresentative(cities);
+    Check(reversed && reversed->id == 3
+        && world::SelectRegionalRepresentative({}) == nullptr,
+        "regional representative is input-order independent and handles empty plans");
 }
 
 void TestRoadClasses()
@@ -1090,6 +1247,10 @@ int main()
     TestRedundantLongGateway();
     TestGatewayTieBreaking();
     TestProceduralReciprocityRegression();
+    TestRegionalPlanning();
+    TestRegionalPlanningFailure();
+    TestRegionalPlanningParallel();
+    TestRegionalRepresentative();
     TestRoadClasses();
     TestWaterCrossings();
     TestRoadTerrainResponse();

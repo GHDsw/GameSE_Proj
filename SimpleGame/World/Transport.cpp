@@ -100,6 +100,98 @@ TransportLink MakeLink(std::uint64_t seed, std::uint32_t version,
 }
 }
 
+const CityAnchor* SelectRegionalRepresentative(const std::vector<CityAnchor>& cities)
+{
+    const auto best = std::min_element(cities.begin(), cities.end(),
+        [](const CityAnchor& a, const CityAnchor& b)
+        {
+            if (a.type != b.type)
+                return a.type > b.type;
+            if (a.populationPotential != b.populationPotential)
+                return a.populationPotential > b.populationPotential;
+            return a.id < b.id;
+        });
+    return best == cities.end() ? nullptr : &*best;
+}
+
+bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
+    const SettlementSource& queryCities,
+    std::shared_ptr<const TransportNetwork>& output,
+    TransportGenerationStats* stats) const
+{
+    const PlanKey key = { coordinate.x, coordinate.z };
+    if (cacheMacroRoutes_)
+    {
+        std::lock_guard<std::mutex> lock(planCacheMutex_);
+        const auto found = cachedPlans_.find(key);
+        if (found != cachedPlans_.end())
+        {
+            recentPlans_.splice(recentPlans_.begin(), recentPlans_,
+                found->second.recent);
+            output = found->second.network;
+            if (stats)
+                ++stats->planningCacheHits;
+            return true;
+        }
+    }
+    const std::int64_t span = parameters_.planningRegionMacroRegions;
+    const auto scale = [span](std::int64_t value, std::int64_t& result)
+    {
+        if (value > (std::numeric_limits<std::int64_t>::max)() / span
+            || value < (std::numeric_limits<std::int64_t>::min)() / span)
+            return false;
+        result = value * span;
+        return true;
+    };
+    GridCoordinate origin;
+    if (!scale(coordinate.x, origin.x) || !scale(coordinate.z, origin.z))
+        return false;
+    std::vector<CityAnchor> settlements;
+    for (int z = 0; z < span; ++z)
+    {
+        for (int x = 0; x < span; ++x)
+        {
+            GridCoordinate region;
+            if (!TryAdd(origin.x, x, region.x)
+                || !TryAdd(origin.z, z, region.z))
+                return false;
+            std::vector<CityAnchor> cities;
+            if (!queryCities(region, cities))
+                return false;
+            settlements.insert(settlements.end(), cities.begin(), cities.end());
+        }
+    }
+    auto plan = std::make_shared<TransportNetwork>();
+    if (!TryBuildTopology(std::move(settlements), *plan))
+        return false;
+    output = plan;
+    if (cacheMacroRoutes_)
+    {
+        std::lock_guard<std::mutex> lock(planCacheMutex_);
+        const auto found = cachedPlans_.find(key);
+        if (found != cachedPlans_.end())
+        {
+            recentPlans_.splice(recentPlans_.begin(), recentPlans_,
+                found->second.recent);
+            output = found->second.network;
+        }
+        else
+        {
+            recentPlans_.push_front(key);
+            CachedPlan cached;
+            cached.network = std::move(plan);
+            cached.recent = recentPlans_.begin();
+            cachedPlans_.emplace(key, std::move(cached));
+            if (cachedPlans_.size() > kMaximumCachedPlans)
+            {
+                cachedPlans_.erase(recentPlans_.back());
+                recentPlans_.pop_back();
+            }
+        }
+    }
+    return true;
+}
+
 bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     TransportNetwork& output, TransportGenerationStats* stats) const
 {
@@ -108,7 +200,7 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
         *stats = TransportGenerationStats{};
     if (!settlements_)
         return false;
-    const auto queryCities = [this, stats](GridCoordinate coordinate,
+    const SettlementSource queryCities = [this, stats](GridCoordinate coordinate,
         std::vector<CityAnchor>& cities)
     {
         if (!stats)
@@ -380,6 +472,84 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     }
     if (stats)
         stats->gatewayMilliseconds = Milliseconds(gatewayStart, Clock::now());
+    const auto planningStart = stats ? Clock::now() : Clock::time_point{};
+    const GridCoordinate planCoordinate = {
+        FloorDiv(center.x, parameters_.planningRegionMacroRegions),
+        FloorDiv(center.z, parameters_.planningRegionMacroRegions)
+    };
+    std::shared_ptr<const TransportNetwork> plan;
+    if (!TryLoadRegionalPlan(planCoordinate, queryCities, plan, stats))
+        return false;
+    const auto includeCity = [&generated](const CityAnchor& city)
+    {
+        if (std::none_of(generated.settlements.begin(),
+            generated.settlements.end(), [&city](const CityAnchor& existing)
+            { return existing.id == city.id; }))
+            generated.settlements.push_back(city);
+    };
+    std::map<std::uint64_t, const CityAnchor*> plannedCities;
+    for (const CityAnchor& city : plan->settlements)
+        plannedCities.emplace(city.id, &city);
+    for (const TransportLink& link : plan->links)
+    {
+        if ((ownedIds.count(link.settlementA) != 0
+            || ownedIds.count(link.settlementB) != 0)
+            && linkIds.insert(link.id).second)
+        {
+            includeCity(*plannedCities.at(link.settlementA));
+            includeCity(*plannedCities.at(link.settlementB));
+            generated.links.push_back(link);
+        }
+    }
+    // Every city reaches its plan's canonical representative through the MST.
+    // Only that representative owns the inter-plan links, so both endpoint
+    // regions reproduce identical links without materializing the entire plan.
+    const CityAnchor* representative = SelectRegionalRepresentative(plan->settlements);
+    if (representative && ownedIds.count(representative->id) != 0)
+    {
+        for (int dz = -1; dz <= 1; ++dz)
+        {
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                if (dx == 0 && dz == 0)
+                    continue;
+                GridCoordinate neighbor;
+                if (!TryAdd(planCoordinate.x, dx, neighbor.x)
+                    || !TryAdd(planCoordinate.z, dz, neighbor.z))
+                    continue;
+                std::shared_ptr<const TransportNetwork> other;
+                if (!TryLoadRegionalPlan(neighbor, queryCities, other, stats))
+                    return false;
+                if (other->settlements.empty())
+                    continue;
+                if (dx != 0 && dz != 0)
+                {
+                    std::shared_ptr<const TransportNetwork> sideX;
+                    std::shared_ptr<const TransportNetwork> sideZ;
+                    if (!TryLoadRegionalPlan({ neighbor.x, planCoordinate.z },
+                        queryCities, sideX, stats)
+                        || !TryLoadRegionalPlan({ planCoordinate.x, neighbor.z },
+                            queryCities, sideZ, stats))
+                        return false;
+                    // Both endpoints see the same two corner plans. An
+                    // occupied corner already supplies two cardinal hops.
+                    if (!sideX->settlements.empty() || !sideZ->settlements.empty())
+                        continue;
+                }
+                const CityAnchor& destination =
+                    *SelectRegionalRepresentative(other->settlements);
+                TransportLink link = MakeLink(worldSeed_, version_,
+                    *representative, destination);
+                if (linkIds.insert(link.id).second)
+                {
+                    includeCity(destination);
+                    generated.links.push_back(std::move(link));
+                }
+            }
+        }
+    }
+    if (stats)
+        stats->planningMilliseconds = Milliseconds(planningStart, Clock::now());
     std::sort(generated.settlements.begin(), generated.settlements.end(),
         [](const CityAnchor& a, const CityAnchor& b)
         { return a.id < b.id; });
@@ -425,6 +595,8 @@ bool TransportGenerator::TryBuildTopology(std::vector<CityAnchor> settlements,
         || parameters_.maximumRegionalGapMacroRegions
             < parameters_.maximumBackboneGapMacroRegions
         || parameters_.maximumRegionalGapMacroRegions > 16
+        || parameters_.planningRegionMacroRegions < 1
+        || parameters_.planningRegionMacroRegions > 32
         || parameters_.regionalRouteCellMeters < parameters_.routeCellMeters
         || parameters_.regionalRouteCellMeters
             % parameters_.routeCellMeters != 0
@@ -601,8 +773,11 @@ bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network,
 
 bool TransportGenerator::TryRoute(WorldPosition a, WorldPosition b,
     RoadClass roadClass,
-    std::vector<WorldPosition>& output) const
+    std::vector<WorldPosition>& output, int depth) const
 {
+    constexpr int kMaximumRouteHierarchyDepth = 8;
+    if (depth >= kMaximumRouteHierarchyDepth)
+        return false;
     std::vector<WorldPosition> direct;
     if (TryRouteWindow(a, b, roadClass, parameters_.routeCellMeters, direct))
     {
@@ -611,14 +786,26 @@ bool TransportGenerator::TryRoute(WorldPosition a, WorldPosition b,
     }
 
     std::vector<WorldPosition> coarse;
-    if (!TryRouteWindow(a, b, roadClass,
-        parameters_.regionalRouteCellMeters, coarse))
+    std::int64_t spacing = parameters_.regionalRouteCellMeters;
+    bool planned = false;
+    for (int level = 0; level < kMaximumRouteHierarchyDepth; ++level)
+    {
+        if (TryRouteWindow(a, b, roadClass, spacing, coarse))
+        {
+            planned = true;
+            break;
+        }
+        if (spacing > (std::numeric_limits<std::int64_t>::max)() / 2)
+            break;
+        spacing *= 2;
+    }
+    if (!planned)
         return false;
     const int availableFineCells = parameters_.maximumRouteSideCells
         - 2 * parameters_.routeMarginCells - 3;
     const int maximumCoarseSteps = static_cast<int>(
         static_cast<double>(availableFineCells)
-        * parameters_.routeCellMeters / parameters_.regionalRouteCellMeters);
+        * parameters_.routeCellMeters / spacing);
     const std::size_t stride = static_cast<std::size_t>(
         (std::min)(12, (std::max)(1, maximumCoarseSteps)));
     std::vector<WorldPosition> refined;
@@ -627,8 +814,7 @@ bool TransportGenerator::TryRoute(WorldPosition a, WorldPosition b,
         const std::size_t last = (std::min)(first + stride,
             coarse.size() - 1);
         std::vector<WorldPosition> section;
-        if (!TryRouteWindow(coarse[first], coarse[last], roadClass,
-            parameters_.routeCellMeters, section))
+        if (!TryRoute(coarse[first], coarse[last], roadClass, section, depth + 1))
             return false;
         if (refined.empty())
             refined = std::move(section);

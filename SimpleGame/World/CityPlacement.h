@@ -125,8 +125,18 @@ private:
         float priority = 0.0f;
         CityScore score;
     };
+    struct CachedCandidate
+    {
+        Candidate candidate;
+        bool valid = false;
+    };
+    // Share immutable site probes across overlapping minimum-distance checks.
+    static constexpr std::size_t kMaximumCachedCandidates = 8192;
+    static_assert(sizeof(CachedCandidate) * kMaximumCachedCandidates <= 1024 * 1024,
+        "Candidate probe storage must remain within one MiB per generator.");
 
     bool TryCandidate(GridCoordinate cell, Candidate& output) const;
+    bool TryBuildCandidate(GridCoordinate cell, Candidate& output) const;
     bool IsSelected(const Candidate& candidate) const;
     CityAnchor BuildCity(const Candidate& candidate) const;
 
@@ -137,5 +147,9 @@ private:
     mutable std::mutex cacheMutex_;
     mutable std::list<RegionKey> recentRegions_;
     mutable std::map<RegionKey, CachedRegion> cachedRegions_;
+    // Fixed hash slots avoid allocation and debug-iterator list bookkeeping.
+    // A collision evicts only a memoized probe, never a placement decision.
+    mutable std::vector<CachedCandidate> cachedCandidates_ =
+        std::vector<CachedCandidate>(kMaximumCachedCandidates);
 };
 }

@@ -75,6 +75,53 @@ std::uint64_t Difference(std::int64_t first, std::int64_t second)
         : static_cast<std::uint64_t>(second) - static_cast<std::uint64_t>(first);
 }
 
+void TestCandidateCache()
+{
+    // Full-city snapshots captured from a6659f9 before probe memoization.
+    const std::uint64_t seeds[] = { world::kWorldSeed, 42, 123456789, 987654321 };
+    const std::uint64_t expected[] = { 17710584268210673742ULL,
+        6115602418798983478ULL, 6608085722491864364ULL, 8574554668483016453ULL };
+    for (std::size_t trial = 0; trial < 4; ++trial)
+    {
+        const auto seed = seeds[trial];
+        const world::TerrainGenerator terrain(seed);
+        const world::CityGenerator generator(terrain, seed);
+        std::uint64_t hash = 0;
+        for (int z = -8; z < 8; ++z)
+        {
+            for (int x = -8; x < 8; ++x)
+            {
+                std::vector<world::CityAnchor> cities;
+                Check(generator.TryGenerateMacroRegion({ x, z }, cities),
+                    "candidate-cache snapshot generation succeeds");
+                hash = world::Mix64(hash ^ Fingerprint(cities));
+            }
+        }
+        Check(hash == expected[trial],
+            "candidate memoization preserves pre-optimization full-city snapshots");
+    }
+    const world::TerrainGenerator terrain;
+    const world::CityGenerator generator(terrain);
+    std::vector<world::CityAnchor> original;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, original),
+        "cache-eviction fixture generates");
+    // 9,216 distinct owned candidate cells exceed the 8,192-entry candidate
+    // budget, while 2,304 regions also exceed the 1,024-entry region budget.
+    for (int z = 0; z < 48; ++z)
+    {
+        for (int x = 0; x < 48; ++x)
+        {
+            std::vector<world::CityAnchor> cities;
+            Check(generator.TryGenerateMacroRegion({ x, z }, cities),
+                "long-distance cache eviction generation succeeds");
+        }
+    }
+    std::vector<world::CityAnchor> returned;
+    Check(generator.TryGenerateMacroRegion({ 0, 0 }, returned)
+        && Fingerprint(returned) == Fingerprint(original),
+        "evicted candidates and regions regenerate identical full city data");
+}
+
 void TestCityPlacement()
 {
     const world::TerrainGenerator terrain;
@@ -180,6 +227,7 @@ void TestCityPlacement()
 int main()
 {
     TestCityPlacement();
+    TestCandidateCache();
     if (failures == 0)
         std::cout << "City placement tests passed.\n";
     return failures == 0 ? 0 : 1;

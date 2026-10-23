@@ -49,6 +49,10 @@ try {
         & (Join-Path $buildRoot "$name.exe")
         Assert-Command $name
     }
+    Build-ConsoleTest 'TransportPlanningBenchmark' @('Tests\TransportPlanningBenchmark.cpp', $terrain, $cities, $transport)
+    & (Join-Path $buildRoot 'TransportPlanningBenchmark.exe') |
+        Tee-Object -FilePath (Join-Path $buildRoot 'planning.log')
+    Assert-Command 'Transport planning benchmark'
     Build-ConsoleTest 'TransportSurvey' @('Tests\TransportSurvey.cpp', $terrain, $cities, $transport, $audit)
     $surveys = @(
         @('-11', '13', '8', '7'),

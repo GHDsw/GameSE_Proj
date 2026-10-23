@@ -163,6 +163,12 @@ a deliberate closed example at macro X=96/97 and 192/193 verifies that the
 audit reports this limitation rather than accepting local gateways as proof.
 This implementation does not yet prove infinite-world connectivity.
 
+City siting memoizes up to 8,192 candidate probes in fixed hash slots (at most
+one MiB of payload per generator). Collisions replace only cached values;
+placement rules and generator versions are unchanged. Tests pin full-city
+snapshots from four seeds before optimization, compare concurrent generation,
+and return to an evicted region after a 48-by-48 region traversal.
+
 Run the full verification from PowerShell at the repository root:
 
 ```powershell
@@ -171,7 +177,7 @@ Run the full verification from PowerShell at the repository root:
 ```
 
 The script finds Visual Studio when needed, builds and runs all five test
-executables, audits ten procedural-world windows across four seeds, builds the
+executables plus the planning benchmark, audits ten procedural-world windows across four seeds, builds the
 OpenGL application, and runs six hidden-window loading/zoom/return scenarios,
 including a real representative city's long-distance roads.
 The game checks OpenGL errors, cache completion, and structural audit issues,
@@ -194,3 +200,12 @@ To inspect another window after running the script:
 
 Arguments are minimum macro X/Z, width, height, and an optional world seed.
 See `Doc/PHASE4_STATUS.md` for measured results and remaining completion work.
+
+`TransportPlanningBenchmark.exe` takes no arguments. It measures three fresh
+generators at the default plan's representative, then immediately repeats each
+query with warm caches. Representative discovery is outside the timed section.
+The benchmark checks the pre-optimization v13 route fingerprint, not a timing
+threshold; machine load must not make correctness tests flaky. The verification
+script saves these measurements to `planning.log`. To compare implementations,
+compile the same benchmark against each version and run sequentially with the
+same configuration; do not compare overlapping Debug/Release verification runs.

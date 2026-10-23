@@ -90,6 +90,34 @@ CityScore CityGenerator::EvaluateSite(WorldPosition position) const
 
 bool CityGenerator::TryCandidate(GridCoordinate cell, Candidate& output) const
 {
+    const auto index = static_cast<std::size_t>(Mix64(
+        static_cast<std::uint64_t>(cell.x)
+        ^ Mix64(static_cast<std::uint64_t>(cell.z))) % kMaximumCachedCandidates);
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex_);
+        const auto& cached = cachedCandidates_[index];
+        if (cached.valid && cached.candidate.cell.x == cell.x
+            && cached.candidate.cell.z == cell.z)
+        {
+            output = cached.candidate;
+            return true;
+        }
+    }
+    Candidate candidate;
+    if (!TryBuildCandidate(cell, candidate))
+        return false;
+    // Expensive terrain sampling stays outside the lock. Concurrent misses
+    // may compute the same immutable value; only completed values are cached.
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex_);
+        cachedCandidates_[index] = CachedCandidate{ candidate, true };
+    }
+    output = candidate;
+    return true;
+}
+
+bool CityGenerator::TryBuildCandidate(GridCoordinate cell, Candidate& output) const
+{
     WorldPosition cellOrigin;
     if (!TryScale(cell.x, kCityCandidateCellSize, cellOrigin.x)
         || !TryScale(cell.z, kCityCandidateCellSize, cellOrigin.z))

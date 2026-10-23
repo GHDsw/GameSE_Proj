@@ -6,6 +6,15 @@
 
 namespace world
 {
+// Subtract in the unsigned domain before converting to double. Converting
+// absolute int64 positions first loses short distances near the world edge.
+inline double TransportCoordinateDelta(std::int64_t from, std::int64_t to)
+{
+    return to >= from
+        ? static_cast<double>(static_cast<std::uint64_t>(to) - static_cast<std::uint64_t>(from))
+        : -static_cast<double>(static_cast<std::uint64_t>(from) - static_cast<std::uint64_t>(to));
+}
+
 // Logical routing waypoints, never settlements, buildings or population.
 // Terrain routing decides whether incident segments are roads, bridges or sea lanes.
 struct TransportJunction
@@ -15,7 +24,8 @@ struct TransportJunction
     WorldPosition position;
 };
 
-constexpr std::int64_t kBackboneCellMeters = 32 * kMacroRegionSize;
+constexpr std::int64_t kBackboneCellMacroRegions = 32;
+constexpr std::int64_t kBackboneCellMeters = kBackboneCellMacroRegions * kMacroRegionSize;
 static_assert((kBackboneCellMeters & (kBackboneCellMeters - 1)) == 0,
     "Backbone cells must exactly partition the signed world-coordinate domain.");
 

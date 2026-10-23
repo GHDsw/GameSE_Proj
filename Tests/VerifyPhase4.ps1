@@ -42,7 +42,8 @@ try {
         @('PlayerMovementTests', 'Tests\PlayerMovementTests.cpp'),
         @('TerrainTests', 'Tests\TerrainTests.cpp', $terrain),
         @('CityPlacementTests', 'Tests\CityPlacementTests.cpp', $terrain, $cities),
-        @('TransportTests', 'Tests\TransportTests.cpp', $terrain, $cities, $transport, $audit)
+        @('TransportTests', 'Tests\TransportTests.cpp', $terrain, $cities, $transport, $audit),
+        @('ConnectedTransportTests', 'Tests\ConnectedTransportTests.cpp', $terrain, $cities, $transport, $audit)
     )
     foreach ($case in $cases) {
         $name = $case[0]

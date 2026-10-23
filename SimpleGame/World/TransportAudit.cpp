@@ -95,6 +95,8 @@ TransportAuditReport AuditTransportRegions(
 
     std::set<RegionKey> sampledRegions;
     std::map<std::uint64_t, CityAnchor> cities;
+    std::map<std::uint64_t, TransportJunction> junctions;
+    std::map<RegionKey, std::uint64_t> junctionCells;
     std::map<std::uint64_t, TransportLink> links;
     std::map<std::uint64_t, std::set<RegionKey>> linkRegions;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> connections;
@@ -136,6 +138,17 @@ TransportAuditReport AuditTransportRegions(
         if (ownsSettlement && snapshot->network->gatewaySearchExhausted)
             issue(TransportAuditIssueKind::GatewaySearchExhausted,
                 region, 0);
+        for (const auto& junction : snapshot->network->junctions)
+        {
+            const auto inserted = junctions.emplace(junction.id, junction);
+            const auto cell = junctionCells.emplace(Key(junction.cell), junction.id);
+            if ((!inserted.second
+                && (!SamePosition(inserted.first->second.position, junction.position)
+                    || Key(inserted.first->second.cell) != Key(junction.cell)))
+                || (!cell.second && cell.first->second != junction.id)
+                || Key(GridAt(junction.position, kBackboneCellMeters)) != Key(junction.cell))
+                issue(TransportAuditIssueKind::ConflictingJunction, region, junction.id);
+        }
         for (const TransportLink& link : snapshot->network->links)
         {
             linkRegions[link.id].insert(Key(region));
@@ -151,54 +164,109 @@ TransportAuditReport AuditTransportRegions(
                 issue(TransportAuditIssueKind::DuplicateConnection,
                     region, link.id);
         }
+        if (snapshot->network->globalBackbone)
+        {
+            const auto& network = *snapshot->network;
+            const GridCoordinate expected = {
+                FloorDiv(region.x, kBackboneCellMacroRegions),
+                FloorDiv(region.z, kBackboneCellMacroRegions) };
+            const auto hub = std::find_if(network.junctions.begin(), network.junctions.end(),
+                [&expected](const TransportJunction& j) { return Key(j.cell) == Key(expected); });
+            bool complete = Key(network.backboneCell) == Key(expected)
+                && hub != network.junctions.end();
+            if (complete)
+            {
+                if (network.backboneRepresentative)
+                {
+                    const auto id = *network.backboneRepresentative;
+                    const auto city = std::find_if(network.settlements.begin(), network.settlements.end(),
+                        [id](const CityAnchor& c) { return c.id == id; });
+                    if (city == network.settlements.end()
+                        || Key(GridAt(city->position, kMacroRegionSize)) != Key(region)
+                        || std::none_of(network.links.begin(), network.links.end(),
+                            [&](const TransportLink& link)
+                            { return link.settlementA == (std::min)(id, hub->id)
+                                && link.settlementB == (std::max)(id, hub->id); }))
+                        complete = false;
+                }
+                for (const auto neighbor : TransportBackboneNeighbors(expected))
+                {
+                    const auto other = std::find_if(network.junctions.begin(), network.junctions.end(),
+                        [&neighbor](const TransportJunction& j) { return Key(j.cell) == Key(neighbor); });
+                    if (other == network.junctions.end()
+                        || std::none_of(network.links.begin(), network.links.end(),
+                            [&](const TransportLink& link)
+                            { return link.settlementA == (std::min)(hub->id, other->id)
+                                && link.settlementB == (std::max)(hub->id, other->id); }))
+                        complete = false;
+                }
+            }
+            if (!complete)
+                issue(TransportAuditIssueKind::IncompleteBackbone, region, 0);
+            else
+                ++report.verifiedBackboneRegions;
+        }
     }
     report.ownedSettlements = ownedIds.size();
     report.uniqueLinks = links.size();
+    report.junctions = junctions.size();
 
     std::map<std::uint64_t, std::uint64_t> parents;
+    std::map<std::uint64_t, WorldPosition> positions;
     for (const auto& city : cities)
+    {
         parents.emplace(city.first, city.first);
+        positions.emplace(city.first, city.second.position);
+    }
+    for (const auto& junction : junctions)
+    {
+        if (!positions.emplace(junction.first, junction.second.position).second)
+            issue(TransportAuditIssueKind::ConflictingJunction, {}, junction.first);
+        parents.emplace(junction.first, junction.first);
+    }
     for (const auto& entry : links)
     {
         const TransportLink& link = entry.second;
         GridCoordinate region;
-        const auto a = cities.find(link.settlementA);
-        const auto b = cities.find(link.settlementB);
-        if (a == cities.end() || b == cities.end())
+        const auto a = positions.find(link.settlementA);
+        const auto b = positions.find(link.settlementB);
+        if (a == positions.end() || b == positions.end())
         {
             issue(TransportAuditIssueKind::MissingEndpoint, region, link.id);
             continue;
         }
-        region = GridAt(a->second.position, kMacroRegionSize);
+        region = GridAt(a->second, kMacroRegionSize);
         const RegionKey ownerA = Key(region);
-        const RegionKey ownerB = Key(GridAt(b->second.position,
+        const RegionKey ownerB = Key(GridAt(b->second,
             kMacroRegionSize));
         if (ownerA != ownerB)
         {
             if (sampledRegions.count(ownerA) != 0
+                && (cities.count(a->first) != 0 || junctions.count(b->first) != 0)
                 && linkRegions[link.id].count(ownerA) == 0)
                 issue(TransportAuditIssueKind::MissingReciprocalLink,
                     region, link.id);
             if (sampledRegions.count(ownerB) != 0
+                && (cities.count(b->first) != 0 || junctions.count(a->first) != 0)
                 && linkRegions[link.id].count(ownerB) == 0)
                 issue(TransportAuditIssueKind::MissingReciprocalLink,
-                    GridAt(b->second.position, kMacroRegionSize), link.id);
+                    GridAt(b->second, kMacroRegionSize), link.id);
         }
         bool valid = true;
         if (link.settlementA == link.settlementB || link.route.size() < 2
-            || !SamePosition(link.route.front(), a->second.position)
-            || !SamePosition(link.route.back(), b->second.position))
+            || !SamePosition(link.route.front(), a->second)
+            || !SamePosition(link.route.back(), b->second))
             valid = false;
         if (valid)
         {
             for (std::size_t i = 1; i < link.route.size(); ++i)
             {
                 const double length = std::hypot(
-                    static_cast<double>(link.route[i].x)
-                        - link.route[i - 1].x,
-                    static_cast<double>(link.route[i].z)
-                        - link.route[i - 1].z);
-                if (length <= 0.0
+                    TransportCoordinateDelta(link.route[i - 1].x, link.route[i].x),
+                    TransportCoordinateDelta(link.route[i - 1].z, link.route[i].z));
+                const bool transfer = link.route.size() == 2 && length == 0.0
+                    && (junctions.count(a->first) != 0 || junctions.count(b->first) != 0);
+                if ((!transfer && length <= 0.0)
                     || length > parameters.maximumRouteSegmentMeters)
                     valid = false;
             }
@@ -271,6 +339,12 @@ TransportAuditReport AuditTransportRegions(
     for (const auto& city : cities)
     {
         if (sampledRegions.count(Key(GridAt(city.second.position,
+            kMacroRegionSize))) == 0)
+            report.hasOpenBoundary = true;
+    }
+    for (const auto& junction : junctions)
+    {
+        if (sampledRegions.count(Key(GridAt(junction.second.position,
             kMacroRegionSize))) == 0)
             report.hasOpenBoundary = true;
     }

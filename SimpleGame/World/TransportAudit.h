@@ -35,7 +35,9 @@ enum class TransportAuditIssueKind : std::uint8_t
     DisconnectedObservedGraph,
     DisconnectedMajorCities,
     InvalidRegionReference,
-    MissingReciprocalLink
+    MissingReciprocalLink,
+    ConflictingJunction,
+    IncompleteBackbone
 };
 
 struct TransportAuditIssue
@@ -49,6 +51,8 @@ struct TransportAuditReport
 {
     std::size_t ownedSettlements = 0;
     std::size_t uniqueLinks = 0;
+    std::size_t junctions = 0;
+    std::size_t verifiedBackboneRegions = 0;
     std::size_t observedComponents = 0;
     std::size_t observedMajorComponents = 0;
     // An observed component can still connect through uninspected regions.

@@ -7,16 +7,18 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
 
 #include "CityPlacement.h"
+#include "TransportBackbone.h"
 
 namespace world
 {
-// v14 adds reciprocal gateways between occupied parent planning tiles.
-constexpr std::uint32_t kTransportGeneratorVersion = 14;
+// v15 connects city plans to a globally connected, lazily routed backbone.
+constexpr std::uint32_t kTransportGeneratorVersion = 15;
 
 enum class RoadClass : std::uint8_t
 {
@@ -36,6 +38,7 @@ enum class RouteSurface : std::uint8_t
 struct TransportLink
 {
     std::uint64_t id = 0;
+    // Endpoint IDs may refer to a settlement or a logical transport junction.
     std::uint64_t settlementA = 0;
     std::uint64_t settlementB = 0;
     RoadClass roadClass = RoadClass::LocalRoad;
@@ -50,6 +53,11 @@ struct TransportNetwork
 {
     std::vector<CityAnchor> settlements;
     std::vector<TransportLink> links;
+    std::vector<TransportJunction> junctions;
+    bool globalBackbone = false;
+    GridCoordinate backboneCell;
+    // Only the macro region owning this city must emit its city-to-hub link.
+    std::optional<std::uint64_t> backboneRepresentative;
     // Only meaningful for a generated macro region with owned settlements.
     bool gatewaySearchExhausted = false;
 };
@@ -143,10 +151,18 @@ public:
     bool TryGenerateMacroRegion(GridCoordinate coordinate,
         TransportNetwork& output,
         TransportGenerationStats* stats = nullptr) const;
+    // World/runtime entry point. Unlike the regional planning primitive above,
+    // it includes backbone corridors even in regions with no settlements.
+    bool TryGenerateConnectedMacroRegion(GridCoordinate coordinate,
+        TransportNetwork& output,
+        TransportGenerationStats* stats = nullptr) const;
     bool TryBuildNetwork(std::vector<CityAnchor> settlements,
         TransportNetwork& output) const;
 
 private:
+    bool TryGenerateRegionalImpl(GridCoordinate coordinate,
+        TransportNetwork& output, TransportGenerationStats* stats,
+        bool includeParentPlans, std::optional<CityAnchor>* ownedRepresentative) const;
     using PlanKey = std::tuple<int, std::int64_t, std::int64_t>;
     struct CachedPlan
     {

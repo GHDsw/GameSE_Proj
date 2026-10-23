@@ -205,7 +205,7 @@ bool TransportDebugView::Update(const TransportGenerator& generator,
                     {
                         PendingRegion result;
                         const auto start = std::chrono::steady_clock::now();
-                        result.success = source->TryGenerateMacroRegion(
+                        result.success = source->TryGenerateConnectedMacroRegion(
                             coordinate, result.network, &result.stats);
                         result.generationMilliseconds =
                             std::chrono::duration<double, std::milli>(

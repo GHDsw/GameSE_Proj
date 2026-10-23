@@ -29,6 +29,8 @@ const char* IssueName(world::TransportAuditIssueKind kind)
     case Kind::DisconnectedMajorCities: return "disconnected major cities";
     case Kind::InvalidRegionReference: return "invalid region reference";
     case Kind::MissingReciprocalLink: return "missing reciprocal link";
+    case Kind::ConflictingJunction: return "conflicting junction";
+    case Kind::IncompleteBackbone: return "incomplete backbone";
     }
     return "unknown";
 }
@@ -71,7 +73,7 @@ int main(int argc, char** argv)
                     || !world::TryAdd(minZ, z, snapshot.coordinate.z))
                     return 2;
                 world::TransportGenerationStats stats;
-                if (!transport.TryGenerateMacroRegion(snapshot.coordinate,
+                if (!transport.TryGenerateConnectedMacroRegion(snapshot.coordinate,
                     snapshot.network, &stats))
                 {
                     std::cerr << "Generation failed at "
@@ -113,6 +115,11 @@ int main(int argc, char** argv)
                 links.emplace(link.id, &link);
         }
         bool invalid = false;
+        if (report.verifiedBackboneRegions != snapshots.size())
+        {
+            std::cerr << "Not every requested region has a complete global backbone.\n";
+            invalid = true;
+        }
         for (const world::TransportAuditIssue& issue : report.issues)
         {
             ++counts[issue.kind];

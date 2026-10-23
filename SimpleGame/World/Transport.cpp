@@ -5,6 +5,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <iterator>
 #include <map>
 #include <queue>
 #include <set>
@@ -220,14 +221,110 @@ bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
 bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     TransportNetwork& output, TransportGenerationStats* stats) const
 {
+    return TryGenerateRegionalImpl(center, output, stats, true, nullptr);
+}
+
+bool TransportGenerator::TryGenerateConnectedMacroRegion(GridCoordinate center,
+    TransportNetwork& output, TransportGenerationStats* stats) const
+{
+    using Clock = std::chrono::steady_clock;
+    TransportNetwork generated;
+    std::optional<CityAnchor> representative;
+    // Valid macro addresses exactly partition the signed meter domain.
+    constexpr auto minimumMacro = (std::numeric_limits<std::int64_t>::min)()
+        / kMacroRegionSize;
+    constexpr auto maximumMacro = (std::numeric_limits<std::int64_t>::max)()
+        / kMacroRegionSize;
+    if (center.x < minimumMacro || center.x > maximumMacro
+        || center.z < minimumMacro || center.z > maximumMacro)
+        return false;
+    if (!TryGenerateRegionalImpl(center, generated, stats, false, &representative))
+        return false;
+    const GridCoordinate cell = { FloorDiv(center.x, kBackboneCellMacroRegions),
+        FloorDiv(center.z, kBackboneCellMacroRegions) };
+    TransportNetwork corridors;
+    TransportJunction hub;
+    if (!TryMakeTransportJunction(cell, worldSeed_, version_, hub))
+        return false;
+    corridors.junctions.push_back(hub);
+    const auto addLink = [&](std::uint64_t a, std::uint64_t b, RoadClass roadClass)
+    {
+        TransportLink link;
+        link.settlementA = (std::min)(a, b);
+        link.settlementB = (std::max)(a, b);
+        link.id = LinkId(worldSeed_, version_, a, b);
+        link.roadClass = roadClass;
+        corridors.links.push_back(std::move(link));
+    };
+    for (const auto neighbor : TransportBackboneNeighbors(cell))
+    {
+        TransportJunction destination;
+        if (!TryMakeTransportJunction(neighbor, worldSeed_, version_, destination))
+            return false;
+        corridors.junctions.push_back(destination);
+        addLink(hub.id, destination.id, RoadClass::Interstate);
+    }
+    if (representative)
+    {
+        corridors.settlements.push_back(*representative);
+        addLink(representative->id, hub.id,
+            representative->type >= SettlementType::Town
+                ? RoadClass::Highway : RoadClass::LocalRoad);
+        generated.backboneRepresentative = representative->id;
+    }
+    for (const auto& city : generated.settlements)
+    {
+        if (std::any_of(corridors.junctions.begin(), corridors.junctions.end(),
+            [&city](const TransportJunction& junction) { return junction.id == city.id; }))
+            return false;
+    }
+    const auto start = Clock::now();
+    if (!TryMaterializeRoutes(corridors, cacheMacroRoutes_, stats))
+        return false;
+    if (stats)
+        stats->routeMilliseconds += Milliseconds(start, Clock::now());
+    generated.links.insert(generated.links.end(),
+        std::make_move_iterator(corridors.links.begin()),
+        std::make_move_iterator(corridors.links.end()));
+    std::sort(generated.links.begin(), generated.links.end(),
+        [](const TransportLink& a, const TransportLink& b) { return a.id < b.id; });
+    if (std::adjacent_find(generated.links.begin(), generated.links.end(),
+        [](const TransportLink& a, const TransportLink& b) { return a.id == b.id; })
+        != generated.links.end())
+        return false;
+    generated.junctions = std::move(corridors.junctions);
+    std::sort(generated.junctions.begin(), generated.junctions.end(),
+        [](const TransportJunction& a, const TransportJunction& b) { return a.id < b.id; });
+    generated.globalBackbone = true;
+    generated.backboneCell = cell;
+    generated.gatewaySearchExhausted = false;
+    output = std::move(generated);
+    return true;
+}
+
+bool TransportGenerator::TryGenerateRegionalImpl(GridCoordinate center,
+    TransportNetwork& output, TransportGenerationStats* stats,
+    bool includeParentPlans, std::optional<CityAnchor>* ownedRepresentative) const
+{
     using Clock = std::chrono::steady_clock;
     if (stats)
         *stats = TransportGenerationStats{};
     if (!settlements_)
         return false;
-    const SettlementSource queryCities = [this, stats](GridCoordinate coordinate,
+    const SettlementSource queryCities = [this, stats, includeParentPlans](GridCoordinate coordinate,
         std::vector<CityAnchor>& cities)
     {
+        if (!includeParentPlans)
+        {
+            constexpr auto minimum = (std::numeric_limits<std::int64_t>::min)() / kMacroRegionSize;
+            constexpr auto maximum = (std::numeric_limits<std::int64_t>::max)() / kMacroRegionSize;
+            if (coordinate.x < minimum || coordinate.x > maximum
+                || coordinate.z < minimum || coordinate.z > maximum)
+            {
+                cities.clear();
+                return true;
+            }
+        }
         if (!stats)
             return settlements_(coordinate, cities);
         const auto start = Clock::now();
@@ -530,7 +627,9 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     // Only that representative owns the inter-plan links, so both endpoint
     // regions reproduce identical links without materializing the entire plan.
     const CityAnchor* representative = SelectRegionalRepresentative(plan->settlements);
-    if (representative && ownedIds.count(representative->id) != 0)
+    if (ownedRepresentative && representative && ownedIds.count(representative->id) != 0)
+        *ownedRepresentative = *representative;
+    if (includeParentPlans && representative && ownedIds.count(representative->id) != 0)
     {
         // Parent topology uses only the canonical child representatives. Its
         // MST crosses empty child tiles in arbitrary directions, but does not
@@ -794,6 +893,11 @@ bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network,
     std::map<std::uint64_t, WorldPosition> positions;
     for (const CityAnchor& city : network.settlements)
         positions[city.id] = city.position;
+    for (const auto& junction : network.junctions)
+    {
+        if (!positions.emplace(junction.id, junction.position).second)
+            return false;
+    }
     for (TransportLink& link : network.links)
     {
         const auto a = positions.find(link.settlementA);
@@ -828,7 +932,15 @@ bool TransportGenerator::TryMaterializeRoutes(TransportNetwork& network,
         }
         if (stats)
             ++stats->routeComputations;
-        if (!TryRoute(a->second, b->second, link.roadClass, link.route))
+        if (SamePosition(a->second, b->second))
+        {
+            // Co-located city and junction are a logical transfer, not a road
+            // segment. Keep both endpoint IDs without inventing a detour.
+            if (network.junctions.empty())
+                return false;
+            link.route = { a->second, b->second };
+        }
+        else if (!TryRoute(a->second, b->second, link.roadClass, link.route))
             return false;
         ClassifyRouteSurfaces(link);
         if (std::find(link.routeSurfaces.begin(), link.routeSurfaces.end(),
@@ -925,17 +1037,26 @@ bool TransportGenerator::TryRouteWindow(WorldPosition a, WorldPosition b,
         terrainPenaltyScale = parameters_.corporateTerrainPenaltyScale;
     const GridCoordinate start = GridAt(a, spacing);
     const GridCoordinate goal = GridAt(b, spacing);
-    const std::int64_t minX = (std::min)(start.x, goal.x)
-        - parameters_.routeMarginCells;
-    const std::int64_t minZ = (std::min)(start.z, goal.z)
-        - parameters_.routeMarginCells;
-    const std::int64_t width64 = (std::max)(start.x, goal.x) - minX
-        + parameters_.routeMarginCells + 1;
-    const std::int64_t height64 = (std::max)(start.z, goal.z) - minZ
-        + parameters_.routeMarginCells + 1;
-    if (width64 > parameters_.maximumRouteSideCells
-        || height64 > parameters_.maximumRouteSideCells)
+    const auto minimum = (std::numeric_limits<std::int64_t>::min)() / spacing;
+    const auto maximum = ((std::numeric_limits<std::int64_t>::max)() - spacing / 2) / spacing;
+    if (start.x < minimum || start.x > maximum || start.z < minimum || start.z > maximum
+        || goal.x < minimum || goal.x > maximum || goal.z < minimum || goal.z > maximum)
         return false;
+    const auto lower = [&](std::int64_t value)
+    { return value < minimum + parameters_.routeMarginCells ? minimum
+        : value - parameters_.routeMarginCells; };
+    const auto upper = [&](std::int64_t value)
+    { return value > maximum - parameters_.routeMarginCells ? maximum
+        : value + parameters_.routeMarginCells; };
+    const auto minX = lower((std::min)(start.x, goal.x));
+    const auto minZ = lower((std::min)(start.z, goal.z));
+    const auto maxX = upper((std::max)(start.x, goal.x));
+    const auto maxZ = upper((std::max)(start.z, goal.z));
+    if (static_cast<long double>(maxX) - minX + 1 > parameters_.maximumRouteSideCells
+        || static_cast<long double>(maxZ) - minZ + 1 > parameters_.maximumRouteSideCells)
+        return false;
+    const std::int64_t width64 = maxX - minX + 1;
+    const std::int64_t height64 = maxZ - minZ + 1;
     const int width = static_cast<int>(width64);
     const int height = static_cast<int>(height64);
     const int startIndex = static_cast<int>((start.z - minZ) * width + start.x - minX);
@@ -1051,8 +1172,8 @@ void TransportGenerator::ClassifyRouteSurfaces(TransportLink& link) const
     {
         const WorldPosition a = link.route[i];
         const WorldPosition b = link.route[i + 1];
-        const double dx = static_cast<double>(b.x) - a.x;
-        const double dz = static_cast<double>(b.z) - a.z;
+        const double dx = TransportCoordinateDelta(a.x, b.x);
+        const double dz = TransportCoordinateDelta(a.z, b.z);
         const double length = std::hypot(dx, dz);
         lengths[i] = length;
         const int probes = (std::max)(1, static_cast<int>(std::ceil(
@@ -1063,8 +1184,8 @@ void TransportGenerator::ClassifyRouteSurfaces(TransportLink& link) const
         {
             const double t = (static_cast<double>(probe) + 0.5) / probes;
             const TerrainSample sample = terrainSource_({
-                static_cast<std::int64_t>(std::llround(a.x + dx * t)),
-                static_cast<std::int64_t>(std::llround(a.z + dz * t)) });
+                a.x + static_cast<std::int64_t>(std::llround(dx * t)),
+                a.z + static_cast<std::int64_t>(std::llround(dz * t)) });
             river = river || sample.river;
             ocean = ocean || sample.ocean;
         }
@@ -1106,8 +1227,8 @@ void CollectTransportChunks(const std::vector<WorldPosition>& route,
     {
         const WorldPosition a = route[i - 1];
         const WorldPosition b = route[i];
-        const double dx = static_cast<double>(b.x) - a.x;
-        const double dz = static_cast<double>(b.z) - a.z;
+        const double dx = TransportCoordinateDelta(a.x, b.x);
+        const double dz = TransportCoordinateDelta(a.z, b.z);
         GridCoordinate current = GridAt(a, kChunkSize);
         const GridCoordinate target = GridAt(b, kChunkSize);
         add(current);
@@ -1115,11 +1236,9 @@ void CollectTransportChunks(const std::vector<WorldPosition>& route,
         const int stepZ = dz > 0.0 ? 1 : (dz < 0.0 ? -1 : 0);
         const double infinity = (std::numeric_limits<double>::infinity)();
         double nextX = stepX == 0 ? infinity
-            : ((current.x + (stepX > 0 ? 1 : 0)) * kChunkSize
-                - static_cast<double>(a.x)) / dx;
+            : ((stepX > 0 ? kChunkSize : 0) - FloorMod(a.x, kChunkSize)) / dx;
         double nextZ = stepZ == 0 ? infinity
-            : ((current.z + (stepZ > 0 ? 1 : 0)) * kChunkSize
-                - static_cast<double>(a.z)) / dz;
+            : ((stepZ > 0 ? kChunkSize : 0) - FloorMod(a.z, kChunkSize)) / dz;
         const double incrementX = stepX == 0 ? infinity
             : static_cast<double>(kChunkSize) / std::fabs(dx);
         const double incrementZ = stepZ == 0 ? infinity

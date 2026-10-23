@@ -117,9 +117,9 @@ const CityAnchor* SelectRegionalRepresentative(const std::vector<CityAnchor>& ci
 bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
     const SettlementSource& queryCities,
     std::shared_ptr<const TransportNetwork>& output,
-    TransportGenerationStats* stats) const
+    TransportGenerationStats* stats, int level) const
 {
-    const PlanKey key = { coordinate.x, coordinate.z };
+    const PlanKey key = { level, coordinate.x, coordinate.z };
     if (cacheMacroRoutes_)
     {
         std::lock_guard<std::mutex> lock(planCacheMutex_);
@@ -134,7 +134,9 @@ bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
             return true;
         }
     }
-    const std::int64_t span = parameters_.planningRegionMacroRegions;
+    const std::int64_t span = level == 0
+        ? parameters_.planningRegionMacroRegions
+        : parameters_.parentPlanningRegionSide;
     const auto scale = [span](std::int64_t value, std::int64_t& result)
     {
         if (value > (std::numeric_limits<std::int64_t>::max)() / span
@@ -155,10 +157,23 @@ bool TransportGenerator::TryLoadRegionalPlan(GridCoordinate coordinate,
             if (!TryAdd(origin.x, x, region.x)
                 || !TryAdd(origin.z, z, region.z))
                 return false;
-            std::vector<CityAnchor> cities;
-            if (!queryCities(region, cities))
-                return false;
-            settlements.insert(settlements.end(), cities.begin(), cities.end());
+            if (level == 0)
+            {
+                std::vector<CityAnchor> cities;
+                if (!queryCities(region, cities))
+                    return false;
+                settlements.insert(settlements.end(), cities.begin(), cities.end());
+            }
+            else
+            {
+                std::shared_ptr<const TransportNetwork> child;
+                if (!TryLoadRegionalPlan(region, queryCities, child, stats))
+                    return false;
+                const CityAnchor* representative =
+                    SelectRegionalRepresentative(child->settlements);
+                if (representative)
+                    settlements.push_back(*representative);
+            }
         }
     }
     auto plan = std::make_shared<TransportNetwork>();
@@ -507,6 +522,30 @@ bool TransportGenerator::TryGenerateMacroRegion(GridCoordinate center,
     const CityAnchor* representative = SelectRegionalRepresentative(plan->settlements);
     if (representative && ownedIds.count(representative->id) != 0)
     {
+        // Parent topology uses only the canonical child representatives. Its
+        // MST crosses empty child tiles in arbitrary directions, but does not
+        // require materializing any unrelated long-distance routes.
+        const GridCoordinate parentCoordinate = {
+            FloorDiv(planCoordinate.x, parameters_.parentPlanningRegionSide),
+            FloorDiv(planCoordinate.z, parameters_.parentPlanningRegionSide)
+        };
+        std::shared_ptr<const TransportNetwork> parent;
+        if (!TryLoadRegionalPlan(parentCoordinate, queryCities, parent, stats, 1))
+            return false;
+        std::map<std::uint64_t, const CityAnchor*> parentCities;
+        for (const CityAnchor& city : parent->settlements)
+            parentCities.emplace(city.id, &city);
+        for (const TransportLink& link : parent->links)
+        {
+            if ((link.settlementA == representative->id
+                || link.settlementB == representative->id)
+                && linkIds.insert(link.id).second)
+            {
+                includeCity(*parentCities.at(link.settlementA));
+                includeCity(*parentCities.at(link.settlementB));
+                generated.links.push_back(link);
+            }
+        }
         for (int dz = -1; dz <= 1; ++dz)
         {
             for (int dx = -1; dx <= 1; ++dx)
@@ -597,6 +636,8 @@ bool TransportGenerator::TryBuildTopology(std::vector<CityAnchor> settlements,
         || parameters_.maximumRegionalGapMacroRegions > 16
         || parameters_.planningRegionMacroRegions < 1
         || parameters_.planningRegionMacroRegions > 32
+        || parameters_.parentPlanningRegionSide < 1
+        || parameters_.parentPlanningRegionSide > 4
         || parameters_.regionalRouteCellMeters < parameters_.routeCellMeters
         || parameters_.regionalRouteCellMeters
             % parameters_.routeCellMeters != 0

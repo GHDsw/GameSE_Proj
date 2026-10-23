@@ -760,7 +760,10 @@ void TestRegionalPlanning()
         { { -31, -29 }, { -13, -5 }, { 7, 9 } },
         { { 0, 0 }, { 63, 47 } },
         { { 0, 0 }, { 33, 0 }, { 0, 33 }, { 33, 33 } },
-        { { 0, 0 }, { 1, 0 }, { 96, 0 }, { 97, 0 } }
+        { { 0, 0 }, { 1, 0 }, { 96, 0 }, { 97, 0 } },
+        { { 0, 0 }, { 95, 71 }, { 127, 127 } },
+        { { -128, -128 }, { -127, -128 }, { -31, -45 }, { -30, -45 } },
+        { { 96, 0 }, { 97, 0 }, { 192, 0 }, { 193, 0 } }
     };
     for (std::size_t trial = 0; trial < layouts.size(); ++trial)
     {
@@ -801,13 +804,13 @@ void TestRegionalPlanning()
             snapshots.push_back(std::move(snapshot));
         }
         const auto report = world::AuditTransportRegions(snapshots);
-        if (trial == 4)
+        if (trial == 7)
         {
             Check(report.observedMajorComponents == 2 && !report.hasOpenBoundary
                 && std::any_of(report.issues.begin(), report.issues.end(),
                     [](const world::TransportAuditIssue& issue)
                     { return issue.kind == world::TransportAuditIssueKind::DisconnectedMajorCities; }),
-                "closed audit exposes empty-planning-region gaps instead of claiming connectivity");
+                "closed audit still exposes gaps across distinct parent planning tiles");
         }
         else
             Check(report.ownedSettlements == layouts[trial].size()
@@ -839,10 +842,12 @@ void TestRegionalPlanning()
 void TestRegionalPlanningFailure()
 {
     bool fail = true;
-    const auto source = [&fail](world::GridCoordinate coordinate,
+    world::GridCoordinate failureCoordinate = { 31, 31 };
+    const auto source = [&fail, &failureCoordinate](world::GridCoordinate coordinate,
         std::vector<world::CityAnchor>& output)
     {
-        if (fail && coordinate.x == 31 && coordinate.z == 31)
+        if (fail && coordinate.x == failureCoordinate.x
+            && coordinate.z == failureCoordinate.z)
             return false;
         output.clear();
         if (coordinate.x == 0 && coordinate.z == 0)
@@ -853,15 +858,36 @@ void TestRegionalPlanningFailure()
     const auto flatTerrain = [](world::WorldPosition)
     { return world::TerrainSample{}; };
     const world::TransportGenerator generator(flatTerrain, source);
-    world::TransportNetwork previous;
-    previous.gatewaySearchExhausted = true;
-    Check(!generator.TryGenerateMacroRegion({ 0, 0 }, previous)
-        && previous.gatewaySearchExhausted && previous.settlements.empty(),
-        "failed regional planning preserves the previous output");
-    fail = false;
-    Check(generator.TryGenerateMacroRegion({ 0, 0 }, previous)
-        && previous.settlements.size() == 1 && previous.gatewaySearchExhausted,
-        "regional planning retries cleanly after a failed source query");
+    for (const auto coordinate : { world::GridCoordinate{ 31, 31 },
+        world::GridCoordinate{ 96, 96 } })
+    {
+        failureCoordinate = coordinate;
+        fail = true;
+        world::TransportNetwork previous;
+        previous.gatewaySearchExhausted = true;
+        Check(!generator.TryGenerateMacroRegion({ 0, 0 }, previous)
+            && previous.gatewaySearchExhausted && previous.settlements.empty(),
+            "failed child or parent planning preserves the previous output");
+        fail = false;
+        world::TransportGenerationStats stats;
+        Check(generator.TryGenerateMacroRegion({ 0, 0 }, previous, &stats)
+            && previous.settlements.size() == 1 && previous.gatewaySearchExhausted,
+            "child or parent planning retries cleanly after a failed source query");
+        Check(stats.cityRegionQueries < 32768,
+            "isolated-city planning has a bounded source-query budget");
+    }
+    for (const int side : { 0, 5 })
+    {
+        world::TransportParameters parameters;
+        parameters.parentPlanningRegionSide = side;
+        const world::TransportGenerator invalid(flatTerrain, source,
+            world::kWorldSeed, world::kTransportGeneratorVersion, parameters);
+        world::TransportNetwork previous;
+        previous.gatewaySearchExhausted = true;
+        Check(!invalid.TryGenerateMacroRegion({ 0, 0 }, previous)
+            && previous.gatewaySearchExhausted,
+            "invalid parent planning dimensions fail without changing output");
+    }
 }
 
 void TestRegionalPlanningParallel()
@@ -869,18 +895,42 @@ void TestRegionalPlanningParallel()
     const world::TerrainGenerator terrain;
     const world::CityGenerator cities(terrain);
     const world::TransportGenerator generator(terrain, cities);
-    const auto worker = [&generator]()
+    std::vector<world::CityAnchor> anchors;
+    for (int z = 0; z < 32; ++z)
     {
-        world::TransportNetwork network;
-        const bool success = generator.TryGenerateMacroRegion({ 0, 0 }, network);
-        return std::make_pair(success, Fingerprint(network));
-    };
-    auto first = std::async(std::launch::async, worker);
-    auto second = std::async(std::launch::async, worker);
-    const auto a = first.get();
-    const auto b = second.get();
-    Check(a.first && b.first && a.second == b.second,
-        "concurrent cold regional-plan caches produce identical world data");
+        for (int x = 0; x < 32; ++x)
+        {
+            std::vector<world::CityAnchor> region;
+            Check(cities.TryGenerateMacroRegion({ x, z }, region),
+                "parallel-plan fixture loads its child cities");
+            anchors.insert(anchors.end(), region.begin(), region.end());
+        }
+    }
+    const auto* representative = world::SelectRegionalRepresentative(anchors);
+    Check(representative != nullptr, "parallel-plan fixture has a representative");
+    if (!representative)
+        return;
+    const auto owner = world::GridAt(representative->position, world::kMacroRegionSize);
+    for (const auto coordinate : { world::GridCoordinate{ 0, 0 }, owner })
+    {
+        const auto worker = [&generator, coordinate]()
+        {
+            world::TransportNetwork network;
+            const bool success = generator.TryGenerateMacroRegion(coordinate, network);
+            return std::make_pair(success, Fingerprint(network));
+        };
+        auto first = std::async(std::launch::async, worker);
+        auto second = std::async(std::launch::async, worker);
+        const auto a = first.get();
+        const auto b = second.get();
+        Check(a.first && b.first && a.second == b.second,
+            "concurrent child and parent caches produce identical world data");
+        world::TransportNetwork warmed;
+        world::TransportGenerationStats stats;
+        Check(generator.TryGenerateMacroRegion(coordinate, warmed, &stats)
+            && Fingerprint(warmed) == a.second && stats.planningCacheHits > 0,
+            "warm child and parent caches preserve topology and route fingerprints");
+    }
 }
 
 void TestRegionalRepresentative()

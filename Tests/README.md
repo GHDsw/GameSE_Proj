@@ -130,7 +130,7 @@ temporarily show terrain before city markers and roads finish loading. The
 existing city, terrain, and transport tests exercise concurrent deterministic
 generation; the UI cache lifecycle still needs an interactive check.
 
-## Current Phase 4 verification (transport v12)
+## Current Phase 4 verification (transport v13)
 
 The earlier version notes above describe historical behavior. The current
 generator builds MST/economic links inside each owning macro region and uses
@@ -144,14 +144,23 @@ incident MST/economic links are materialized from that shared plan. The
 highest-grade, highest-population city is the tile's representative; stable
 IDs break ties. Representatives connect adjacent occupied planning tiles.
 A diagonal is omitted when one of its two corner tiles already provides
-cardinal connections. Sixteen immutable topology plans are cached separately
+cardinal connections. A parent tile covers four-by-four planning tiles
+(128-by-128 macro regions with the defaults). Its MST connects the occupied
+child representatives across empty child tiles; only incident links are
+materialized by each representative's owner. The two levels share a bounded
+32-entry immutable topology cache, keyed by level and coordinates, separately
 from the detailed route cache. Adaptive coarse-to-fine routing supports the
 longer inter-plan roads while retaining fine surface and chunk metadata.
 
 Tests include closed sparse layouts at offsets (19,11), (37,23), negative
 coordinates, and a (63,47) ocean corridor. These layouts connect without
-outside endpoints. Empty planning-tile gaps can still disconnect components;
-a deliberate closed example verifies that the audit reports this limitation.
+outside endpoints. Additional closed layouts test two empty planning tiles
+between clusters, arbitrary directions up to (127,127), and negative parent
+coordinates. Source failures in both levels preserve the caller's output;
+retries, invalid parent dimensions, and an isolated-city query budget are tested.
+Empty gaps across distinct parent tiles can still disconnect components;
+a deliberate closed example at macro X=96/97 and 192/193 verifies that the
+audit reports this limitation rather than accepting local gateways as proof.
 This implementation does not yet prove infinite-world connectivity.
 
 Run the full verification from PowerShell at the repository root:

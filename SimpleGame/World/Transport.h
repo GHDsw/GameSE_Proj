@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -14,8 +15,8 @@
 
 namespace world
 {
-// v12 adds fixed regional MST plans and symmetric representative gateways.
-constexpr std::uint32_t kTransportGeneratorVersion = 12;
+// v13 connects sparse planning tiles through a fixed parent MST.
+constexpr std::uint32_t kTransportGeneratorVersion = 13;
 
 enum class RoadClass : std::uint8_t
 {
@@ -94,6 +95,7 @@ struct TransportParameters
     std::int64_t surfaceProbeMeters = 1024;
     float maximumBridgeSpanMeters = 10000.0f;
     int planningRegionMacroRegions = 32;
+    int parentPlanningRegionSide = 4;
 };
 
 class TransportGenerator
@@ -145,13 +147,13 @@ public:
         TransportNetwork& output) const;
 
 private:
-    using PlanKey = std::pair<std::int64_t, std::int64_t>;
+    using PlanKey = std::tuple<int, std::int64_t, std::int64_t>;
     struct CachedPlan
     {
         std::shared_ptr<const TransportNetwork> network;
         std::list<PlanKey>::iterator recent;
     };
-    static constexpr std::size_t kMaximumCachedPlans = 16;
+    static constexpr std::size_t kMaximumCachedPlans = 32;
     struct CachedRoute
     {
         TransportLink link;
@@ -166,7 +168,7 @@ private:
     bool TryLoadRegionalPlan(GridCoordinate coordinate,
         const SettlementSource& queryCities,
         std::shared_ptr<const TransportNetwork>& output,
-        TransportGenerationStats* stats) const;
+        TransportGenerationStats* stats, int level = 0) const;
     bool TryRoute(WorldPosition a, WorldPosition b, RoadClass roadClass,
         std::vector<WorldPosition>& output, int depth = 0) const;
     bool TryRouteWindow(WorldPosition a, WorldPosition b, RoadClass roadClass,

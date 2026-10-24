@@ -1,5 +1,6 @@
 #include "CityPrototypeView.h"
 #include "../Scene/CityBuildingActor.h"
+#include "../Scene/CityPublicSpaceActor.h"
 
 #include <algorithm>
 #include <chrono>
@@ -195,11 +196,16 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     }
     for (const auto& lot : layout_.lots)
     {
+        if (lot.publicSpace != 0) continue;
         auto color = districtColors.at(lot.district);
         const float tint = 0.09f + static_cast<float>(Mix64(lot.id) % 4) * 0.025f;
         color.red += tint; color.green += tint; color.blue += tint;
         scene_.AddRootActor(std::make_unique<ParcelAreaActor>(lot.bounds, color, true));
     }
+    std::map<std::uint64_t, float> spaceWealth;
+    for (const auto& district : layout_.districts) spaceWealth.emplace(district.id, district.wealth);
+    for (const auto& space : layout_.publicSpaces)
+        scene_.AddRootActor(std::make_unique<CityPublicSpaceActor>(space, spaceWealth.at(space.district)));
     for (const auto& ring : layout_.boundary)
         for (std::size_t i = 0; i < ring.size(); ++i)
             scene_.AddRootActor(std::make_unique<CityLineActor>(ring[i], ring[(i + 1) % ring.size()],
@@ -249,6 +255,7 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
         << " | blocks " << layout_.blocks.size()
         << " | lots " << layout_.lots.size()
         << " | buildings " << layout_.buildings.size()
+        << " | public spaces " << layout_.publicSpaces.size()
         << " | HQ " << headquarters << " | contracts " << contracts
         << " | clinics " << clinics << " | retail " << retail
         << " | roads " << layout_.roads.size() << " | gateways " << layout_.gateways.size()

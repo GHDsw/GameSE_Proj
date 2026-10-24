@@ -9,7 +9,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kCityLayoutGeneratorVersion = 5;
+constexpr std::uint32_t kCityLayoutGeneratorVersion = 6;
 
 enum class UrbanCenterType : std::uint8_t
 {
@@ -118,6 +118,7 @@ struct CityBlock
 struct CityLot
 {
     std::uint64_t id = 0;
+    std::uint64_t publicSpace = 0; // Reserved whole parcel; no building is placed.
     std::uint64_t block = 0;
     std::uint64_t district = 0;
     std::uint64_t frontageRoad = 0;
@@ -151,6 +152,19 @@ struct CityBuilding
     bool enterable = false; // Future materialization eligibility, not a working door.
 };
 
+enum class PublicSpaceType : std::uint8_t { Park, Plaza };
+struct CityPublicSpace
+{
+    std::uint64_t id = 0;
+    std::uint64_t block = 0;
+    std::uint64_t district = 0;
+    PublicSpaceType type = PublicSpaceType::Park;
+    CityRectangle bounds;
+    std::uint64_t frontageRoad = 0;
+    WorldPosition entrance;
+    WorldPosition roadAccess;
+};
+
 struct CityLayout
 {
     CityAnchor anchor;
@@ -167,6 +181,7 @@ struct CityLayout
     std::vector<CityBlock> blocks;
     std::vector<CityLot> lots;
     std::vector<CityBuilding> buildings;
+    std::vector<CityPublicSpace> publicSpaces;
     bool growthLimited = false;
 };
 

@@ -7,6 +7,7 @@
 #include "../SimpleGame/World/CityStreets.h"
 #include "../SimpleGame/World/CityLots.h"
 #include "../SimpleGame/World/CityBuildings.h"
+#include "../SimpleGame/World/CityPublicSpaces.h"
 
 namespace
 {
@@ -49,7 +50,7 @@ std::uint64_t Fingerprint(const world::CityLayout& layout)
     }
     for (const auto& lot : layout.lots)
     {
-        add(lot.id); add(lot.block); add(lot.district); add(lot.frontageRoad);
+        add(lot.id); add(lot.publicSpace); add(lot.block); add(lot.district); add(lot.frontageRoad);
         add(lot.bounds.minimum.x); add(lot.bounds.minimum.z);
         add(lot.bounds.maximum.x); add(lot.bounds.maximum.z);
         add(lot.entrance.x); add(lot.entrance.z); add(lot.roadAccess.x); add(lot.roadAccess.z);
@@ -62,6 +63,12 @@ std::uint64_t Fingerprint(const world::CityLayout& layout)
         add(b.floors); add(b.residents); add(b.workers); add(b.opensMinute); add(b.closesMinute);
         add(b.entrance.x); add(b.entrance.z); add(b.interiorSeed); add(b.facadeVariant);
         add(b.headquarters); add(b.enterable);
+    }
+    for (const auto& space : layout.publicSpaces)
+    {
+        add(space.id); add(space.block); add(space.district); add(static_cast<std::uint64_t>(space.type));
+        add(space.bounds.minimum.x); add(space.bounds.minimum.z); add(space.bounds.maximum.x); add(space.bounds.maximum.z);
+        add(space.frontageRoad); add(space.entrance.x); add(space.entrance.z); add(space.roadAccess.x); add(space.roadAccess.z);
     }
     for (const auto& gate : layout.gateways) { add(gate.id); add(gate.roadNode); add(gate.transportLink); }
     return hash;
@@ -117,7 +124,8 @@ void TestLayout()
     Check(corporate && government && rich && poor, "city has corporate, civic, rich and poor districts");
     Check(!layout.blocks.empty(), "generated city has bounded road blocks");
     Check(!layout.lots.empty(), "generated city has road-fronting parcels");
-    Check(layout.buildings.size() == layout.lots.size(), "each parcel receives a building");
+    Check(layout.buildings.size() == static_cast<std::size_t>(std::count_if(layout.lots.begin(), layout.lots.end(),
+        [](const world::CityLot& lot) { return lot.publicSpace == 0; })), "each non-public parcel receives a building");
     const auto hash = Fingerprint(layout);
     std::reverse(network.links.begin(), network.links.end());
     world::CityLayout repeated;
@@ -451,6 +459,78 @@ void TestBuildings()
     Check(!world::TryGenerateCityBuildings(sparse, world::kWorldSeed) && Fingerprint(sparse) == sparseHash,
         "invalid verticality is rejected before replacing buildings");
 }
+
+void TestPublicSpaces()
+{
+    auto fallback = StreetFixture(world::DistrictType::ResidentialHigh);
+    fallback.cells.erase(std::remove_if(fallback.cells.begin(), fallback.cells.end(),
+        [](const world::UrbanCell& c) { return c.coordinate.x < 0 || c.coordinate.x > 1
+            || c.coordinate.z < 0 || c.coordinate.z > 1; }), fallback.cells.end());
+    Check(world::TryGenerateCityStreets(fallback, world::kWorldSeed)
+        && fallback.blocks.size() == 1 && world::AuditCityBlocks(fallback).empty(),
+        "small rich district receives a real fallback service block");
+    auto layout = ParcelFixture(false, world::UrbanRoadClass::Local);
+    layout.anchor.type = world::SettlementType::City;
+    layout.districts.front().type = world::DistrictType::ResidentialHigh;
+    layout.districts.front().wealth = 0.9f;
+    auto poor = ParcelFixture(false, world::UrbanRoadClass::Local, 256, { -79000, 50000 });
+    poor.districts.front().id += 10000; poor.districts.front().type = world::DistrictType::ResidentialLow;
+    poor.districts.front().wealth = 0.2f;
+    poor.blocks.front().id += 10000; poor.blocks.front().district = poor.districts.front().id;
+    for (auto& node : poor.roadNodes) node.id += 10000;
+    for (auto& road : poor.roads) { road.id += 10000; road.a += 10000; road.b += 10000; }
+    for (auto& node : poor.blocks.front().boundaryNodes) node += 10000;
+    for (auto& road : poor.blocks.front().frontageRoads) road += 10000;
+    Check(world::TryGenerateCityLots(layout, world::kWorldSeed)
+        && world::TryGenerateCityLots(poor, world::kWorldSeed), "park fixture parcels generate");
+    layout.districts.insert(layout.districts.end(), poor.districts.begin(), poor.districts.end());
+    layout.blocks.insert(layout.blocks.end(), poor.blocks.begin(), poor.blocks.end());
+    layout.roadNodes.insert(layout.roadNodes.end(), poor.roadNodes.begin(), poor.roadNodes.end());
+    layout.roads.insert(layout.roads.end(), poor.roads.begin(), poor.roads.end());
+    layout.lots.insert(layout.lots.end(), poor.lots.begin(), poor.lots.end());
+    Check(world::TryGenerateCityPublicSpaces(layout, world::kWorldSeed)
+        && world::AuditCityPublicSpaces(layout).empty(), "road-facing parks preserve usable service parcels");
+    double richArea = 0.0, poorArea = 0.0;
+    for (const auto& space : layout.publicSpaces)
+    {
+        const double area = world::TransportCoordinateDelta(space.bounds.minimum.x, space.bounds.maximum.x)
+            * world::TransportCoordinateDelta(space.bounds.minimum.z, space.bounds.maximum.z);
+        if (space.district == layout.districts.front().id) richArea += area;
+        else poorArea += area;
+    }
+    Check(richArea > poorArea && poorArea > 0.0, "rich park is substantially larger than poor park");
+    Check(world::TryGenerateCityBuildings(layout, world::kWorldSeed)
+        && world::AuditCityBuildings(layout).empty(), "public reservations preserve headquarters and services");
+    const auto hash = Fingerprint(layout);
+    std::reverse(layout.lots.begin(), layout.lots.end());
+    std::reverse(layout.blocks.begin(), layout.blocks.end());
+    Check(world::TryGenerateCityPublicSpaces(layout, world::kWorldSeed)
+        && world::TryGenerateCityBuildings(layout, world::kWorldSeed), "public reservations can be replanned");
+    std::reverse(layout.lots.begin(), layout.lots.end());
+    std::reverse(layout.blocks.begin(), layout.blocks.end());
+    Check(Fingerprint(layout) == hash, "public-space geometry ignores input order and prior reservations");
+    if (!layout.publicSpaces.empty())
+    {
+        auto broken = layout; broken.publicSpaces.push_back(broken.publicSpaces.front());
+        Check(!world::AuditCityPublicSpaces(broken).empty(), "duplicate public space is detected");
+        broken = layout; ++broken.publicSpaces.front().entrance.x;
+        Check(!world::AuditCityPublicSpaces(broken).empty(), "invalid park access is detected");
+        broken = layout;
+        for (auto& lot : broken.lots) lot.publicSpace = 0;
+        Check(!world::AuditCityPublicSpaces(broken).empty(), "park/building parcel overlap is detected");
+        broken = layout;
+        for (auto& lot : broken.lots) if (lot.publicSpace != 0) { lot.publicSpace = 1; break; }
+        Check(!world::AuditCityPublicSpaces(broken).empty(), "orphan park reservation is detected");
+    }
+    auto scarce = ParcelFixture(false, world::UrbanRoadClass::Local);
+    scarce.districts.front().type = world::DistrictType::ResidentialHigh; scarce.districts.front().wealth = 0.9f;
+    Check(world::TryGenerateCityLots(scarce, world::kWorldSeed), "scarce fixture parcels generate");
+    if (scarce.lots.size() > 2) scarce.lots.resize(2);
+    Check(world::TryGenerateCityPublicSpaces(scarce, world::kWorldSeed)
+        && std::all_of(scarce.lots.begin(), scarce.lots.end(), [](const world::CityLot& lot) { return lot.publicSpace == 0; })
+        && world::AuditCityPublicSpaces(scarce).empty(),
+        "parks do not consume scarce functional-building parcels");
+}
 }
 
 int main()
@@ -460,6 +540,7 @@ int main()
     TestStreetFaces();
     TestParcels();
     TestBuildings();
+    TestPublicSpaces();
     TestRepresentative();
     if (failures == 0) std::cout << "City layout tests passed.\n";
     return failures == 0 ? 0 : 1;

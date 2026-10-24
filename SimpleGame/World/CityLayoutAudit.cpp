@@ -2,6 +2,7 @@
 #include "CityStreets.h"
 #include "CityLots.h"
 #include "CityBuildings.h"
+#include "CityPublicSpaces.h"
 
 #include <algorithm>
 #include <cmath>
@@ -220,6 +221,8 @@ std::vector<std::string> AuditCityLayout(const CityLayout& layout)
     issues.insert(issues.end(), lotIssues.begin(), lotIssues.end());
     const auto buildingIssues = AuditCityBuildings(layout);
     issues.insert(issues.end(), buildingIssues.begin(), buildingIssues.end());
+    const auto spaceIssues = AuditCityPublicSpaces(layout);
+    issues.insert(issues.end(), spaceIssues.begin(), spaceIssues.end());
     return issues;
 }
 }

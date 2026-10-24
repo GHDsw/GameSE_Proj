@@ -25,10 +25,11 @@ try {
         'SimpleGame\World\CityStreets.cpp' `
         'SimpleGame\World\CityLots.cpp' `
         'SimpleGame\World\CityBuildings.cpp' `
+        'SimpleGame\World\CityPublicSpaces.cpp' `
         "/Fo$outputRoot\" "/Fe$outputRoot\CityLayoutTests.exe"
     if ($LASTEXITCODE -ne 0) { throw "City layout test build failed: $LASTEXITCODE" }
     & (Join-Path $outputRoot 'CityLayoutTests.exe')
     if ($LASTEXITCODE -ne 0) { throw "City layout tests failed: $LASTEXITCODE" }
-    Write-Host "Phase 5 city-layout and building tests passed ($Configuration)."
+    Write-Host "Phase 5 city-layout, building and public-space tests passed ($Configuration)."
 }
 finally { Pop-Location }

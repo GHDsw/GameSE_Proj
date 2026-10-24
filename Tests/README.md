@@ -236,6 +236,13 @@ missing/duplicate/out-of-lot buildings, invalid doors/hours, tallest-headquarter
 and feasible contract-office requirements. A sparse fixture permits fewer uses.
 Building metadata is fingerprinted. The building Actor is not part of CPU tests;
 application compilation and visual checks remain the user's responsibility.
+Version 6 adds a fallback one-cell service loop for otherwise unserved rich/poor
+districts with a complete 2x2 land patch. Public spaces reserve overlapping parcels
+before buildings, protecting feasible service-land counts. Large rich parks,
+small poor parks and civic plazas have explicit road access. Tests cover fallback
+geometry, park size differences, retained service capacity, repeated/reordered
+reservations, overlap, access and orphan reservation mutations. Public spaces and
+parcel reservation IDs are fingerprinted. Park/plaza Actors are not CPU-tested.
 
 ```powershell
 .\Tests\VerifyPhase5.ps1 -Configuration Debug

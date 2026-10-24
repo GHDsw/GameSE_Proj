@@ -91,6 +91,7 @@ bool TryGenerateCityBuildings(CityLayout& layout, std::uint64_t seed)
     std::set<std::uint64_t> lotIds;
     for (const auto& lot : layout.lots)
     {
+        if (lot.publicSpace != 0) continue;
         if (lot.id == 0 || !lotIds.insert(lot.id).second || !districts.count(lot.district) || Area(lot.bounds) <= 0.0
             || TransportCoordinateDelta(lot.bounds.minimum.x, lot.bounds.maximum.x) < 12.0
             || TransportCoordinateDelta(lot.bounds.minimum.z, lot.bounds.maximum.z) < 12.0) return false;
@@ -151,7 +152,7 @@ std::vector<std::string> AuditCityBuildings(const CityLayout& layout)
     std::vector<std::string> issues;
     std::map<std::uint64_t, const CityLot*> lots;
     std::map<std::uint64_t, DistrictType> districts;
-    for (const auto& lot : layout.lots) lots.emplace(lot.id, &lot);
+    for (const auto& lot : layout.lots) if (lot.publicSpace == 0) lots.emplace(lot.id, &lot);
     for (const auto& district : layout.districts) districts.emplace(district.id, district.type);
     std::set<std::uint64_t> ids, occupied;
     int headquarters = 0, tallest = 0, hqFloors = 0;
@@ -189,7 +190,7 @@ std::vector<std::string> AuditCityBuildings(const CityLayout& layout)
     int richLots = 0, poorLots = 0, contracts = 0;
     bool richClinic = false, poorClinic = false, richRetail = false, poorRetail = false;
     for (const auto& lot : layout.lots)
-        if (districts.count(lot.district))
+        if (lot.publicSpace == 0 && districts.count(lot.district))
         { richLots += Rich(districts.at(lot.district)); poorLots += Poor(districts.at(lot.district)); }
     for (const auto& b : layout.buildings)
         if (districts.count(b.district))
@@ -203,7 +204,7 @@ std::vector<std::string> AuditCityBuildings(const CityLayout& layout)
     const bool needsHq = layout.anchor.type >= SettlementType::City && richLots > 0;
     if (needsHq && headquarters != 1) issues.push_back("Missing headquarters on available rich land.");
     if (richLots >= (needsHq ? 3 : 2) && poorLots >= 2
-        && layout.lots.size() >= static_cast<std::size_t>(needsHq ? 8 : 7)
+        && lots.size() >= static_cast<std::size_t>(needsHq ? 8 : 7)
         && (contracts < 3 || !richClinic || !poorClinic || !richRetail || !poorRetail))
         issues.push_back("Missing feasible rich/poor services or three contract offices.");
     return issues;

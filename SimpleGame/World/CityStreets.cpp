@@ -260,6 +260,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
     };
     for (const auto& district : layout.districts)
         connectToRoot({ static_cast<int>(district.seedCell.x), static_cast<int>(district.seedCell.z) });
+    std::set<std::uint64_t> loopDistricts;
     for (const auto& entry : index.cells)
     {
         const auto& district = *districts.at(entry.second->district);
@@ -278,6 +279,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
                     && found->second->district == district.id;
             }
         if (!fits) continue;
+        loopDistricts.insert(district.id);
         const auto roadClass = district.type == DistrictType::Slum
             ? UrbanRoadClass::Alley : UrbanRoadClass::Local;
         for (int step = 0; step < span; ++step)
@@ -289,6 +291,38 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
         }
         connectToRoot(entry.first);
     }
+    // A coarse 2-cell residential/corporate grid can miss a small district
+    // entirely. Reserve one real 1-cell loop if a complete 2x2 land patch fits.
+    for (const auto& district : layout.districts)
+    {
+        const bool serviceDistrict = district.type == DistrictType::Corporate
+            || district.type == DistrictType::ResidentialHigh || district.type == DistrictType::ResidentialLow
+            || district.type == DistrictType::Slum;
+        if (!serviceDistrict || loopDistricts.count(district.id)) continue;
+        bool found = false;
+        Key selected;
+        double best = 1.0e30;
+        for (const auto& entry : index.cells)
+        {
+            const int x = entry.first.first, z = entry.first.second;
+            bool fits = true;
+            for (int dz = 0; dz <= 1; ++dz)
+                for (int dx = 0; dx <= 1; ++dx)
+                {
+                    const auto cell = index.cells.find({ x + dx, z + dz });
+                    fits &= cell != index.cells.end() && cell->second->district == district.id;
+                }
+            const double distance = std::abs(x - district.seedCell.x) + std::abs(z - district.seedCell.z);
+            if (fits && distance < best) { best = distance; selected = entry.first; found = true; }
+        }
+        if (!found) continue; // Never cross water or steal another district's land.
+        const int x = selected.first, z = selected.second;
+        connect({ x, z }, { x + 1, z }, UrbanRoadClass::Local);
+        connect({ x + 1, z }, { x + 1, z + 1 }, UrbanRoadClass::Local);
+        connect({ x + 1, z + 1 }, { x, z + 1 }, UrbanRoadClass::Local);
+        connect({ x, z + 1 }, { x, z }, UrbanRoadClass::Local);
+        connectToRoot(selected);
+    }
     std::sort(layout.roadNodes.begin(), layout.roadNodes.end(),
         [](const UrbanRoadNode& a, const UrbanRoadNode& b) { return a.id < b.id; });
     std::sort(layout.roads.begin(), layout.roads.end(),
@@ -297,6 +331,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
     layout.blocks.clear();
     layout.lots.clear(); // Invalidate downstream data when streets are rebuilt.
     layout.buildings.clear();
+    layout.publicSpaces.clear();
     for (const auto& face : ExtractFaces(index))
     {
         CityBlock block;

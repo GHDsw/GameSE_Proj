@@ -22,6 +22,8 @@ std::vector<std::string> AuditCityLayout(const CityLayout& layout)
     for (const auto& cell : layout.cells)
     {
         WorldPosition expected;
+        if (!std::isfinite(cell.hazard) || cell.hazard < 0.0f || cell.hazard > 1.0f)
+            issues.push_back("Invalid cell hazard.");
         if (!cells.emplace(Key{ cell.coordinate.x, cell.coordinate.z }, cell.position).second
             || !cellIds.insert(cell.id).second) issues.push_back("Duplicate city cell.");
         if (cell.coordinate.x < -48 || cell.coordinate.x > 48
@@ -148,6 +150,66 @@ std::vector<std::string> AuditCityLayout(const CityLayout& layout)
         if (!gatewayIds.insert(gateway.id).second || !nodes.count(gateway.roadNode)
             || key(nodes.at(gateway.roadNode)) != key(gateway.position)
             || !reachable.count(gateway.roadNode)) issues.push_back("Invalid or unreachable city gateway.");
+    }
+    std::map<std::uint64_t, const UrbanDistrict*> districts;
+    std::map<std::uint64_t, std::set<Key>> districtCells;
+    for (const auto& district : layout.districts)
+    {
+        if (district.id == 0 || !districts.emplace(district.id, &district).second
+            || district.type > DistrictType::Government)
+            issues.push_back("Invalid or duplicate district.");
+        const float values[] = { district.density, district.wealth, district.crime,
+            district.pollution, district.pedestrianDemand, district.vehicleDemand };
+        for (const float value : values)
+            if (!std::isfinite(value) || value < 0.0f || value > 1.0f)
+                issues.push_back("Invalid district profile.");
+        if (district.type == DistrictType::Corporate && district.wealth < 0.75f)
+            issues.push_back("Corporate district must be wealthy.");
+        if (district.center != 0 && !centerIds.count(district.center))
+            issues.push_back("District references an unknown center.");
+    }
+    for (const auto& cell : layout.cells)
+    {
+        if (!districts.count(cell.district)) issues.push_back("Unassigned or unknown cell district.");
+        districtCells[cell.district].emplace(cell.coordinate.x, cell.coordinate.z);
+    }
+    for (const auto& district : layout.districts)
+    {
+        const auto& owned = districtCells[district.id];
+        const Key seed = { district.seedCell.x, district.seedCell.z };
+        std::set<Key> connected;
+        std::queue<Key> queue;
+        if (owned.count(seed)) { connected.insert(seed); queue.push(seed); }
+        while (!queue.empty())
+        {
+            const auto current = queue.front(); queue.pop();
+            for (const auto& d : directions)
+            {
+                const Key next = { current.first + d[0], current.second + d[1] };
+                if (owned.count(next) && connected.insert(next).second) queue.push(next);
+            }
+        }
+        if (owned.empty() || district.cellCount != owned.size() || connected.size() != owned.size())
+            issues.push_back("Empty, disconnected district or incorrect cell count/seed.");
+        if (district.center != 0)
+            for (const auto& center : layout.centers)
+                if (center.id == district.center)
+                {
+                    if (Key{ center.cell.x, center.cell.z } != seed)
+                        issues.push_back("District seed does not match its center.");
+                    const DistrictType expected[] = { DistrictType::Downtown, DistrictType::Logistics,
+                        DistrictType::Corporate, DistrictType::Industrial, DistrictType::Commercial,
+                        DistrictType::Entertainment };
+                    const auto type = static_cast<std::size_t>(center.type);
+                    if (type >= sizeof(expected) / sizeof(expected[0]) || district.type != expected[type])
+                        issues.push_back("District use does not match its center.");
+                }
+    }
+    for (const auto& center : layout.centers)
+    {
+        int owners = 0;
+        for (const auto& district : layout.districts) owners += district.center == center.id;
+        if (owners != 1) issues.push_back("Center must own exactly one district.");
     }
     return issues;
 }

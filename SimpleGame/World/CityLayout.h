@@ -9,7 +9,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kCityLayoutGeneratorVersion = 1;
+constexpr std::uint32_t kCityLayoutGeneratorVersion = 2;
 
 enum class UrbanCenterType : std::uint8_t
 {
@@ -19,11 +19,13 @@ enum class UrbanCenterType : std::uint8_t
 struct UrbanCell
 {
     std::uint64_t id = 0;
+    std::uint64_t district = 0;
     GridCoordinate coordinate; // City-local cell, not a world Chunk address.
     WorldPosition position;
     float growthScore = 0.0f;
     float flatness = 0.0f;
     float transportAccess = 0.0f;
+    float hazard = 0.0f;
 };
 
 struct UrbanCenter
@@ -32,6 +34,27 @@ struct UrbanCenter
     UrbanCenterType type = UrbanCenterType::Downtown;
     WorldPosition position;
     GridCoordinate cell;
+};
+
+enum class DistrictType : std::uint8_t
+{
+    Downtown, Commercial, ResidentialHigh, ResidentialLow, Industrial,
+    Corporate, Slum, Entertainment, Logistics, Government
+};
+
+struct UrbanDistrict
+{
+    std::uint64_t id = 0;
+    DistrictType type = DistrictType::Downtown;
+    GridCoordinate seedCell;
+    std::uint64_t center = 0; // Optional parent center; neighborhoods have none.
+    std::uint32_t cellCount = 0;
+    float density = 0.0f;
+    float wealth = 0.0f;
+    float crime = 0.0f;
+    float pollution = 0.0f;
+    float pedestrianDemand = 0.0f;
+    float vehicleDemand = 0.0f;
 };
 
 struct UrbanRoadNode
@@ -69,6 +92,7 @@ struct CityLayout
     // opposite winding; no circular/convex approximation replaces the mask.
     std::vector<std::vector<WorldPosition>> boundary;
     std::vector<UrbanCenter> centers;
+    std::vector<UrbanDistrict> districts;
     std::vector<UrbanRoadNode> roadNodes;
     std::vector<UrbanRoadEdge> roads;
     std::vector<CityGateway> gateways;

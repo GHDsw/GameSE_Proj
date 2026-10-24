@@ -22,6 +22,179 @@ double SegmentDistance(double x, double z, double ax, double az, double bx, doub
         ? (std::max)(0.0, (std::min)(1.0, ((x - ax) * dx + (z - az) * dz) / square)) : 0.0;
     return std::hypot(x - ax - t * dx, z - az - t * dz);
 }
+
+// Connected seeded growth, not an unconstrained geometric Voronoi diagram.
+// A cell is claimed only through an already owned neighbor. Water/holes are
+// absent from the mask, so no district can jump across them.
+void GenerateDistricts(CityLayout& layout, std::uint64_t seed)
+{
+    std::map<CellKey, std::size_t> indices;
+    for (std::size_t i = 0; i < layout.cells.size(); ++i)
+        indices.emplace(CellKey{ static_cast<int>(layout.cells[i].coordinate.x),
+            static_cast<int>(layout.cells[i].coordinate.z) }, i);
+    const auto distance = [](GridCoordinate a, GridCoordinate b)
+    { return std::hypot(static_cast<double>(a.x - b.x), static_cast<double>(a.z - b.z)); };
+    std::set<CellKey> seeds;
+    const auto add = [&](DistrictType type, GridCoordinate cell, std::uint64_t center)
+    {
+        UrbanDistrict district;
+        district.id = StableId(Mix64(seed ^ layout.anchor.id), SeedCategory::CityLayout,
+            cell, 60 + static_cast<int>(type), kCityLayoutGeneratorVersion);
+        district.type = type; district.seedCell = cell; district.center = center;
+        const auto& profile = layout.anchor.profile;
+        district.density = std::clamp(profile.density, 0.0f, 1.0f);
+        district.wealth = std::clamp(profile.wealth, 0.0f, 1.0f);
+        district.crime = std::clamp(profile.crime, 0.0f, 1.0f);
+        district.pollution = std::clamp(profile.pollution, 0.0f, 1.0f);
+        district.pedestrianDemand = 0.5f; district.vehicleDemand = 0.5f;
+        switch (type)
+        {
+        case DistrictType::Corporate:
+            district.wealth = 0.85f + 0.15f * district.wealth;
+            district.density = 0.9f; district.crime *= 0.2f;
+            district.pollution *= 0.3f; district.vehicleDemand = 0.8f; break;
+        case DistrictType::ResidentialHigh:
+            district.wealth = 0.75f + 0.25f * district.wealth;
+            district.density = 0.55f; district.crime *= 0.3f;
+            district.pollution *= 0.25f; break;
+        case DistrictType::ResidentialLow:
+            district.wealth *= 0.4f; district.density = 0.75f;
+            district.crime = 0.35f + 0.5f * district.crime; break;
+        case DistrictType::Slum:
+            district.wealth *= 0.15f; district.density = 0.9f;
+            district.crime = 0.65f + 0.35f * district.crime;
+            district.pollution = 0.5f + 0.5f * district.pollution; break;
+        case DistrictType::Industrial:
+        case DistrictType::Logistics:
+            district.density = 0.35f; district.pollution = 0.65f + 0.35f * district.pollution;
+            district.pedestrianDemand = 0.2f; district.vehicleDemand = 0.95f; break;
+        case DistrictType::Government:
+            district.wealth = 0.55f; district.crime *= 0.4f;
+            district.pedestrianDemand = 0.7f; break;
+        default:
+            district.density = 0.85f; district.pedestrianDemand = 0.9f;
+            district.vehicleDemand = 0.7f; break;
+        }
+        seeds.emplace(static_cast<int>(cell.x), static_cast<int>(cell.z));
+        layout.districts.push_back(district);
+    };
+    for (const auto& center : layout.centers)
+    {
+        DistrictType type = DistrictType::Downtown;
+        switch (center.type)
+        {
+        case UrbanCenterType::TransitHub: type = DistrictType::Logistics; break;
+        case UrbanCenterType::CorporateCenter: type = DistrictType::Corporate; break;
+        case UrbanCenterType::IndustrialCenter: type = DistrictType::Industrial; break;
+        case UrbanCenterType::CommercialCenter: type = DistrictType::Commercial; break;
+        case UrbanCenterType::OldTown: type = DistrictType::Entertainment; break;
+        default: break;
+        }
+        add(type, center.cell, center.id);
+    }
+    GridCoordinate rich = {}, poor = {};
+    for (const auto& center : layout.centers)
+        if (center.type == UrbanCenterType::CorporateCenter) rich = center.cell;
+    const DistrictType neighborhoods[] = { DistrictType::ResidentialHigh,
+        DistrictType::ResidentialLow, DistrictType::Slum, DistrictType::Government };
+    for (const auto type : neighborhoods)
+    {
+        double best = -1.0e30;
+        const UrbanCell* selected = nullptr;
+        for (const auto& cell : layout.cells)
+        {
+            const CellKey key = { static_cast<int>(cell.coordinate.x), static_cast<int>(cell.coordinate.z) };
+            if (seeds.count(key)) continue;
+            double separation = 1.0e30;
+            for (const auto& district : layout.districts)
+                separation = (std::min)(separation, distance(cell.coordinate, district.seedCell));
+            if (separation < 2.0) continue;
+            double score = 0.12 * (std::min)(separation, 8.0);
+            if (type == DistrictType::ResidentialHigh)
+                score += cell.flatness + cell.transportAccess - cell.hazard
+                    - 0.15 * distance(cell.coordinate, rich);
+            else if (type == DistrictType::Government)
+                score += cell.transportAccess - 0.3 * std::hypot(
+                    cell.coordinate.x - (rich.x + poor.x) * 0.5,
+                    cell.coordinate.z - (rich.z + poor.z) * 0.5);
+            else
+                score += 0.12 * distance(cell.coordinate, rich)
+                    + 0.04 * distance(cell.coordinate, {}) - cell.transportAccess + cell.hazard;
+            if (score > best) { best = score; selected = &cell; }
+        }
+        // A tiny or terrain-limited settlement need not contain every type.
+        if (!selected) continue;
+        add(type, selected->coordinate, 0);
+        if (type == DistrictType::ResidentialHigh) rich = selected->coordinate;
+        if (type == DistrictType::ResidentialLow) poor = selected->coordinate;
+    }
+    std::sort(layout.districts.begin(), layout.districts.end(),
+        [](const UrbanDistrict& a, const UrbanDistrict& b) { return a.id < b.id; });
+    // Road corridors influence growth costs, without changing the Phase 4
+    // routes or treating the unfinished arterial tree as a closed city block.
+    std::map<std::uint64_t, WorldPosition> nodes;
+    for (const auto& node : layout.roadNodes) nodes.emplace(node.id, node.position);
+    std::vector<double> access(layout.cells.size(), 0.0);
+    for (std::size_t i = 0; i < layout.cells.size(); ++i)
+    {
+        double nearest = 100.0;
+        const auto& cell = layout.cells[i];
+        for (const auto& road : layout.roads)
+        {
+            const auto a = nodes.at(road.a), b = nodes.at(road.b);
+            nearest = (std::min)(nearest, SegmentDistance(0.0, 0.0,
+                TransportCoordinateDelta(cell.position.x, a.x) / layout.cellMeters,
+                TransportCoordinateDelta(cell.position.z, a.z) / layout.cellMeters,
+                TransportCoordinateDelta(cell.position.x, b.x) / layout.cellMeters,
+                TransportCoordinateDelta(cell.position.z, b.z) / layout.cellMeters));
+        }
+        access[i] = 1.0 / (1.0 + nearest);
+    }
+    using Claim = std::tuple<double, std::uint64_t, std::size_t, std::size_t>;
+    std::priority_queue<Claim, std::vector<Claim>, std::greater<Claim>> frontier;
+    const auto expand = [&](std::size_t index, std::size_t owner, double cost)
+    {
+        const auto& cell = layout.cells[index];
+        const auto type = layout.districts[owner].type;
+        for (const auto& d : kDirections)
+        {
+            const auto found = indices.find({ static_cast<int>(cell.coordinate.x) + d[0],
+                static_cast<int>(cell.coordinate.z) + d[1] });
+            if (found == indices.end() || layout.cells[found->second].district != 0) continue;
+            const auto next = found->second;
+            const auto& neighbor = layout.cells[next];
+            double step = 1.0 + 0.6 * (1.0 - neighbor.flatness)
+                + 0.8 * std::fabs(access[index] - access[next]);
+            if (type == DistrictType::Corporate || type == DistrictType::ResidentialHigh
+                || type == DistrictType::Government)
+                step += 0.7 * (1.0 - neighbor.flatness) + 0.4 * (1.0 - access[next])
+                    + 1.5 * neighbor.hazard;
+            if (type == DistrictType::Industrial || type == DistrictType::Logistics)
+                step += 0.9 * (1.0 - access[next]);
+            if (type == DistrictType::Slum)
+                step += 0.7 * access[next] + 0.4 * (1.0 - neighbor.hazard);
+            frontier.push({ cost + step, layout.districts[owner].id, next, owner });
+        }
+    };
+    // Reserve every seed before expansion so centers cannot swallow each other.
+    for (const auto& district : layout.districts)
+        layout.cells[indices.at({ static_cast<int>(district.seedCell.x),
+            static_cast<int>(district.seedCell.z) })].district = district.id;
+    for (std::size_t i = 0; i < layout.districts.size(); ++i)
+        expand(indices.at({ static_cast<int>(layout.districts[i].seedCell.x),
+            static_cast<int>(layout.districts[i].seedCell.z) }), i, 0.0);
+    while (!frontier.empty())
+    {
+        const auto claim = frontier.top(); frontier.pop();
+        const auto index = std::get<2>(claim), owner = std::get<3>(claim);
+        if (layout.cells[index].district != 0) continue;
+        layout.cells[index].district = layout.districts[owner].id;
+        expand(index, owner, std::get<0>(claim));
+    }
+    std::map<std::uint64_t, std::uint32_t> counts;
+    for (const auto& cell : layout.cells) ++counts[cell.district];
+    for (auto& district : layout.districts) district.cellCount = counts[district.id];
+}
 }
 
 bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
@@ -36,6 +209,10 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
         || !std::isfinite(p.maximumSlope) || p.maximumSlope <= 0.0f
         || city.type > SettlementType::MegaCity)
         return false;
+    const float profileValues[] = { city.profile.density, city.profile.wealth,
+        city.profile.crime, city.profile.pollution, city.profile.industrialization };
+    for (const float value : profileValues)
+        if (!std::isfinite(value) || value < 0.0f || value > 1.0f) return false;
     CityLayout layout;
     layout.anchor = city;
     layout.cellMeters = p.cellMeters;
@@ -115,6 +292,7 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
         cell.id = id(cell.coordinate, 1);
         cell.position = center;
         cell.flatness = 1.0f - slope / p.maximumSlope;
+        cell.hazard = std::clamp(sample.hazard, 0.0f, 1.0f);
         cell.transportAccess = static_cast<float>(1.0 / (1.0 + distance / (3.0 * p.cellMeters)));
         const float noise = static_cast<float>(Mix64(cell.id) % 10000) / 10000.0f;
         cell.growthScore = 0.35f * cell.flatness + 0.15f * sample.waterProximity
@@ -325,6 +503,7 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
         [](const UrbanRoadNode& a, const UrbanRoadNode& b) { return a.id < b.id; });
     std::sort(layout.roads.begin(), layout.roads.end(),
         [](const UrbanRoadEdge& a, const UrbanRoadEdge& b) { return a.id < b.id; });
+    GenerateDistricts(layout, seed_);
     output = std::move(layout);
     return true;
 }

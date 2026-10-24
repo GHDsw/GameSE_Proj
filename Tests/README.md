@@ -207,12 +207,15 @@ City candidate probes occupy at most 8,192 fixed slots (one MiB of payload).
 The other bounds remain 1,024 city regions, 32 plans, and 128 detailed routes.
 See `Doc/PHASE4_STATUS.md` for completion evidence and the Phase 5 handoff.
 
-## Phase 5 initial city layout (not yet executed)
+## Phase 5 city layout and districts (not yet executed)
 
 `CityLayoutTests.cpp` covers connected terrain-based growth, ring/footprint area,
 coastal exclusion, center/gateway reachability, incoming-link order, concurrent
 generation, mutation detection, failure preservation, and world-edge failure.
-This initial milestone does not generate districts, blocks, lots or buildings.
+Version 2 adds connected district growth, full-mask assignment, district profiles,
+center-role matching, all settlement grades, terrain-limited district counts,
+and malformed district/profile detection. Fingerprints include district data.
+It does not generate secondary roads, blocks, lots or buildings yet.
 
 ```powershell
 .\Tests\VerifyPhase5.ps1 -Configuration Debug

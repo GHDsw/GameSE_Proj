@@ -15,7 +15,16 @@ std::uint64_t Fingerprint(const world::CityLayout& layout)
 {
     std::uint64_t hash = layout.anchor.id;
     const auto add = [&hash](std::uint64_t value) { hash = world::Mix64(hash ^ value); };
-    for (const auto& cell : layout.cells) { add(cell.id); add(cell.position.x); add(cell.position.z); }
+    for (const auto& cell : layout.cells)
+    { add(cell.id); add(cell.position.x); add(cell.position.z); add(cell.district); }
+    for (const auto& district : layout.districts)
+    {
+        add(district.id); add(static_cast<std::uint64_t>(district.type));
+        add(district.seedCell.x); add(district.seedCell.z); add(district.center); add(district.cellCount);
+        for (const float value : { district.density, district.wealth, district.crime,
+            district.pollution, district.pedestrianDemand, district.vehicleDemand })
+            add(static_cast<std::uint64_t>(value * 1000000.0f));
+    }
     for (const auto& ring : layout.boundary)
     { add(ring.size()); for (const auto point : ring) { add(point.x); add(point.z); } }
     for (const auto& center : layout.centers)
@@ -53,12 +62,27 @@ void TestLayout()
     };
     const world::CityLayoutGenerator generator(terrain);
     world::CityLayout layout;
-    Check(generator.TryGenerate(city, network, layout), "city layout generates");
+    const bool generated = generator.TryGenerate(city, network, layout);
+    Check(generated, "city layout generates");
+    if (!generated) return;
     Check(world::AuditCityLayout(layout).empty(), "boundary, graph and centers are valid");
     Check(layout.gateways.size() == 2 && layout.centers.size() == 4,
         "major centers and both oriented transport gateways exist");
     for (const auto& cell : layout.cells)
         Check(!terrain(cell.position).ocean, "city growth excludes water");
+    Check(layout.districts.size() > layout.centers.size(), "neighborhoods supplement urban centers");
+    std::uint32_t districtCells = 0;
+    bool corporate = false, government = false, rich = false, poor = false;
+    for (const auto& district : layout.districts)
+    {
+        districtCells += district.cellCount;
+        corporate |= district.type == world::DistrictType::Corporate && district.wealth >= 0.75f;
+        government |= district.type == world::DistrictType::Government;
+        rich |= district.type == world::DistrictType::ResidentialHigh && district.wealth >= 0.75f;
+        poor |= district.type == world::DistrictType::ResidentialLow && district.wealth <= 0.4f;
+    }
+    Check(districtCells == layout.cells.size(), "districts partition the whole city");
+    Check(corporate && government && rich && poor, "city has corporate, civic, rich and poor districts");
     const auto hash = Fingerprint(layout);
     std::reverse(network.links.begin(), network.links.end());
     world::CityLayout repeated;
@@ -75,6 +99,16 @@ void TestLayout()
     Check(!world::AuditCityLayout(broken).empty(), "unreachable centers and gateways are detected");
     broken = layout; broken.cells.push_back(broken.cells.front());
     Check(!world::AuditCityLayout(broken).empty(), "duplicate city cells are detected");
+    broken = layout; broken.cells.front().district = 0;
+    Check(!world::AuditCityLayout(broken).empty(), "unassigned district cell is detected");
+    broken = layout; ++broken.districts.front().cellCount;
+    Check(!world::AuditCityLayout(broken).empty(), "incorrect district size is detected");
+    broken = layout; broken.districts.front().seedCell = { 48, 48 };
+    Check(!world::AuditCityLayout(broken).empty(), "exterior district seed is detected");
+    broken = layout; broken.districts.push_back(broken.districts.front());
+    Check(!world::AuditCityLayout(broken).empty(), "duplicate district is detected");
+    broken = layout; broken.districts.front().wealth = std::numeric_limits<float>::quiet_NaN();
+    Check(!world::AuditCityLayout(broken).empty(), "non-finite district profile is detected");
     const world::CityLayoutGenerator ocean([](world::WorldPosition)
         { world::TerrainSample s; s.ocean = true; return s; });
     Check(!ocean.TryGenerate(city, network, repeated) && Fingerprint(repeated) == hash,
@@ -116,11 +150,40 @@ void TestRepresentative()
     Check(issues.empty(), "actual representative passes footprint and road audits");
     for (const auto& issue : issues) std::cerr << issue << '\n';
 }
+
+void TestSettlementScales()
+{
+    world::CityAnchor city;
+    city.id = 501;
+    const world::CityLayoutGenerator generator([](world::WorldPosition)
+        { return world::TerrainSample{}; });
+    for (int grade = 0; grade <= static_cast<int>(world::SettlementType::MegaCity); ++grade)
+    {
+        city.type = static_cast<world::SettlementType>(grade);
+        world::CityLayout layout;
+        Check(generator.TryGenerate(city, {}, layout) && world::AuditCityLayout(layout).empty(),
+            "each settlement grade has a complete connected district partition");
+    }
+    const world::CityLayoutGenerator island([](world::WorldPosition p)
+    {
+        world::TerrainSample sample;
+        sample.ocean = p.x < -256 || p.x > 256 || p.z < -256 || p.z > 256;
+        return sample;
+    });
+    world::CityLayout small;
+    Check(island.TryGenerate(city, {}, small) && small.growthLimited
+        && world::AuditCityLayout(small).empty(), "terrain-limited city permits fewer district types");
+    const auto hash = Fingerprint(small);
+    city.profile.wealth = std::numeric_limits<float>::quiet_NaN();
+    Check(!generator.TryGenerate(city, {}, small) && Fingerprint(small) == hash,
+        "non-finite city profile fails without replacing the prior layout");
+}
 }
 
 int main()
 {
     TestLayout();
+    TestSettlementScales();
     TestRepresentative();
     if (failures == 0) std::cout << "City layout tests passed.\n";
     return failures == 0 ? 0 : 1;

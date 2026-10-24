@@ -23,9 +23,8 @@ bool Project(const FloatingOrigin& origin, WorldPosition position, WorldPosition
 class GroundCellActor final : public Actor
 {
 public:
-    GroundCellActor(const UrbanCell& cell, std::int64_t meters)
-        : Actor(cell.position, static_cast<float>(meters),
-            { 0.11f + cell.flatness * 0.05f, 0.14f, 0.19f, 1.0f }) {}
+    GroundCellActor(const UrbanCell& cell, std::int64_t meters, ActorColor color)
+        : Actor(cell.position, static_cast<float>(meters), color) {}
     void Render(Renderer& renderer, const FloatingOrigin& origin, WorldPosition camera,
         float scale, int viewport) const override
     {
@@ -80,6 +79,25 @@ ActorColor CenterColor(UrbanCenterType type)
     default: return { 0.85f, 0.55f, 0.6f, 1.0f };
     }
 }
+
+ActorColor DistrictColor(const UrbanDistrict& district)
+{
+    ActorColor color = { 0.35f, 0.32f, 0.18f, 1.0f };
+    switch (district.type)
+    {
+    case DistrictType::Commercial: color = { 0.12f, 0.35f, 0.5f, 1.0f }; break;
+    case DistrictType::ResidentialHigh: color = { 0.35f, 0.55f, 0.4f, 1.0f }; break;
+    case DistrictType::ResidentialLow: color = { 0.3f, 0.28f, 0.22f, 1.0f }; break;
+    case DistrictType::Industrial: color = { 0.32f, 0.38f, 0.12f, 1.0f }; break;
+    case DistrictType::Corporate: color = { 0.4f, 0.23f, 0.58f, 1.0f }; break;
+    case DistrictType::Slum: color = { 0.24f, 0.16f, 0.17f, 1.0f }; break;
+    case DistrictType::Entertainment: color = { 0.5f, 0.18f, 0.38f, 1.0f }; break;
+    case DistrictType::Logistics: color = { 0.44f, 0.28f, 0.12f, 1.0f }; break;
+    case DistrictType::Government: color = { 0.27f, 0.4f, 0.5f, 1.0f }; break;
+    default: break;
+    }
+    return color;
+}
 }
 
 void CityPrototypeView::Request(const TerrainGenerator& terrain, const CityGenerator& cities,
@@ -132,8 +150,12 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     if (!result.success) { std::cerr << "City prototype generation failed.\n"; return false; }
     scene_.Clear();
     layout_ = std::move(result.layout);
+    std::map<std::uint64_t, ActorColor> districtColors;
+    for (const auto& district : layout_.districts)
+        districtColors.emplace(district.id, DistrictColor(district));
     for (const auto& cell : layout_.cells)
-        scene_.AddRootActor(std::make_unique<GroundCellActor>(cell, layout_.cellMeters));
+        scene_.AddRootActor(std::make_unique<GroundCellActor>(cell, layout_.cellMeters,
+            districtColors.at(cell.district)));
     for (const auto& ring : layout_.boundary)
         for (std::size_t i = 0; i < ring.size(); ++i)
             scene_.AddRootActor(std::make_unique<CityLineActor>(ring[i], ring[(i + 1) % ring.size()],
@@ -149,6 +171,7 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     arrival = layout_.anchor.position;
     std::cout << "Phase5 city " << layout_.anchor.id << " | cells " << layout_.cells.size()
         << " | rings " << layout_.boundary.size() << " | centers " << layout_.centers.size()
+        << " | districts " << layout_.districts.size()
         << " | roads " << layout_.roads.size() << " | gateways " << layout_.gateways.size()
         << " | growth limited " << layout_.growthLimited << '\n';
     return true;

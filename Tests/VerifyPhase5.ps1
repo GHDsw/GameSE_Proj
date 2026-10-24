@@ -26,6 +26,6 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "City layout test build failed: $LASTEXITCODE" }
     & (Join-Path $outputRoot 'CityLayoutTests.exe')
     if ($LASTEXITCODE -ne 0) { throw "City layout tests failed: $LASTEXITCODE" }
-    Write-Host "Phase 5 initial-layout tests passed ($Configuration)."
+    Write-Host "Phase 5 city-layout and district tests passed ($Configuration)."
 }
 finally { Pop-Location }

@@ -287,7 +287,7 @@ void UpdateDebugTitle()
     if (gCityPrototype.IsLoading())
         title << L"도시 구조 준비 중 | ";
     else if (gCityPrototype.HasLayout())
-        title << L"도시 구조 초기안 | ";
+        title << L"도시 진단 관찰 " << gCityPrototype.DiagnosticObservationCount() << L"건 | ";
     if (gPixelsPerMeter <= 0.12f && gTransportView.AuditRevision() != 0)
     {
         const world::TransportAuditReport& audit = gTransportView.LastAudit();
@@ -568,6 +568,11 @@ void SpecialKeyInput(int key, int, int)
 {
     if (!gPlayer)
         return;
+    if (key == GLUT_KEY_F2)
+    {
+        gCityPrototype.WriteDiagnostics();
+        return;
+    }
     if (key == GLUT_KEY_PAGE_UP)
     {
         gMovement = {};

@@ -16,14 +16,18 @@ public:
     bool Update(WorldPosition& arrival);
     bool IsLoading() const { return pending_.valid(); }
     bool HasLayout() const { return ready_; }
+    std::size_t DiagnosticObservationCount() const { return observations_; }
+    void WriteDiagnostics() const;
     void Render(Renderer& renderer, const FloatingOrigin& origin, WorldPosition camera,
         float pixelsPerMeter, int viewportSize) const;
 
 private:
-    struct Result { bool success = false; CityLayout layout; };
+    struct Result { bool success = false; CityLayout layout; std::string report; std::size_t observations = 0; };
     std::future<Result> pending_;
     SceneGraph scene_;
     CityLayout layout_;
     bool ready_ = false;
+    std::string lastReport_;
+    std::size_t observations_ = 0;
 };
 }

@@ -243,6 +243,13 @@ small poor parks and civic plazas have explicit road access. Tests cover fallbac
 geometry, park size differences, retained service capacity, repeated/reordered
 reservations, overlap, access and orphan reservation mutations. Public spaces and
 parcel reservation IDs are fingerprinted. Park/plaza Actors are not CPU-tested.
+Read-only city diagnostics now summarize district generation stages, facilities,
+public land and road reachability without changing generator version 6. A separate
+access audit rejects off-road access points even on connected graphs. Tests cover
+statistics, non-mutation, reordered data, missing-stage observations, disconnected
+and off-road access, int64-limit precision and bounded report output. Runtime
+report writing, F2 handling and the window title are not executed by CPU tests.
+See `Doc/PHASE5_CHECKLIST.txt` for the user's integration/visual verification steps.
 
 ```powershell
 .\Tests\VerifyPhase5.ps1 -Configuration Debug

@@ -1,11 +1,14 @@
 #include "CityPrototypeView.h"
 #include "../Scene/CityBuildingActor.h"
 #include "../Scene/CityPublicSpaceActor.h"
+#include "CityDiagnostics.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 
@@ -144,7 +147,8 @@ void CityPrototypeView::Request(const TerrainGenerator& terrain, const CityGener
             for (int x = 0; x < span; ++x)
             {
                 std::vector<CityAnchor> region;
-                if (!cities.TryGenerateMacroRegion({ x, z }, region)) return result;
+                if (!cities.TryGenerateMacroRegion({ x, z }, region))
+                { result.report = "Phase 5: representative settlement discovery failed.\n"; return result; }
                 for (const auto& city : region)
                 {
                     const auto sample = terrain.Sample(city.position);
@@ -152,20 +156,28 @@ void CityPrototypeView::Request(const TerrainGenerator& terrain, const CityGener
                 }
             }
         const auto* representative = SelectRegionalRepresentative(anchors);
-        if (!representative) return result;
+        if (!representative) { result.report = "Phase 5: no land representative was found.\n"; return result; }
         TransportNetwork network;
         if (!transport.TryGenerateMacroRegion(GridAt(representative->position, kMacroRegionSize),
-            network)) return result;
+            network)) { result.report = "Phase 5: representative transport preparation failed.\n"; return result; }
+        const auto start = std::chrono::steady_clock::now();
         result.success = CityLayoutGenerator(terrain).TryGenerate(*representative, network, result.layout);
         if (result.success)
         {
             const auto issues = AuditCityLayout(result.layout);
+            const auto diagnostics = AnalyzeCity(result.layout);
+            result.observations = diagnostics.observations.size();
+            result.report = FormatCityDiagnostics(result.layout, diagnostics, issues);
+            result.report += "\nGeneration and diagnostics (ms): " + std::to_string(
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()) + '\n';
             if (!issues.empty())
             {
                 std::cerr << "City prototype audit: " << issues.front() << '\n';
                 result.success = false;
             }
         }
+        else result.report = "Phase 5: city layout generation failed for city " + std::to_string(representative->id)
+            + ". Previous scene is preserved; no partial layout is reported as valid.\n";
         return result;
     });
 }
@@ -177,8 +189,15 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     Result result;
     try { result = pending_.get(); }
     catch (const std::exception& error)
-    { std::cerr << "City prototype generation failed: " << error.what() << '\n'; return false; }
+    {
+        lastReport_ = std::string("Phase 5 generation exception: ") + error.what() + '\n';
+        WriteDiagnostics();
+        std::cerr << "City prototype generation failed: " << error.what() << '\n'; return false;
+    }
+    lastReport_ = std::move(result.report);
+    WriteDiagnostics();
     if (!result.success) { std::cerr << "City prototype generation failed.\n"; return false; }
+    observations_ = result.observations;
     scene_.Clear();
     layout_ = std::move(result.layout);
     std::map<std::uint64_t, ActorColor> districtColors;
@@ -263,6 +282,32 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     if (layout_.anchor.type >= SettlementType::City && (contracts < 3 || headquarters == 0))
         std::cerr << "Phase5: additional suitable parcels are needed for city landmarks/services.\n";
     return true;
+}
+
+void CityPrototypeView::WriteDiagnostics() const
+{
+    if (lastReport_.empty()) { std::cout << "City report unavailable. Press C to generate a city first.\n"; return; }
+    try
+    {
+        namespace fs = std::filesystem;
+        const auto working = fs::current_path();
+        auto root = working;
+        while (!fs::is_regular_file(root / "SimpleGame.sln"))
+        {
+            const auto parent = root.parent_path();
+            if (parent == root || parent.empty()) { root = working; break; }
+            root = parent;
+        }
+        const auto path = root / ".build" / "phase5" / "city_report.txt";
+        fs::create_directories(path.parent_path());
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        if (file) file << "\xEF\xBB\xBF" << lastReport_;
+        file.close();
+        if (!file) { std::cerr << "City report could not be written: " << path.u8string() << '\n'; return; }
+        std::cout << "City diagnostics: " << path.u8string() << '\n';
+    }
+    catch (const std::exception& error)
+    { std::cerr << "City report write failed: " << error.what() << '\n'; }
 }
 
 void CityPrototypeView::Render(Renderer& renderer, const FloatingOrigin& origin,

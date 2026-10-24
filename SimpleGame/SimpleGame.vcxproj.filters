@@ -69,6 +69,9 @@
     <ClInclude Include="World\CityPublicSpaces.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="World\CityDiagnostics.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
     <ClInclude Include="Scene\CityPublicSpaceActor.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
@@ -126,6 +129,9 @@
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="World\CityPublicSpaces.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="World\CityDiagnostics.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="Scene\CityPublicSpaceActor.cpp">

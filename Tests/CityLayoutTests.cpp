@@ -8,6 +8,7 @@
 #include "../SimpleGame/World/CityLots.h"
 #include "../SimpleGame/World/CityBuildings.h"
 #include "../SimpleGame/World/CityPublicSpaces.h"
+#include "../SimpleGame/World/CityDiagnostics.h"
 
 namespace
 {
@@ -531,6 +532,105 @@ void TestPublicSpaces()
         && world::AuditCityPublicSpaces(scarce).empty(),
         "parks do not consume scarce functional-building parcels");
 }
+
+bool HasObservation(const world::CityDiagnostics& report, world::CityDiagnosticKind kind)
+{
+    return std::any_of(report.observations.begin(), report.observations.end(),
+        [kind](const world::CityDiagnostic& observation) { return observation.kind == kind; });
+}
+
+void TestDiagnostics()
+{
+    auto layout = StreetFixture(world::DistrictType::Downtown);
+    layout.anchor.type = world::SettlementType::City;
+    Check(world::TryGenerateCityStreets(layout, world::kWorldSeed)
+        && world::TryGenerateCityLots(layout, world::kWorldSeed)
+        && world::TryGenerateCityPublicSpaces(layout, world::kWorldSeed)
+        && world::TryGenerateCityBuildings(layout, world::kWorldSeed), "diagnostic fixture generates");
+    const auto hash = Fingerprint(layout);
+    const auto report = world::AnalyzeCity(layout);
+    Check(world::AuditCityAccess(layout).empty() && report.reachableRoadNodes == report.roadNodes
+        && report.reachableBuildings == layout.buildings.size()
+        && report.reachablePublicSpaces == layout.publicSpaces.size(), "all actual access points reach the city root");
+    Check(report.districts.size() == 1 && report.districts.front().cells == layout.cells.size()
+        && report.districts.front().buildings == layout.buildings.size(), "district statistics match generated objects");
+    const auto text = world::FormatCityDiagnostics(layout, report);
+    Check(!text.empty() && Fingerprint(layout) == hash, "diagnosis and formatting do not mutate generation");
+    std::vector<std::string> manyIssues(105, "SYNTHETIC_STRUCTURAL_ISSUE");
+    const auto capped = world::FormatCityDiagnostics(layout, report, manyIssues);
+    std::size_t displayed = 0, cursor = 0;
+    while ((cursor = capped.find("SYNTHETIC_STRUCTURAL_ISSUE", cursor)) != std::string::npos)
+    { ++displayed; ++cursor; }
+    Check(displayed == 100, "report bounds structural error output while retaining the total");
+    auto unknown = layout; unknown.cells.front().district = 0;
+    Check(HasObservation(world::AnalyzeCity(unknown), world::CityDiagnosticKind::UnknownDistrict),
+        "unknown district references remain visible in diagnostics");
+    auto permuted = layout;
+    std::reverse(permuted.cells.begin(), permuted.cells.end());
+    std::reverse(permuted.blocks.begin(), permuted.blocks.end());
+    std::reverse(permuted.lots.begin(), permuted.lots.end());
+    std::reverse(permuted.buildings.begin(), permuted.buildings.end());
+    std::reverse(permuted.roads.begin(), permuted.roads.end());
+    std::reverse(permuted.roadNodes.begin(), permuted.roadNodes.end());
+    Check(world::FormatCityDiagnostics(permuted, world::AnalyzeCity(permuted)) == text,
+        "diagnostic ordering is independent of input collection order");
+    auto narrow = StreetFixture(world::DistrictType::ResidentialHigh);
+    narrow.cells.erase(std::remove_if(narrow.cells.begin(), narrow.cells.end(),
+        [](const world::UrbanCell& c) { return c.coordinate.z != 0; }), narrow.cells.end());
+    Check(world::TryGenerateCityStreets(narrow, world::kWorldSeed), "narrow diagnostic land generates");
+    const auto narrowReport = world::AnalyzeCity(narrow);
+    Check(HasObservation(narrowReport, world::CityDiagnosticKind::NoBlocks)
+        && narrowReport.districts.front().completeLandPatches == 0, "missing land patches explain a missing block stage");
+    auto consumed = ParcelFixture(false, world::UrbanRoadClass::Arterial, 16);
+    Check(world::TryGenerateCityLots(consumed, world::kWorldSeed), "setback diagnostic fixture generates");
+    Check(HasObservation(world::AnalyzeCity(consumed), world::CityDiagnosticKind::NoBuildableLand),
+        "setback exhaustion is distinct from missing road blocks");
+    auto empty = layout; empty.lots.clear(); empty.buildings.clear();
+    Check(HasObservation(world::AnalyzeCity(empty), world::CityDiagnosticKind::NoFrontageLots),
+        "missing frontage parcels are a separate generation stage");
+    auto reserved = layout; reserved.buildings.clear();
+    for (auto& lot : reserved.lots) lot.publicSpace = 1;
+    Check(HasObservation(world::AnalyzeCity(reserved), world::CityDiagnosticKind::NoBuildingLots),
+        "public reservations are distinguished from absent parcels");
+    for (const auto& lot : layout.lots)
+    {
+        if (lot.publicSpace != 0) continue;
+        auto offRoad = layout;
+        auto found = std::find_if(offRoad.lots.begin(), offRoad.lots.end(),
+            [&](const world::CityLot& candidate) { return candidate.id == lot.id; });
+        const auto road = std::find_if(layout.roads.begin(), layout.roads.end(),
+            [&](const world::UrbanRoadEdge& candidate) { return candidate.id == lot.frontageRoad; });
+        if (road == layout.roads.end()) continue;
+        const auto a = std::find_if(layout.roadNodes.begin(), layout.roadNodes.end(),
+            [&](const world::UrbanRoadNode& n) { return n.id == road->a; });
+        const auto b = std::find_if(layout.roadNodes.begin(), layout.roadNodes.end(),
+            [&](const world::UrbanRoadNode& n) { return n.id == road->b; });
+        if (a == layout.roadNodes.end() || b == layout.roadNodes.end()) continue;
+        if (a->position.x == b->position.x) ++found->roadAccess.x; else ++found->roadAccess.z;
+        Check(!world::AuditCityAccess(offRoad).empty()
+            && world::AnalyzeCity(offRoad).reachableBuildings < report.reachableBuildings,
+            "connected road graph does not excuse an off-road access point");
+        break;
+    }
+    auto disconnected = layout; disconnected.roads.clear();
+    Check(!world::AuditCityAccess(disconnected).empty()
+        && HasObservation(world::AnalyzeCity(disconnected), world::CityDiagnosticKind::UnreachableBuildings),
+        "disconnected access appears in structural checks and observations");
+    world::CityLayout far;
+    far.anchor.position = { (std::numeric_limits<std::int64_t>::max)() - 512,
+        (std::numeric_limits<std::int64_t>::min)() + 512 };
+    world::WorldPosition end, access;
+    Check(world::TryMove(far.anchor.position, 256, 0, end)
+        && world::TryMove(far.anchor.position, 128, 0, access), "far access fixture fits");
+    far.roadNodes = { { 1, far.anchor.position }, { 2, end } };
+    far.roads.push_back({ 3, 1, 2 });
+    world::CityLot lot; lot.id = 4; lot.frontageRoad = 3; lot.roadAccess = access;
+    far.lots.push_back(lot);
+    world::CityBuilding building; building.id = 5; building.lot = 4; far.buildings.push_back(building);
+    Check(world::AuditCityAccess(far).empty(), "road access retains local precision near int64 limits");
+    ++far.lots.front().roadAccess.z;
+    Check(!world::AuditCityAccess(far).empty(), "far off-road access is rejected");
+}
 }
 
 int main()
@@ -541,6 +641,7 @@ int main()
     TestParcels();
     TestBuildings();
     TestPublicSpaces();
+    TestDiagnostics();
     TestRepresentative();
     if (failures == 0) std::cout << "City layout tests passed.\n";
     return failures == 0 ? 0 : 1;

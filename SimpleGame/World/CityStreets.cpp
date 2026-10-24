@@ -1,0 +1,378 @@
+#include "CityStreets.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <queue>
+#include <set>
+#include <utility>
+
+namespace world
+{
+namespace
+{
+using Key = std::pair<int, int>;
+using Pair = std::pair<std::uint64_t, std::uint64_t>;
+constexpr int kDirections[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+
+Pair Ordered(std::uint64_t a, std::uint64_t b)
+{ return { (std::min)(a, b), (std::max)(a, b) }; }
+
+int BlockSpan(DistrictType type)
+{
+    switch (type)
+    {
+    case DistrictType::Industrial:
+    case DistrictType::Logistics: return 3;
+    case DistrictType::ResidentialHigh:
+    case DistrictType::Corporate:
+    case DistrictType::Government: return 2;
+    default: return 1;
+    }
+}
+
+struct StreetIndex
+{
+    std::map<Key, const UrbanCell*> cells;
+    std::map<Key, std::uint64_t> nodes;
+    std::map<std::uint64_t, Key> coordinates;
+    std::map<Pair, std::uint64_t> roads;
+    std::map<Key, std::set<Key>> graph;
+};
+
+StreetIndex Index(const CityLayout& layout)
+{
+    StreetIndex index;
+    std::map<std::pair<std::int64_t, std::int64_t>, Key> positions;
+    for (const auto& cell : layout.cells)
+    {
+        if (cell.coordinate.x < -48 || cell.coordinate.x > 48
+            || cell.coordinate.z < -48 || cell.coordinate.z > 48) continue;
+        const Key key = { static_cast<int>(cell.coordinate.x), static_cast<int>(cell.coordinate.z) };
+        index.cells.emplace(key, &cell);
+        positions.emplace(std::make_pair(cell.position.x, cell.position.z), key);
+    }
+    for (const auto& node : layout.roadNodes)
+    {
+        const auto found = positions.find({ node.position.x, node.position.z });
+        if (found == positions.end()) continue; // Gateway tails cannot bound a face.
+        index.nodes.emplace(found->second, node.id);
+        index.coordinates.emplace(node.id, found->second);
+    }
+    for (const auto& road : layout.roads)
+    {
+        index.roads.emplace(Ordered(road.a, road.b), road.id);
+        const auto a = index.coordinates.find(road.a), b = index.coordinates.find(road.b);
+        if (a == index.coordinates.end() || b == index.coordinates.end()) continue;
+        if (std::abs(a->second.first - b->second.first)
+            + std::abs(a->second.second - b->second.second) != 1) continue;
+        index.graph[a->second].insert(b->second);
+        index.graph[b->second].insert(a->second);
+    }
+    return index;
+}
+
+bool Inside(const std::vector<Key>& polygon, double x, double z)
+{
+    bool inside = false;
+    for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++)
+    {
+        const auto a = polygon[i], b = polygon[j];
+        if ((a.second > z) != (b.second > z)
+            && x < (b.first - a.first) * (z - a.second) / (b.second - a.second) + a.first)
+            inside = !inside;
+    }
+    return inside;
+}
+
+struct Face
+{
+    std::vector<Key> polygon;
+    std::vector<Key> tiles; // Unit squares between four occupied cell centers.
+};
+
+bool DescribeFace(const std::vector<Key>& polygon, const StreetIndex& index, Face& result)
+{
+    if (polygon.size() < 4) return false;
+    std::set<Key> unique;
+    int twiceArea = 0;
+    Key minimum = polygon.front(), maximum = polygon.front();
+    for (std::size_t i = 0; i < polygon.size(); ++i)
+    {
+        const auto a = polygon[i], b = polygon[(i + 1) % polygon.size()];
+        if (!unique.insert(a).second || !index.cells.count(a)
+            || !index.graph.count(a) || !index.graph.at(a).count(b)) return false;
+        twiceArea += a.first * b.second - b.first * a.second;
+        minimum.first = (std::min)(minimum.first, a.first);
+        minimum.second = (std::min)(minimum.second, a.second);
+        maximum.first = (std::max)(maximum.first, a.first);
+        maximum.second = (std::max)(maximum.second, a.second);
+    }
+    if (twiceArea <= 0) return false; // Exterior, zero-area or clockwise walk.
+    result.polygon = polygon;
+    for (int z = minimum.second; z < maximum.second; ++z)
+        for (int x = minimum.first; x < maximum.first; ++x)
+            if (Inside(polygon, x + 0.5, z + 0.5))
+            {
+                for (int dz = 0; dz <= 1; ++dz)
+                    for (int dx = 0; dx <= 1; ++dx)
+                        if (!index.cells.count({ x + dx, z + dz })) return false;
+                result.tiles.emplace_back(x, z);
+            }
+    return !result.tiles.empty() && 2 * result.tiles.size() == static_cast<std::size_t>(twiceArea);
+}
+
+std::vector<Face> ExtractFaces(const StreetIndex& index)
+{
+    std::vector<Face> faces;
+    std::set<std::pair<Key, Key>> visited;
+    for (const auto& entry : index.graph)
+        for (const auto neighbor : entry.second)
+        {
+            const std::pair<Key, Key> start = { entry.first, neighbor };
+            auto cursor = start;
+            if (visited.count(start)) continue;
+            std::vector<Key> polygon;
+            bool closed = false;
+            while (visited.insert(cursor).second)
+            {
+                polygon.push_back(cursor.first);
+                const auto a = cursor.first, b = cursor.second;
+                int reverse = 0;
+                for (int direction = 0; direction < 4; ++direction)
+                    if (b.first + kDirections[direction][0] == a.first
+                        && b.second + kDirections[direction][1] == a.second) reverse = direction;
+                // Clockwise successor of the incoming reverse direction keeps
+                // the face on the left. Each directed edge is visited once.
+                for (int turn = 1; turn <= 4; ++turn)
+                {
+                    const int direction = (reverse + 4 - turn) % 4;
+                    const Key next = { b.first + kDirections[direction][0],
+                        b.second + kDirections[direction][1] };
+                    if (index.graph.at(b).count(next)) { cursor = { b, next }; break; }
+                }
+                if (cursor == start) { closed = true; break; }
+            }
+            if (!closed) continue;
+            // Canonical rotation: stable even if node IDs or input order change.
+            std::rotate(polygon.begin(), std::min_element(polygon.begin(), polygon.end()), polygon.end());
+            Face face;
+            // Repeated vertices (spurs/holes/articulations) are intentionally
+            // not turned into an overlapping or self-touching building block.
+            if (DescribeFace(polygon, index, face)) faces.push_back(std::move(face));
+        }
+    return faces;
+}
+
+std::uint64_t DominantDistrict(const Face& face, const StreetIndex& index)
+{
+    std::map<std::uint64_t, int> votes;
+    for (const auto tile : face.tiles)
+        for (int dz = 0; dz <= 1; ++dz)
+            for (int dx = 0; dx <= 1; ++dx)
+                ++votes[index.cells.at({ tile.first + dx, tile.second + dz })->district];
+    int majority = -1;
+    std::uint64_t result = 0;
+    for (const auto& vote : votes)
+        if (vote.second > majority) { majority = vote.second; result = vote.first; }
+    return result;
+}
+}
+
+bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
+{
+    auto index = Index(layout);
+    if (layout.cellMeters < 128 || layout.cellMeters > 1024
+        || layout.cellMeters % 2 != 0 || !index.cells.count({ 0, 0 })
+        || index.cells.size() != layout.cells.size() || layout.districts.empty()) return false;
+    std::map<std::uint64_t, const UrbanDistrict*> districts;
+    for (const auto& district : layout.districts)
+    {
+        if (district.id == 0 || district.type > DistrictType::Government
+            || district.seedCell.x < -48 || district.seedCell.x > 48
+            || district.seedCell.z < -48 || district.seedCell.z > 48
+            || !index.cells.count({ static_cast<int>(district.seedCell.x), static_cast<int>(district.seedCell.z) })
+            || !districts.emplace(district.id, &district).second) return false;
+    }
+    for (const auto& cell : layout.cells)
+        if (!districts.count(cell.district)) return false;
+    const auto id = [&](Key key, std::uint64_t kind)
+    { return StableId(Mix64(seed ^ layout.anchor.id), SeedCategory::CityLayout,
+        { key.first, key.second }, kind, kCityLayoutGeneratorVersion); };
+    std::map<Pair, std::size_t> roadIndices;
+    for (std::size_t i = 0; i < layout.roads.size(); ++i)
+        roadIndices.emplace(Ordered(layout.roads[i].a, layout.roads[i].b), i);
+    const auto node = [&](Key key)
+    {
+        auto found = index.nodes.find(key);
+        if (found != index.nodes.end()) return found->second;
+        const auto stable = id(key, 30);
+        index.nodes.emplace(key, stable);
+        layout.roadNodes.push_back({ stable, index.cells.at(key)->position });
+        return stable;
+    };
+    const auto connect = [&](Key a, Key b, UrbanRoadClass roadClass)
+    {
+        const auto pair = Ordered(node(a), node(b));
+        const auto existing = roadIndices.find(pair);
+        if (existing != roadIndices.end())
+        {
+            auto& road = layout.roads[existing->second];
+            if (road.roadClass > roadClass)
+            {
+                road.roadClass = roadClass;
+                road.lanes = roadClass == UrbanRoadClass::Alley ? 1 : 2;
+                road.speedLimitKph = roadClass == UrbanRoadClass::Collector ? 40.0f : 25.0f;
+            }
+            return;
+        }
+        const auto stable = Mix64(id({}, 31) ^ Mix64(pair.first) ^ Mix64(pair.second));
+        index.roads.emplace(pair, stable);
+        roadIndices.emplace(pair, layout.roads.size());
+        layout.roads.push_back({ stable, pair.first, pair.second, roadClass,
+            roadClass == UrbanRoadClass::Alley ? 1 : 2,
+            roadClass == UrbanRoadClass::Collector ? 40.0f :
+                (roadClass == UrbanRoadClass::Alley ? 15.0f : 25.0f) });
+    };
+    // One rooted connector tree; connecting through a pre-existing loop node
+    // alone would not guarantee that the loop reaches the main network.
+    std::map<Key, Key> parents;
+    std::queue<Key> pending;
+    parents.emplace(Key{ 0, 0 }, Key{ 0, 0 }); pending.push({ 0, 0 });
+    while (!pending.empty())
+    {
+        const auto current = pending.front(); pending.pop();
+        for (const auto& d : kDirections)
+        {
+            const Key next = { current.first + d[0], current.second + d[1] };
+            if (index.cells.count(next) && parents.emplace(next, current).second) pending.push(next);
+        }
+    }
+    if (parents.size() != index.cells.size()) return false;
+    const auto connectToRoot = [&](Key key)
+    {
+        node(key);
+        while (key != Key{ 0, 0 })
+        {
+            const auto parent = parents.at(key);
+            connect(key, parent, UrbanRoadClass::Collector); key = parent;
+        }
+    };
+    for (const auto& district : layout.districts)
+        connectToRoot({ static_cast<int>(district.seedCell.x), static_cast<int>(district.seedCell.z) });
+    for (const auto& entry : index.cells)
+    {
+        const auto& district = *districts.at(entry.second->district);
+        const int span = BlockSpan(district.type);
+        const int x = entry.first.first, z = entry.first.second;
+        if (FloorMod(x - district.seedCell.x, span) != 0
+            || FloorMod(z - district.seedCell.z, span) != 0) continue;
+        bool fits = true;
+        for (int dz = 0; dz <= span; ++dz)
+            for (int dx = 0; dx <= span; ++dx)
+            {
+                const auto found = index.cells.find({ x + dx, z + dz });
+                // Keep loops inside a single functional district. Narrow and
+                // ragged leftovers remain accessible but are not forced blocks.
+                fits &= found != index.cells.end()
+                    && found->second->district == district.id;
+            }
+        if (!fits) continue;
+        const auto roadClass = district.type == DistrictType::Slum
+            ? UrbanRoadClass::Alley : UrbanRoadClass::Local;
+        for (int step = 0; step < span; ++step)
+        {
+            connect({ x + step, z }, { x + step + 1, z }, roadClass);
+            connect({ x + span, z + step }, { x + span, z + step + 1 }, roadClass);
+            connect({ x + step, z + span }, { x + step + 1, z + span }, roadClass);
+            connect({ x, z + step }, { x, z + step + 1 }, roadClass);
+        }
+        connectToRoot(entry.first);
+    }
+    std::sort(layout.roadNodes.begin(), layout.roadNodes.end(),
+        [](const UrbanRoadNode& a, const UrbanRoadNode& b) { return a.id < b.id; });
+    std::sort(layout.roads.begin(), layout.roads.end(),
+        [](const UrbanRoadEdge& a, const UrbanRoadEdge& b) { return a.id < b.id; });
+    index = Index(layout);
+    layout.blocks.clear();
+    for (const auto& face : ExtractFaces(index))
+    {
+        CityBlock block;
+        block.id = id(face.polygon.front(), 80);
+        block.district = DominantDistrict(face, index);
+        // Include the canonical ring in the ID: several faces can share one corner.
+        for (const auto key : face.polygon)
+        {
+            const auto stable = index.nodes.at(key);
+            block.boundaryNodes.push_back(stable); block.id = Mix64(block.id ^ stable);
+        }
+        for (std::size_t i = 0; i < block.boundaryNodes.size(); ++i)
+            block.frontageRoads.push_back(index.roads.at(Ordered(block.boundaryNodes[i],
+                block.boundaryNodes[(i + 1) % block.boundaryNodes.size()])));
+        block.areaSquareMeters = static_cast<double>(face.tiles.size()) * layout.cellMeters * layout.cellMeters;
+        const auto tile = face.tiles.front();
+        if (!TryMove(layout.anchor.position, tile.first * layout.cellMeters + layout.cellMeters / 2,
+            tile.second * layout.cellMeters + layout.cellMeters / 2, block.labelPosition)) return false;
+        layout.blocks.push_back(std::move(block));
+    }
+    std::sort(layout.blocks.begin(), layout.blocks.end(),
+        [](const CityBlock& a, const CityBlock& b) { return a.id < b.id; });
+    return true;
+}
+
+std::vector<std::string> AuditCityBlocks(const CityLayout& layout)
+{
+    std::vector<std::string> issues;
+    const auto index = Index(layout);
+    for (const auto& road : layout.roads)
+    {
+        const auto a = index.coordinates.find(road.a), b = index.coordinates.find(road.b);
+        if (a != index.coordinates.end() && b != index.coordinates.end()
+            && std::abs(a->second.first - b->second.first)
+                + std::abs(a->second.second - b->second.second) != 1)
+            issues.push_back("Non-planar or unsplit grid street.");
+        if (road.roadClass > UrbanRoadClass::Alley || road.lanes < 1
+            || !std::isfinite(road.speedLimitKph) || road.speedLimitKph <= 0.0f)
+            issues.push_back("Invalid street class or traffic attributes.");
+    }
+    std::set<std::uint64_t> ids, districts;
+    for (const auto& district : layout.districts) districts.insert(district.id);
+    std::set<std::vector<Key>> expected;
+    for (const auto& face : ExtractFaces(index)) expected.insert(face.polygon);
+    std::set<Key> occupied;
+    for (const auto& block : layout.blocks)
+    {
+        if (block.id == 0 || !ids.insert(block.id).second || !districts.count(block.district))
+            issues.push_back("Duplicate block or unknown block district.");
+        if (block.boundaryNodes.size() != block.frontageRoads.size())
+        { issues.push_back("Block frontage count mismatch."); continue; }
+        std::vector<Key> polygon;
+        bool valid = true;
+        for (std::size_t i = 0; i < block.boundaryNodes.size(); ++i)
+        {
+            const auto a = block.boundaryNodes[i], b = block.boundaryNodes[(i + 1) % block.boundaryNodes.size()];
+            const auto found = index.coordinates.find(a);
+            const auto road = index.roads.find(Ordered(a, b));
+            if (found == index.coordinates.end() || road == index.roads.end()
+                || road->second != block.frontageRoads[i]) valid = false;
+            else polygon.push_back(found->second);
+        }
+        if (!valid || polygon.size() < 4)
+        { issues.push_back("Block has invalid road frontage or boundary nodes."); continue; }
+        std::rotate(polygon.begin(), std::min_element(polygon.begin(), polygon.end()), polygon.end());
+        Face face;
+        if (!DescribeFace(polygon, index, face) || expected.erase(polygon) != 1)
+        { issues.push_back("Block is not a unique simple bounded road face."); continue; }
+        if (block.areaSquareMeters != static_cast<double>(face.tiles.size()) * layout.cellMeters * layout.cellMeters)
+            issues.push_back("Block area mismatch.");
+        if (block.district != DominantDistrict(face, index)) issues.push_back("Block district mismatch.");
+        const auto x = TransportCoordinateDelta(layout.anchor.position.x, block.labelPosition.x) / layout.cellMeters;
+        const auto z = TransportCoordinateDelta(layout.anchor.position.z, block.labelPosition.z) / layout.cellMeters;
+        if (!Inside(polygon, x, z)) issues.push_back("Block label is outside its polygon.");
+        for (const auto tile : face.tiles)
+            if (!occupied.insert(tile).second) issues.push_back("Overlapping city blocks.");
+    }
+    if (!expected.empty()) issues.push_back("Missing simple bounded road faces.");
+    return issues;
+}
+}

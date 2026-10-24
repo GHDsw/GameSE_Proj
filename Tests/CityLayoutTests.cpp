@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "../SimpleGame/World/CityLayout.h"
+#include "../SimpleGame/World/CityStreets.h"
 
 namespace
 {
@@ -30,7 +31,18 @@ std::uint64_t Fingerprint(const world::CityLayout& layout)
     for (const auto& center : layout.centers)
     { add(center.id); add(static_cast<std::uint64_t>(center.type)); add(center.position.x); add(center.position.z); }
     for (const auto& node : layout.roadNodes) { add(node.id); add(node.position.x); add(node.position.z); }
-    for (const auto& edge : layout.roads) { add(edge.id); add(edge.a); add(edge.b); }
+    for (const auto& edge : layout.roads)
+    {
+        add(edge.id); add(edge.a); add(edge.b); add(static_cast<std::uint64_t>(edge.roadClass));
+        add(edge.lanes); add(static_cast<std::uint64_t>(edge.speedLimitKph));
+    }
+    for (const auto& block : layout.blocks)
+    {
+        add(block.id); add(block.district); add(static_cast<std::uint64_t>(block.areaSquareMeters));
+        add(block.labelPosition.x); add(block.labelPosition.z);
+        for (const auto node : block.boundaryNodes) add(node);
+        for (const auto road : block.frontageRoads) add(road);
+    }
     for (const auto& gate : layout.gateways) { add(gate.id); add(gate.roadNode); add(gate.transportLink); }
     return hash;
 }
@@ -83,6 +95,7 @@ void TestLayout()
     }
     Check(districtCells == layout.cells.size(), "districts partition the whole city");
     Check(corporate && government && rich && poor, "city has corporate, civic, rich and poor districts");
+    Check(!layout.blocks.empty(), "generated city has bounded road blocks");
     const auto hash = Fingerprint(layout);
     std::reverse(network.links.begin(), network.links.end());
     world::CityLayout repeated;
@@ -109,6 +122,19 @@ void TestLayout()
     Check(!world::AuditCityLayout(broken).empty(), "duplicate district is detected");
     broken = layout; broken.districts.front().wealth = std::numeric_limits<float>::quiet_NaN();
     Check(!world::AuditCityLayout(broken).empty(), "non-finite district profile is detected");
+    if (!layout.blocks.empty())
+    {
+        broken = layout; broken.blocks.push_back(broken.blocks.front());
+        Check(!world::AuditCityLayout(broken).empty(), "duplicate block is detected");
+        broken = layout; broken.blocks.front().frontageRoads.front() = 0;
+        Check(!world::AuditCityLayout(broken).empty(), "missing block road frontage is detected");
+        broken = layout; broken.blocks.front().areaSquareMeters += 1.0;
+        Check(!world::AuditCityLayout(broken).empty(), "incorrect block area is detected");
+        broken = layout; broken.blocks.clear();
+        Check(!world::AuditCityLayout(broken).empty(), "missing bounded road faces are detected");
+        broken = layout; broken.roads.front().speedLimitKph = 0.0f;
+        Check(!world::AuditCityLayout(broken).empty(), "invalid street traffic attributes are detected");
+    }
     const world::CityLayoutGenerator ocean([](world::WorldPosition)
         { world::TerrainSample s; s.ocean = true; return s; });
     Check(!ocean.TryGenerate(city, network, repeated) && Fingerprint(repeated) == hash,
@@ -178,12 +204,84 @@ void TestSettlementScales()
     Check(!generator.TryGenerate(city, {}, small) && Fingerprint(small) == hash,
         "non-finite city profile fails without replacing the prior layout");
 }
+
+world::CityLayout StreetFixture(world::DistrictType type)
+{
+    world::CityLayout layout;
+    layout.anchor.id = 701;
+    layout.anchor.position = { -50000, -70000 };
+    world::UrbanDistrict district;
+    district.id = 702; district.type = type;
+    layout.districts.push_back(district);
+    for (int z = -3; z <= 3; ++z)
+        for (int x = -3; x <= 3; ++x)
+        {
+            world::UrbanCell cell;
+            cell.coordinate = { x, z }; cell.district = district.id;
+            cell.id = world::StableId(world::kWorldSeed, world::SeedCategory::CityLayout,
+                cell.coordinate, 1, world::kCityLayoutGeneratorVersion);
+            Check(world::TryMove(layout.anchor.position, x * layout.cellMeters,
+                z * layout.cellMeters, cell.position), "street fixture position fits");
+            layout.cells.push_back(cell);
+        }
+    return layout;
+}
+
+void TestStreetFaces()
+{
+    auto downtown = StreetFixture(world::DistrictType::Downtown);
+    auto industry = StreetFixture(world::DistrictType::Industrial);
+    Check(world::TryGenerateCityStreets(downtown, world::kWorldSeed)
+        && world::AuditCityBlocks(downtown).empty(), "fine street grid forms valid faces");
+    Check(world::TryGenerateCityStreets(industry, world::kWorldSeed)
+        && world::AuditCityBlocks(industry).empty(), "industrial street grid forms valid faces");
+    Check(downtown.blocks.size() == 36 && industry.blocks.size() == 4,
+        "same land supports smaller downtown blocks and larger industrial blocks");
+    for (const auto& block : industry.blocks)
+        Check(block.areaSquareMeters == 9.0 * industry.cellMeters * industry.cellMeters,
+            "industrial fixture has nine-tile blocks");
+    const auto hash = Fingerprint(industry);
+    std::reverse(industry.cells.begin(), industry.cells.end());
+    std::reverse(industry.roadNodes.begin(), industry.roadNodes.end());
+    std::reverse(industry.roads.begin(), industry.roads.end());
+    // Cell order is not part of this stage's contract; restore only that order
+    // before comparing the complete layout fingerprint.
+    Check(world::TryGenerateCityStreets(industry, world::kWorldSeed), "street stage can be repeated");
+    std::reverse(industry.cells.begin(), industry.cells.end());
+    Check(Fingerprint(industry) == hash, "street stage ignores road/node/cell input order");
+    auto hole = StreetFixture(world::DistrictType::Downtown);
+    hole.cells.erase(std::remove_if(hole.cells.begin(), hole.cells.end(),
+        [](const world::UrbanCell& cell) { return cell.coordinate.x == 1 && cell.coordinate.z == 1; }),
+        hole.cells.end());
+    Check(world::TryGenerateCityStreets(hole, world::kWorldSeed)
+        && world::AuditCityBlocks(hole).empty() && hole.blocks.size() == 32,
+        "four faces touching a missing terrain cell are excluded");
+    auto narrow = StreetFixture(world::DistrictType::Downtown);
+    narrow.cells.erase(std::remove_if(narrow.cells.begin(), narrow.cells.end(),
+        [](const world::UrbanCell& cell) { return cell.coordinate.z != 0; }), narrow.cells.end());
+    Check(world::TryGenerateCityStreets(narrow, world::kWorldSeed)
+        && narrow.blocks.empty() && world::AuditCityBlocks(narrow).empty(),
+        "a narrow unclosed region does not fabricate a block");
+    if (!downtown.blocks.empty())
+    {
+        auto broken = downtown;
+        broken.blocks.front().boundaryNodes.front() = 0;
+        Check(!world::AuditCityBlocks(broken).empty(), "unknown block node is detected");
+        broken = downtown;
+        std::reverse(broken.blocks.front().boundaryNodes.begin(), broken.blocks.front().boundaryNodes.end());
+        Check(!world::AuditCityBlocks(broken).empty(), "invalid block winding/frontage order is detected");
+        broken = downtown;
+        broken.blocks.front().labelPosition = { 0, 0 };
+        Check(!world::AuditCityBlocks(broken).empty(), "exterior block label is detected");
+    }
+}
 }
 
 int main()
 {
     TestLayout();
     TestSettlementScales();
+    TestStreetFaces();
     TestRepresentative();
     if (failures == 0) std::cout << "City layout tests passed.\n";
     return failures == 0 ? 0 : 1;

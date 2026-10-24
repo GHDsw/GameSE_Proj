@@ -9,7 +9,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kCityLayoutGeneratorVersion = 2;
+constexpr std::uint32_t kCityLayoutGeneratorVersion = 3;
 
 enum class UrbanCenterType : std::uint8_t
 {
@@ -83,6 +83,18 @@ struct CityGateway
     WorldPosition position;
 };
 
+struct CityBlock
+{
+    std::uint64_t id = 0;
+    std::uint64_t district = 0;
+    // Counter-clockwise road-center polygon; last-to-first closure is implicit.
+    // Each frontageRoads[i] connects boundaryNodes[i] to boundaryNodes[i+1].
+    std::vector<std::uint64_t> boundaryNodes;
+    std::vector<std::uint64_t> frontageRoads;
+    double areaSquareMeters = 0.0;
+    WorldPosition labelPosition;
+};
+
 struct CityLayout
 {
     CityAnchor anchor;
@@ -96,6 +108,7 @@ struct CityLayout
     std::vector<UrbanRoadNode> roadNodes;
     std::vector<UrbanRoadEdge> roads;
     std::vector<CityGateway> gateways;
+    std::vector<CityBlock> blocks;
     bool growthLimited = false;
 };
 

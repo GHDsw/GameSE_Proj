@@ -1,4 +1,5 @@
 #include "CityLayout.h"
+#include "CityStreets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -211,6 +212,8 @@ std::vector<std::string> AuditCityLayout(const CityLayout& layout)
         for (const auto& district : layout.districts) owners += district.center == center.id;
         if (owners != 1) issues.push_back("Center must own exactly one district.");
     }
+    const auto blockIssues = AuditCityBlocks(layout);
+    issues.insert(issues.end(), blockIssues.begin(), blockIssues.end());
     return issues;
 }
 }

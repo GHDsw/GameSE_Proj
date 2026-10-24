@@ -163,8 +163,19 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     std::map<std::uint64_t, WorldPosition> nodes;
     for (const auto& node : layout_.roadNodes) nodes.emplace(node.id, node.position);
     for (const auto& edge : layout_.roads)
+    {
+        const bool arterial = edge.roadClass == UrbanRoadClass::Arterial;
+        const bool collector = edge.roadClass == UrbanRoadClass::Collector;
+        const bool alley = edge.roadClass == UrbanRoadClass::Alley;
         scene_.AddRootActor(std::make_unique<CityLineActor>(nodes.at(edge.a), nodes.at(edge.b),
-            16.0f, ActorColor{ 0.65f, 0.7f, 0.8f, 1.0f }));
+            arterial ? 16.0f : (collector ? 12.0f : (alley ? 4.0f : 7.0f)),
+            arterial ? ActorColor{ 0.65f, 0.7f, 0.8f, 1.0f } :
+                (collector ? ActorColor{ 0.85f, 0.68f, 0.4f, 1.0f } :
+                    ActorColor{ 0.42f, 0.47f, 0.52f, 1.0f })));
+    }
+    for (const auto& block : layout_.blocks)
+        scene_.AddRootActor(std::make_unique<Actor>(block.labelPosition, 3.0f,
+            ActorColor{ 0.8f, 0.85f, 0.9f, 1.0f }));
     for (const auto& center : layout_.centers)
         scene_.AddRootActor(std::make_unique<Actor>(center.position, 10.0f, CenterColor(center.type)));
     ready_ = true;
@@ -172,6 +183,7 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     std::cout << "Phase5 city " << layout_.anchor.id << " | cells " << layout_.cells.size()
         << " | rings " << layout_.boundary.size() << " | centers " << layout_.centers.size()
         << " | districts " << layout_.districts.size()
+        << " | blocks " << layout_.blocks.size()
         << " | roads " << layout_.roads.size() << " | gateways " << layout_.gateways.size()
         << " | growth limited " << layout_.growthLimited << '\n';
     return true;

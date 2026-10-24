@@ -1,4 +1,5 @@
 #include "CityLayout.h"
+#include "CityStreets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -504,6 +505,7 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
     std::sort(layout.roads.begin(), layout.roads.end(),
         [](const UrbanRoadEdge& a, const UrbanRoadEdge& b) { return a.id < b.id; });
     GenerateDistricts(layout, seed_);
+    if (!TryGenerateCityStreets(layout, seed_)) return false;
     output = std::move(layout);
     return true;
 }

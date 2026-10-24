@@ -215,7 +215,13 @@ generation, mutation detection, failure preservation, and world-edge failure.
 Version 2 adds connected district growth, full-mask assignment, district profiles,
 center-role matching, all settlement grades, terrain-limited district counts,
 and malformed district/profile detection. Fingerprints include district data.
-It does not generate secondary roads, blocks, lots or buildings yet.
+Version 3 adds district-specific Collector/Local/Alley streets, shared junctions,
+and simple bounded road-face blocks with explicit frontage and area. It checks
+missing/duplicate faces, overlap, boundary/frontage/area/district/label validity,
+street attributes, and fingerprints their data. Synthetic 7x7-land fixtures
+compare 256m downtown blocks with 768m industrial blocks, repeat generation with
+reordered inputs, and exclude water holes and narrow unclosed land.
+Complex faces with spurs/holes remain unmaterialized. Lots and buildings are next.
 
 ```powershell
 .\Tests\VerifyPhase5.ps1 -Configuration Debug

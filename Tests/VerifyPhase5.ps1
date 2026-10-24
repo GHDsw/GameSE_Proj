@@ -22,10 +22,11 @@ try {
     & cl.exe @flags 'Tests\CityLayoutTests.cpp' 'SimpleGame\World\Terrain.cpp' `
         'SimpleGame\World\CityPlacement.cpp' 'SimpleGame\World\Transport.cpp' `
         'SimpleGame\World\CityLayout.cpp' 'SimpleGame\World\CityLayoutAudit.cpp' `
+        'SimpleGame\World\CityStreets.cpp' `
         "/Fo$outputRoot\" "/Fe$outputRoot\CityLayoutTests.exe"
     if ($LASTEXITCODE -ne 0) { throw "City layout test build failed: $LASTEXITCODE" }
     & (Join-Path $outputRoot 'CityLayoutTests.exe')
     if ($LASTEXITCODE -ne 0) { throw "City layout tests failed: $LASTEXITCODE" }
-    Write-Host "Phase 5 city-layout and district tests passed ($Configuration)."
+    Write-Host "Phase 5 city-layout, district, street and block tests passed ($Configuration)."
 }
 finally { Pop-Location }

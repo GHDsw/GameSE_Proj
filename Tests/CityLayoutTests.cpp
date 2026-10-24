@@ -5,6 +5,7 @@
 
 #include "../SimpleGame/World/CityLayout.h"
 #include "../SimpleGame/World/CityStreets.h"
+#include "../SimpleGame/World/CityLots.h"
 
 namespace
 {
@@ -42,6 +43,15 @@ std::uint64_t Fingerprint(const world::CityLayout& layout)
         add(block.labelPosition.x); add(block.labelPosition.z);
         for (const auto node : block.boundaryNodes) add(node);
         for (const auto road : block.frontageRoads) add(road);
+        for (const auto& area : block.buildableAreas)
+        { add(area.minimum.x); add(area.minimum.z); add(area.maximum.x); add(area.maximum.z); }
+    }
+    for (const auto& lot : layout.lots)
+    {
+        add(lot.id); add(lot.block); add(lot.district); add(lot.frontageRoad);
+        add(lot.bounds.minimum.x); add(lot.bounds.minimum.z);
+        add(lot.bounds.maximum.x); add(lot.bounds.maximum.z);
+        add(lot.entrance.x); add(lot.entrance.z); add(lot.roadAccess.x); add(lot.roadAccess.z);
     }
     for (const auto& gate : layout.gateways) { add(gate.id); add(gate.roadNode); add(gate.transportLink); }
     return hash;
@@ -96,6 +106,7 @@ void TestLayout()
     Check(districtCells == layout.cells.size(), "districts partition the whole city");
     Check(corporate && government && rich && poor, "city has corporate, civic, rich and poor districts");
     Check(!layout.blocks.empty(), "generated city has bounded road blocks");
+    Check(!layout.lots.empty(), "generated city has road-fronting parcels");
     const auto hash = Fingerprint(layout);
     std::reverse(network.links.begin(), network.links.end());
     world::CityLayout repeated;
@@ -275,6 +286,96 @@ void TestStreetFaces()
         Check(!world::AuditCityBlocks(broken).empty(), "exterior block label is detected");
     }
 }
+
+world::CityLayout ParcelFixture(bool concave, world::UrbanRoadClass roadClass, int width = 256,
+    world::WorldPosition origin = { -80000, 50000 })
+{
+    world::CityLayout layout;
+    layout.anchor.id = 801; layout.anchor.position = origin;
+    world::UrbanDistrict district;
+    district.id = 802; district.type = world::DistrictType::Commercial;
+    layout.districts.push_back(district);
+    const std::vector<world::WorldPosition> points = concave
+        ? std::vector<world::WorldPosition>{ { 0, 0 }, { 256, 0 }, { 256, 128 },
+            { 128, 128 }, { 128, 256 }, { 0, 256 } }
+        : std::vector<world::WorldPosition>{ { 0, 0 }, { width, 0 }, { width, 256 }, { 0, 256 } };
+    world::CityBlock block;
+    block.id = 803; block.district = district.id;
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        const auto node = 900 + static_cast<std::uint64_t>(i);
+        const auto next = 900 + static_cast<std::uint64_t>((i + 1) % points.size());
+        world::WorldPosition p;
+        Check(world::TryMove(origin, points[i].x, points[i].z, p), "parcel fixture position fits");
+        layout.roadNodes.push_back({ node, p });
+        layout.roads.push_back({ node + 100, node, next, roadClass, 2, 25.0f });
+        block.boundaryNodes.push_back(node); block.frontageRoads.push_back(node + 100);
+    }
+    layout.blocks.push_back(block);
+    return layout;
+}
+
+double BuildableArea(const world::CityLayout& layout)
+{
+    double result = 0.0;
+    for (const auto& block : layout.blocks)
+        for (const auto& area : block.buildableAreas)
+            result += world::TransportCoordinateDelta(area.minimum.x, area.maximum.x)
+                * world::TransportCoordinateDelta(area.minimum.z, area.maximum.z);
+    return result;
+}
+
+void TestParcels()
+{
+    auto arterial = ParcelFixture(false, world::UrbanRoadClass::Arterial);
+    auto alley = ParcelFixture(false, world::UrbanRoadClass::Alley);
+    Check(world::TryGenerateCityLots(arterial, world::kWorldSeed)
+        && world::AuditCityLots(arterial).empty() && !arterial.lots.empty(),
+        "arterial road block receives valid set-back parcels");
+    Check(world::TryGenerateCityLots(alley, world::kWorldSeed)
+        && world::AuditCityLots(alley).empty(), "alley setbacks are valid");
+    Check(BuildableArea(arterial) == 236.0 * 236.0 && BuildableArea(alley) == 248.0 * 248.0,
+        "logical road width and sidewalk determine exact rectangular setbacks");
+    const auto hash = Fingerprint(arterial);
+    std::reverse(arterial.roads.begin(), arterial.roads.end());
+    std::reverse(arterial.roadNodes.begin(), arterial.roadNodes.end());
+    Check(world::TryGenerateCityLots(arterial, world::kWorldSeed), "lot stage can be repeated");
+    std::reverse(arterial.roads.begin(), arterial.roads.end());
+    std::reverse(arterial.roadNodes.begin(), arterial.roadNodes.end());
+    Check(Fingerprint(arterial) == hash, "parcel IDs and geometry ignore road/node input order");
+    auto concave = ParcelFixture(true, world::UrbanRoadClass::Local);
+    Check(world::TryGenerateCityLots(concave, world::kWorldSeed)
+        && world::AuditCityLots(concave).empty() && !concave.lots.empty(),
+        "concave block is decomposed without convex-hull filling");
+    for (const auto& area : concave.blocks.front().buildableAreas)
+        Check(world::TransportCoordinateDelta(concave.anchor.position.x, area.maximum.x) <= 128.0
+            || world::TransportCoordinateDelta(concave.anchor.position.z, area.maximum.z) <= 128.0,
+            "buildable rectangles exclude the concave notch");
+    auto narrow = ParcelFixture(false, world::UrbanRoadClass::Arterial, 16);
+    Check(world::TryGenerateCityLots(narrow, world::kWorldSeed) && narrow.lots.empty()
+        && narrow.blocks.front().buildableAreas.empty() && world::AuditCityLots(narrow).empty(),
+        "road setback can consume an entire narrow block without inventing parcels");
+    auto far = ParcelFixture(false, world::UrbanRoadClass::Local, 256,
+        { (std::numeric_limits<std::int64_t>::max)() - 1024,
+          (std::numeric_limits<std::int64_t>::min)() + 1024 });
+    Check(world::TryGenerateCityLots(far, world::kWorldSeed) && world::AuditCityLots(far).empty(),
+        "parcel clipping retains precision near int64 world limits");
+    if (!arterial.lots.empty())
+    {
+        auto broken = arterial;
+        auto duplicate = broken.lots.front(); duplicate.id ^= 1;
+        broken.lots.push_back(duplicate);
+        Check(!world::AuditCityLots(broken).empty(), "overlapping parcel geometry is detected");
+        broken = arterial; broken.lots.front().frontageRoad = 0;
+        Check(!world::AuditCityLots(broken).empty(), "missing parcel frontage is detected");
+        broken = arterial; ++broken.lots.front().entrance.x;
+        Check(!world::AuditCityLots(broken).empty(), "invalid parcel entrance is detected");
+        broken = arterial; broken.lots.front().block = 0;
+        Check(!world::AuditCityLots(broken).empty(), "unknown parent block is detected");
+        broken = arterial; broken.blocks.front().buildableAreas.front().minimum.x -= 1;
+        Check(!world::AuditCityLots(broken).empty(), "setback geometry tampering is detected");
+    }
+}
 }
 
 int main()
@@ -282,6 +383,7 @@ int main()
     TestLayout();
     TestSettlementScales();
     TestStreetFaces();
+    TestParcels();
     TestRepresentative();
     if (failures == 0) std::cout << "City layout tests passed.\n";
     return failures == 0 ? 0 : 1;

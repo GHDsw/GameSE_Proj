@@ -67,6 +67,35 @@ private:
     WorldPosition end_;
 };
 
+class ParcelAreaActor final : public Actor
+{
+public:
+    ParcelAreaActor(CityRectangle bounds, ActorColor color, bool parcel)
+        : Actor(bounds.minimum, 1.0f, color), bounds_(bounds), parcel_(parcel) {}
+    void Render(Renderer& renderer, const FloatingOrigin& origin, WorldPosition camera,
+        float scale, int viewport) const override
+    {
+        const double width = TransportCoordinateDelta(bounds_.minimum.x, bounds_.maximum.x);
+        const double depth = TransportCoordinateDelta(bounds_.minimum.z, bounds_.maximum.z);
+        // Parcel detail is suppressed while zoomed out; coarse buildable
+        // regions remain visible instead of submitting sub-pixel lot quads.
+        if ((std::min)(width, depth) * scale < (parcel_ ? 6.0 : 2.0)) return;
+        WorldPosition minimum = bounds_.minimum, maximum = bounds_.maximum;
+        if (parcel_ && (!TryMove(minimum, 1, 1, minimum) || !TryMove(maximum, -1, -1, maximum))) return;
+        const WorldPosition positions[4] = { minimum, { maximum.x, minimum.z }, maximum,
+            { minimum.x, maximum.z } };
+        ScreenPoint corners[4];
+        for (int i = 0; i < 4; ++i)
+            if (!Project(origin, positions[i], camera, scale, corners[i])) return;
+        if (!IntersectsViewport(corners, viewport, viewport)) return;
+        const auto color = Color();
+        renderer.DrawSolidQuad(corners, color.red, color.green, color.blue, color.alpha);
+    }
+private:
+    CityRectangle bounds_;
+    bool parcel_;
+};
+
 ActorColor CenterColor(UrbanCenterType type)
 {
     switch (type)
@@ -156,6 +185,20 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     for (const auto& cell : layout_.cells)
         scene_.AddRootActor(std::make_unique<GroundCellActor>(cell, layout_.cellMeters,
             districtColors.at(cell.district)));
+    for (const auto& block : layout_.blocks)
+    {
+        auto color = districtColors.at(block.district);
+        color.red += 0.04f; color.green += 0.04f; color.blue += 0.04f;
+        for (const auto& area : block.buildableAreas)
+            scene_.AddRootActor(std::make_unique<ParcelAreaActor>(area, color, false));
+    }
+    for (const auto& lot : layout_.lots)
+    {
+        auto color = districtColors.at(lot.district);
+        const float tint = 0.09f + static_cast<float>(Mix64(lot.id) % 4) * 0.025f;
+        color.red += tint; color.green += tint; color.blue += tint;
+        scene_.AddRootActor(std::make_unique<ParcelAreaActor>(lot.bounds, color, true));
+    }
     for (const auto& ring : layout_.boundary)
         for (std::size_t i = 0; i < ring.size(); ++i)
             scene_.AddRootActor(std::make_unique<CityLineActor>(ring[i], ring[(i + 1) % ring.size()],
@@ -166,9 +209,8 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     {
         const bool arterial = edge.roadClass == UrbanRoadClass::Arterial;
         const bool collector = edge.roadClass == UrbanRoadClass::Collector;
-        const bool alley = edge.roadClass == UrbanRoadClass::Alley;
         scene_.AddRootActor(std::make_unique<CityLineActor>(nodes.at(edge.a), nodes.at(edge.b),
-            arterial ? 16.0f : (collector ? 12.0f : (alley ? 4.0f : 7.0f)),
+            static_cast<float>(UrbanRoadWidthMeters(edge.roadClass)),
             arterial ? ActorColor{ 0.65f, 0.7f, 0.8f, 1.0f } :
                 (collector ? ActorColor{ 0.85f, 0.68f, 0.4f, 1.0f } :
                     ActorColor{ 0.42f, 0.47f, 0.52f, 1.0f })));
@@ -184,6 +226,7 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
         << " | rings " << layout_.boundary.size() << " | centers " << layout_.centers.size()
         << " | districts " << layout_.districts.size()
         << " | blocks " << layout_.blocks.size()
+        << " | lots " << layout_.lots.size()
         << " | roads " << layout_.roads.size() << " | gateways " << layout_.gateways.size()
         << " | growth limited " << layout_.growthLimited << '\n';
     return true;

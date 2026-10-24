@@ -9,7 +9,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kCityLayoutGeneratorVersion = 3;
+constexpr std::uint32_t kCityLayoutGeneratorVersion = 4;
 
 enum class UrbanCenterType : std::uint8_t
 {
@@ -75,6 +75,24 @@ struct UrbanRoadEdge
     float speedLimitKph = 50.0f;
 };
 
+// Logical width shared by setback generation and prototype rendering.
+inline std::int64_t UrbanRoadWidthMeters(UrbanRoadClass roadClass)
+{
+    switch (roadClass)
+    {
+    case UrbanRoadClass::Arterial: return 16;
+    case UrbanRoadClass::Collector: return 12;
+    case UrbanRoadClass::Local: return 7;
+    default: return 4;
+    }
+}
+
+struct CityRectangle
+{
+    WorldPosition minimum;
+    WorldPosition maximum;
+};
+
 struct CityGateway
 {
     std::uint64_t id = 0;
@@ -93,6 +111,19 @@ struct CityBlock
     std::vector<std::uint64_t> frontageRoads;
     double areaSquareMeters = 0.0;
     WorldPosition labelPosition;
+    // Disjoint conservative rectangles after road width and sidewalk setbacks.
+    std::vector<CityRectangle> buildableAreas;
+};
+
+struct CityLot
+{
+    std::uint64_t id = 0;
+    std::uint64_t block = 0;
+    std::uint64_t district = 0;
+    std::uint64_t frontageRoad = 0;
+    CityRectangle bounds;
+    WorldPosition entrance; // On the parcel boundary, facing frontageRoad.
+    WorldPosition roadAccess; // Corresponding point on the road centerline.
 };
 
 struct CityLayout
@@ -109,6 +140,7 @@ struct CityLayout
     std::vector<UrbanRoadEdge> roads;
     std::vector<CityGateway> gateways;
     std::vector<CityBlock> blocks;
+    std::vector<CityLot> lots;
     bool growthLimited = false;
 };
 

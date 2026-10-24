@@ -221,7 +221,14 @@ missing/duplicate faces, overlap, boundary/frontage/area/district/label validity
 street attributes, and fingerprints their data. Synthetic 7x7-land fixtures
 compare 256m downtown blocks with 768m industrial blocks, repeat generation with
 reordered inputs, and exclude water holes and narrow unclosed land.
-Complex faces with spurs/holes remain unmaterialized. Lots and buildings are next.
+Complex faces with spurs/holes remain unmaterialized.
+Version 4 clips disjoint conservative buildable rectangles from orthogonal blocks,
+reserving half the logical road width plus a 2m sidewalk. It subdivides road-facing
+parcels by district and records entrance/access points. Tests cover exact arterial
+and alley setbacks, concave notches, consumed narrow blocks, int64-limit precision,
+input-order determinism, overlap, invalid frontage/entrance/parent and tampered
+setbacks. Fingerprints include buildable regions and parcel data. Unfronted inner
+land remains vacant; building generation is the next milestone.
 
 ```powershell
 .\Tests\VerifyPhase5.ps1 -Configuration Debug

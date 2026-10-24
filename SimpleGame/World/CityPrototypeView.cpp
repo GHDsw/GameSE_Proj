@@ -1,4 +1,5 @@
 #include "CityPrototypeView.h"
+#include "../Scene/CityBuildingActor.h"
 
 #include <algorithm>
 #include <chrono>
@@ -215,6 +216,18 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
                 (collector ? ActorColor{ 0.85f, 0.68f, 0.4f, 1.0f } :
                     ActorColor{ 0.42f, 0.47f, 0.52f, 1.0f })));
     }
+    std::map<std::uint64_t, float> wealth;
+    for (const auto& district : layout_.districts) wealth.emplace(district.id, district.wealth);
+    std::vector<const CityBuilding*> buildings;
+    for (const auto& building : layout_.buildings) buildings.push_back(&building);
+    const auto depth = [&](const CityBuilding& b)
+    { return TransportCoordinateDelta(layout_.anchor.position.x, b.footprint.maximum.x)
+        + TransportCoordinateDelta(layout_.anchor.position.z, b.footprint.maximum.z); };
+    std::sort(buildings.begin(), buildings.end(), [&](const CityBuilding* a, const CityBuilding* b)
+    { const double da = depth(*a), db = depth(*b); return da != db ? da > db : a->id < b->id; });
+    for (const auto* building : buildings)
+        scene_.AddRootActor(std::make_unique<CityBuildingActor>(*building,
+            layout_.anchor.profile.primaryIndustry, wealth.at(building->district)));
     for (const auto& block : layout_.blocks)
         scene_.AddRootActor(std::make_unique<Actor>(block.labelPosition, 3.0f,
             ActorColor{ 0.8f, 0.85f, 0.9f, 1.0f }));
@@ -222,13 +235,26 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
         scene_.AddRootActor(std::make_unique<Actor>(center.position, 10.0f, CenterColor(center.type)));
     ready_ = true;
     arrival = layout_.anchor.position;
+    int contracts = 0, clinics = 0, retail = 0, headquarters = 0;
+    for (const auto& building : layout_.buildings)
+    {
+        contracts += building.use == BuildingUse::ContractOffice;
+        clinics += building.use == BuildingUse::Clinic;
+        retail += building.use == BuildingUse::Retail;
+        headquarters += building.headquarters;
+    }
     std::cout << "Phase5 city " << layout_.anchor.id << " | cells " << layout_.cells.size()
         << " | rings " << layout_.boundary.size() << " | centers " << layout_.centers.size()
         << " | districts " << layout_.districts.size()
         << " | blocks " << layout_.blocks.size()
         << " | lots " << layout_.lots.size()
+        << " | buildings " << layout_.buildings.size()
+        << " | HQ " << headquarters << " | contracts " << contracts
+        << " | clinics " << clinics << " | retail " << retail
         << " | roads " << layout_.roads.size() << " | gateways " << layout_.gateways.size()
         << " | growth limited " << layout_.growthLimited << '\n';
+    if (layout_.anchor.type >= SettlementType::City && (contracts < 3 || headquarters == 0))
+        std::cerr << "Phase5: additional suitable parcels are needed for city landmarks/services.\n";
     return true;
 }
 

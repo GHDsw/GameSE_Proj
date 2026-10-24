@@ -296,6 +296,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
     index = Index(layout);
     layout.blocks.clear();
     layout.lots.clear(); // Invalidate downstream data when streets are rebuilt.
+    layout.buildings.clear();
     for (const auto& face : ExtractFaces(index))
     {
         CityBlock block;

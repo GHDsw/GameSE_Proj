@@ -180,6 +180,8 @@
     <ClInclude Include="World\CityLayout.h" />
     <ClInclude Include="World\CityStreets.h" />
     <ClInclude Include="World\CityLots.h" />
+    <ClInclude Include="World\CityBuildings.h" />
+    <ClInclude Include="Scene\CityBuildingActor.h" />
     <ClInclude Include="World\CityPrototypeView.h" />
     <ClInclude Include="World\Transport.h" />
     <ClInclude Include="World\TransportBackbone.h" />
@@ -201,6 +203,12 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="World\CityLots.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="World\CityBuildings.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Scene\CityBuildingActor.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="World\CityPrototypeView.cpp">

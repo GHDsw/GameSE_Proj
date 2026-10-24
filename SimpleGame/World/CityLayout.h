@@ -9,7 +9,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kCityLayoutGeneratorVersion = 4;
+constexpr std::uint32_t kCityLayoutGeneratorVersion = 5;
 
 enum class UrbanCenterType : std::uint8_t
 {
@@ -126,6 +126,31 @@ struct CityLot
     WorldPosition roadAccess; // Corresponding point on the road centerline.
 };
 
+enum class BuildingUse : std::uint8_t
+{
+    Apartment, Tenement, OfficeTower, Retail, Clinic, ContractOffice,
+    Factory, Warehouse, Workshop, Government, Club
+};
+
+struct CityBuilding
+{
+    std::uint64_t id = 0;
+    std::uint64_t lot = 0;
+    std::uint64_t district = 0;
+    BuildingUse use = BuildingUse::Apartment;
+    CityRectangle footprint;
+    int floors = 1;
+    int residents = 0;
+    int workers = 0;
+    int opensMinute = 0;
+    int closesMinute = 1440; // opens > closes denotes overnight operation.
+    WorldPosition entrance;
+    std::uint64_t interiorSeed = 0;
+    std::uint8_t facadeVariant = 0;
+    bool headquarters = false;
+    bool enterable = false; // Future materialization eligibility, not a working door.
+};
+
 struct CityLayout
 {
     CityAnchor anchor;
@@ -141,6 +166,7 @@ struct CityLayout
     std::vector<CityGateway> gateways;
     std::vector<CityBlock> blocks;
     std::vector<CityLot> lots;
+    std::vector<CityBuilding> buildings;
     bool growthLimited = false;
 };
 

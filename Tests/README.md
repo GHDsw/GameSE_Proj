@@ -228,7 +228,14 @@ parcels by district and records entrance/access points. Tests cover exact arteri
 and alley setbacks, concave notches, consumed narrow blocks, int64-limit precision,
 input-order determinism, overlap, invalid frontage/entrance/parent and tampered
 setbacks. Fingerprints include buildable regions and parcel data. Unfronted inner
-land remains vacant; building generation is the next milestone.
+land remains vacant.
+Version 5 adds one set-back building per parcel, district-dependent uses, floors,
+capacities, opening hours, entrance alignment, interior seeds, headquarters and
+feasible rich/poor service reservations. Tests include reordered inputs,
+missing/duplicate/out-of-lot buildings, invalid doors/hours, tallest-headquarters
+and feasible contract-office requirements. A sparse fixture permits fewer uses.
+Building metadata is fingerprinted. The building Actor is not part of CPU tests;
+application compilation and visual checks remain the user's responsibility.
 
 ```powershell
 .\Tests\VerifyPhase5.ps1 -Configuration Debug

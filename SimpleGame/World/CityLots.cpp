@@ -209,6 +209,7 @@ bool TryGenerateCityLots(CityLayout& layout, std::uint64_t seed)
         if (district.id == 0 || district.type > DistrictType::Government
             || !districts.emplace(district.id, district.type).second) return false;
     layout.lots.clear();
+    layout.buildings.clear();
     for (auto& block : layout.blocks)
     {
         std::vector<Boundary> edges;

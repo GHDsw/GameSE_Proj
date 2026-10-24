@@ -6,6 +6,7 @@
 #include "../SimpleGame/World/CityLayout.h"
 #include "../SimpleGame/World/CityStreets.h"
 #include "../SimpleGame/World/CityLots.h"
+#include "../SimpleGame/World/CityBuildings.h"
 
 namespace
 {
@@ -52,6 +53,15 @@ std::uint64_t Fingerprint(const world::CityLayout& layout)
         add(lot.bounds.minimum.x); add(lot.bounds.minimum.z);
         add(lot.bounds.maximum.x); add(lot.bounds.maximum.z);
         add(lot.entrance.x); add(lot.entrance.z); add(lot.roadAccess.x); add(lot.roadAccess.z);
+    }
+    for (const auto& b : layout.buildings)
+    {
+        add(b.id); add(b.lot); add(b.district); add(static_cast<std::uint64_t>(b.use));
+        add(b.footprint.minimum.x); add(b.footprint.minimum.z);
+        add(b.footprint.maximum.x); add(b.footprint.maximum.z);
+        add(b.floors); add(b.residents); add(b.workers); add(b.opensMinute); add(b.closesMinute);
+        add(b.entrance.x); add(b.entrance.z); add(b.interiorSeed); add(b.facadeVariant);
+        add(b.headquarters); add(b.enterable);
     }
     for (const auto& gate : layout.gateways) { add(gate.id); add(gate.roadNode); add(gate.transportLink); }
     return hash;
@@ -107,6 +117,7 @@ void TestLayout()
     Check(corporate && government && rich && poor, "city has corporate, civic, rich and poor districts");
     Check(!layout.blocks.empty(), "generated city has bounded road blocks");
     Check(!layout.lots.empty(), "generated city has road-fronting parcels");
+    Check(layout.buildings.size() == layout.lots.size(), "each parcel receives a building");
     const auto hash = Fingerprint(layout);
     std::reverse(network.links.begin(), network.links.end());
     world::CityLayout repeated;
@@ -376,6 +387,70 @@ void TestParcels()
         Check(!world::AuditCityLots(broken).empty(), "setback geometry tampering is detected");
     }
 }
+
+void TestBuildings()
+{
+    world::CityLayout layout;
+    layout.anchor.id = 1001; layout.anchor.type = world::SettlementType::City;
+    layout.anchor.profile.verticality = 0.8f;
+    for (int i = 0; i < 3; ++i)
+    {
+        world::UrbanDistrict district;
+        district.id = 1100 + i; district.density = 0.8f;
+        district.wealth = i == 0 ? 0.9f : 0.2f;
+        district.type = i == 0 ? world::DistrictType::Corporate
+            : (i == 1 ? world::DistrictType::ResidentialLow : world::DistrictType::Commercial);
+        layout.districts.push_back(district);
+    }
+    for (int i = 0; i < 30; ++i)
+    {
+        world::CityLot lot;
+        lot.id = 1200 + i; lot.district = 1100 + i % 3;
+        lot.bounds = { { -80000 + i * 64, -50000 }, { -79952 + i * 64, -49952 } };
+        lot.entrance = { -79976 + i * 64, -50000 };
+        lot.roadAccess = { lot.entrance.x, -50006 };
+        layout.lots.push_back(lot);
+    }
+    Check(world::TryGenerateCityBuildings(layout, world::kWorldSeed)
+        && world::AuditCityBuildings(layout).empty(), "buildings fit parcels and retain road-facing doors");
+    Check(layout.buildings.size() == 30, "one building per valid parcel");
+    int hq = 0, contracts = 0;
+    for (const auto& b : layout.buildings)
+    { hq += b.headquarters; contracts += b.use == world::BuildingUse::ContractOffice; }
+    Check(hq == 1 && contracts >= 3, "viable city reserves a headquarters and three contract offices");
+    const auto hash = Fingerprint(layout);
+    std::reverse(layout.lots.begin(), layout.lots.end());
+    std::reverse(layout.districts.begin(), layout.districts.end());
+    Check(world::TryGenerateCityBuildings(layout, world::kWorldSeed), "building stage repeats");
+    std::reverse(layout.lots.begin(), layout.lots.end());
+    std::reverse(layout.districts.begin(), layout.districts.end());
+    Check(Fingerprint(layout) == hash, "building generation ignores parcel/district input order");
+    if (layout.buildings.empty()) return;
+    auto broken = layout; broken.buildings.front().footprint.minimum = layout.lots.front().bounds.minimum;
+    Check(!world::AuditCityBuildings(broken).empty(), "building parcel infringement is detected");
+    broken = layout; ++broken.buildings.front().entrance.x;
+    Check(!world::AuditCityBuildings(broken).empty(), "disconnected building door is detected");
+    broken = layout; broken.buildings.push_back(broken.buildings.front());
+    Check(!world::AuditCityBuildings(broken).empty(), "two buildings on one parcel are detected");
+    broken = layout; broken.buildings.clear();
+    Check(!world::AuditCityBuildings(broken).empty(), "missing buildings are detected");
+    broken = layout;
+    for (auto& b : broken.buildings) if (b.headquarters) b.floors = 1;
+    Check(!world::AuditCityBuildings(broken).empty(), "headquarters must be the tallest");
+    broken = layout;
+    for (auto& b : broken.buildings)
+        if (b.use == world::BuildingUse::ContractOffice) b.use = world::BuildingUse::Retail;
+    Check(!world::AuditCityBuildings(broken).empty(), "missing feasible contract offices are detected");
+    broken = layout; broken.buildings.front().closesMinute = 1441;
+    Check(!world::AuditCityBuildings(broken).empty(), "invalid building opening hours are detected");
+    auto sparse = layout; sparse.lots.resize(1);
+    Check(world::TryGenerateCityBuildings(sparse, world::kWorldSeed)
+        && world::AuditCityBuildings(sparse).empty(), "small land supply does not fabricate overlapping services");
+    const auto sparseHash = Fingerprint(sparse);
+    sparse.anchor.profile.verticality = std::numeric_limits<float>::quiet_NaN();
+    Check(!world::TryGenerateCityBuildings(sparse, world::kWorldSeed) && Fingerprint(sparse) == sparseHash,
+        "invalid verticality is rejected before replacing buildings");
+}
 }
 
 int main()
@@ -384,6 +459,7 @@ int main()
     TestSettlementScales();
     TestStreetFaces();
     TestParcels();
+    TestBuildings();
     TestRepresentative();
     if (failures == 0) std::cout << "City layout tests passed.\n";
     return failures == 0 ? 0 : 1;

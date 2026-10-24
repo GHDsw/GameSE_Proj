@@ -206,3 +206,21 @@ machine-dependent timing assertion. Measurements are saved to `planning.log`.
 City candidate probes occupy at most 8,192 fixed slots (one MiB of payload).
 The other bounds remain 1,024 city regions, 32 plans, and 128 detailed routes.
 See `Doc/PHASE4_STATUS.md` for completion evidence and the Phase 5 handoff.
+
+## Phase 5 initial city layout (not yet executed)
+
+`CityLayoutTests.cpp` covers connected terrain-based growth, ring/footprint area,
+coastal exclusion, center/gateway reachability, incoming-link order, concurrent
+generation, mutation detection, failure preservation, and world-edge failure.
+This initial milestone does not generate districts, blocks, lots or buildings.
+
+```powershell
+.\Tests\VerifyPhase5.ps1 -Configuration Debug
+.\Tests\VerifyPhase5.ps1 -Configuration Release
+```
+
+These commands build and execute the CPU tests only; build the application
+normally in Visual Studio and press C to visit the representative city prototype.
+The assistant did not run these builds/tests or launch the application, respecting
+the user's build/visual-verification preference after Phase 4.
+See `Doc/PHASE5_STATUS.md` for expected colors, limitations and the next milestone.

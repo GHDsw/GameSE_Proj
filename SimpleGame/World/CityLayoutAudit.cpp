@@ -1,0 +1,154 @@
+#include "CityLayout.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <queue>
+#include <set>
+#include <utility>
+
+namespace world
+{
+std::vector<std::string> AuditCityLayout(const CityLayout& layout)
+{
+    std::vector<std::string> issues;
+    using Key = std::pair<std::int64_t, std::int64_t>;
+    const auto key = [](WorldPosition p) { return Key{ p.x, p.z }; };
+    if (layout.cellMeters < 128 || layout.cellMeters > 1024
+        || layout.cells.empty() || layout.boundary.empty())
+        return { "Missing city footprint." };
+    std::map<Key, WorldPosition> cells;
+    std::set<std::uint64_t> cellIds;
+    for (const auto& cell : layout.cells)
+    {
+        WorldPosition expected;
+        if (!cells.emplace(Key{ cell.coordinate.x, cell.coordinate.z }, cell.position).second
+            || !cellIds.insert(cell.id).second) issues.push_back("Duplicate city cell.");
+        if (cell.coordinate.x < -48 || cell.coordinate.x > 48
+            || cell.coordinate.z < -48 || cell.coordinate.z > 48
+            || !TryMove(layout.anchor.position, cell.coordinate.x * layout.cellMeters,
+                cell.coordinate.z * layout.cellMeters, expected)
+            || key(expected) != key(cell.position)) issues.push_back("Invalid city cell position.");
+    }
+    const auto cellAt = [&](WorldPosition position)
+    {
+        const auto x = TransportCoordinateDelta(layout.anchor.position.x, position.x);
+        const auto z = TransportCoordinateDelta(layout.anchor.position.z, position.z);
+        return Key{ static_cast<std::int64_t>(std::floor((x + layout.cellMeters / 2) / layout.cellMeters)),
+            static_cast<std::int64_t>(std::floor((z + layout.cellMeters / 2) / layout.cellMeters)) };
+    };
+    std::set<Key> visited;
+    std::queue<Key> pendingCells;
+    if (cells.count({ 0, 0 })) { visited.insert({ 0, 0 }); pendingCells.push({ 0, 0 }); }
+    constexpr int directions[4][2] = { { -1, 0 }, { 0, -1 }, { 0, 1 }, { 1, 0 } };
+    while (!pendingCells.empty())
+    {
+        const auto current = pendingCells.front(); pendingCells.pop();
+        for (const auto& d : directions)
+        {
+            const Key next = { current.first + d[0], current.second + d[1] };
+            if (cells.count(next) && visited.insert(next).second) pendingCells.push(next);
+        }
+    }
+    if (visited.size() != cells.size()) issues.push_back("Disconnected city footprint.");
+    double area = 0.0;
+    int outerRings = 0;
+    std::set<Key> vertices;
+    for (const auto& ring : layout.boundary)
+    {
+        if (ring.size() < 4) { issues.push_back("Invalid boundary ring."); continue; }
+        double signedArea = 0.0;
+        for (std::size_t i = 0; i < ring.size(); ++i)
+        {
+            const auto a = ring[i], b = ring[(i + 1) % ring.size()];
+            const auto dx = TransportCoordinateDelta(a.x, b.x);
+            const auto dz = TransportCoordinateDelta(a.z, b.z);
+            if (!vertices.insert(key(a)).second || (dx != 0.0 && dz != 0.0)
+                || std::fabs(dx) + std::fabs(dz) != layout.cellMeters)
+                issues.push_back("Boundary crossing, duplicate vertex or broken edge.");
+            const auto ax = TransportCoordinateDelta(layout.anchor.position.x, a.x);
+            const auto az = TransportCoordinateDelta(layout.anchor.position.z, a.z);
+            const auto bx = TransportCoordinateDelta(layout.anchor.position.x, b.x);
+            const auto bz = TransportCoordinateDelta(layout.anchor.position.z, b.z);
+            signedArea += ax * bz - bx * az;
+        }
+        if (signedArea > 0.0) ++outerRings;
+        if (signedArea == 0.0) issues.push_back("Zero-area boundary.");
+        area += signedArea * 0.5;
+    }
+    const double expectedArea = static_cast<double>(cells.size()) * layout.cellMeters * layout.cellMeters;
+    if (outerRings != 1 || area != expectedArea) issues.push_back("Boundary area does not match footprint.");
+    std::map<std::uint64_t, WorldPosition> nodes;
+    std::map<Key, std::uint64_t> positionIds;
+    for (const auto& node : layout.roadNodes)
+        if (!nodes.emplace(node.id, node.position).second
+            || !positionIds.emplace(key(node.position), node.id).second)
+            issues.push_back("Duplicate road node or unmerged junction.");
+    std::map<std::uint64_t, std::set<std::uint64_t>> graph;
+    std::set<std::uint64_t> edgeIds;
+    std::set<std::pair<std::uint64_t, std::uint64_t>> pairs;
+    for (const auto& edge : layout.roads)
+    {
+        const auto pair = std::minmax(edge.a, edge.b);
+        if (edge.a == edge.b || !nodes.count(edge.a) || !nodes.count(edge.b)
+            || !edgeIds.insert(edge.id).second || !pairs.emplace(pair.first, pair.second).second)
+        { issues.push_back("Invalid or duplicate road edge."); continue; }
+        graph[edge.a].insert(edge.b); graph[edge.b].insert(edge.a);
+        const auto a = nodes.at(edge.a), b = nodes.at(edge.b);
+        for (int probe = 1; probe <= 3; ++probe)
+        {
+            WorldPosition point;
+            if (!TryMove(a, static_cast<std::int64_t>(std::llround(TransportCoordinateDelta(a.x, b.x) * probe / 4.0)),
+                static_cast<std::int64_t>(std::llround(TransportCoordinateDelta(a.z, b.z) * probe / 4.0)), point)
+                || !cells.count(cellAt(point))) issues.push_back("Road leaves city footprint.");
+        }
+    }
+    std::set<std::uint64_t> reachable;
+    std::queue<std::uint64_t> pending;
+    const auto root = positionIds.find(key(layout.anchor.position));
+    if (root != positionIds.end()) { reachable.insert(root->second); pending.push(root->second); }
+    while (!pending.empty())
+    {
+        const auto current = pending.front(); pending.pop();
+        for (const auto next : graph[current]) if (reachable.insert(next).second) pending.push(next);
+    }
+    std::set<std::uint64_t> centerIds, gatewayIds;
+    int downtowns = 0;
+    for (const auto& center : layout.centers)
+    {
+        if (center.type == UrbanCenterType::Downtown)
+        {
+            ++downtowns;
+            if (key(center.position) != key(layout.anchor.position))
+                issues.push_back("Downtown does not match the city anchor.");
+        }
+        const auto node = positionIds.find(key(center.position));
+        if (!centerIds.insert(center.id).second
+            || Key{ center.cell.x, center.cell.z } != cellAt(center.position)
+            || !cells.count(cellAt(center.position))
+            || node == positionIds.end() || !reachable.count(node->second))
+            issues.push_back("Unreachable, duplicate or exterior urban center.");
+    }
+    if (downtowns != 1) issues.push_back("Missing or duplicated downtown.");
+    if (reachable.size() != nodes.size()) issues.push_back("Disconnected road graph.");
+    for (const auto& gateway : layout.gateways)
+    {
+        bool onBoundary = false;
+        for (const auto& ring : layout.boundary)
+            for (std::size_t i = 0; i < ring.size(); ++i)
+            {
+                const auto a = ring[i], b = ring[(i + 1) % ring.size()];
+                const auto p = gateway.position;
+                onBoundary |= (a.x == b.x && p.x == a.x
+                    && p.z >= (std::min)(a.z, b.z) && p.z <= (std::max)(a.z, b.z))
+                    || (a.z == b.z && p.z == a.z
+                        && p.x >= (std::min)(a.x, b.x) && p.x <= (std::max)(a.x, b.x));
+            }
+        if (!onBoundary) issues.push_back("Gateway does not meet the city boundary.");
+        if (!gatewayIds.insert(gateway.id).second || !nodes.count(gateway.roadNode)
+            || key(nodes.at(gateway.roadNode)) != key(gateway.position)
+            || !reachable.count(gateway.roadNode)) issues.push_back("Invalid or unreachable city gateway.");
+    }
+    return issues;
+}
+}

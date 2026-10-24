@@ -54,6 +54,12 @@
     <ClInclude Include="World\CityDebugView.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="World\CityLayout.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="World\CityPrototypeView.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
     <ClInclude Include="World\TransportBackbone.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
@@ -81,6 +87,18 @@
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="Renderer.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="Scene\Actor.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="World\CityLayout.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="World\CityLayoutAudit.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="World\CityPrototypeView.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="RendererQuad.cpp">

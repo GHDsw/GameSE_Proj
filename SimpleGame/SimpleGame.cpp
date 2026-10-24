@@ -27,6 +27,7 @@ but WITHOUT ANY WARRANTY.
 #include "Renderer.h"
 #include "Scene/SceneGraph.h"
 #include "World/CityDebugView.h"
+#include "World/CityPrototypeView.h"
 #include "World/PlayerMovement.h"
 #include "World/WorldSeed.h"
 #include "World/TerrainDebugView.h"
@@ -52,6 +53,7 @@ world::TransportGenerator gTransport(gTerrain, gCities);
 world::TerrainDebugView gTerrainView;
 world::TransportDebugView gTransportView;
 world::CityDebugView gCityView;
+world::CityPrototypeView gCityPrototype;
 world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
 float gPixelsPerMeter = 4.0f;
 
@@ -282,6 +284,10 @@ void UpdateDebugTitle()
     const world::TerrainSample terrain = gTerrain.Sample(position);
     std::wostringstream title;
     title << std::fixed << std::setprecision(2);
+    if (gCityPrototype.IsLoading())
+        title << L"도시 구조 준비 중 | ";
+    else if (gCityPrototype.HasLayout())
+        title << L"도시 구조 초기안 | ";
     if (gPixelsPerMeter <= 0.12f && gTransportView.AuditRevision() != 0)
     {
         const world::TransportAuditReport& audit = gTransportView.LastAudit();
@@ -373,6 +379,22 @@ void UpdateMovement(int)
     }
     if (gPlayer)
     {
+        world::WorldPosition arrival;
+        const bool cityWasLoading = gCityPrototype.IsLoading();
+        if (gCityPrototype.Update(arrival))
+        {
+            gPlayer->SetPosition(arrival);
+            gOrigin.Rebase(arrival);
+            gMovement = {};
+            gPixelsPerMeter = 0.125f;
+            gTitleDirty = true;
+            glutPostRedisplay();
+        }
+        else if (cityWasLoading && !gCityPrototype.IsLoading())
+        {
+            gTitleDirty = true;
+            glutPostRedisplay();
+        }
         bool cacheChanged = gCityView.Update(gCities, gPlayer->Position(),
             gPixelsPerMeter);
         cacheChanged = gTransportView.Update(gTransport, gPlayer->Position(),
@@ -499,6 +521,7 @@ void RenderScene()
         diagnostics.cityDrawCalls = afterCity - afterTransport;
 
         const Clock::time_point actorStart = Clock::now();
+        gCityPrototype.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter, kWindowSize);
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
         diagnostics.actorMilliseconds = ElapsedMilliseconds(actorStart,
             Clock::now());
@@ -525,7 +548,9 @@ void KeyInput(unsigned char key, int, int)
     if (!gPlayer)
         return;
 
-    if (key == '+' || key == '=')
+    if (key == 'c' || key == 'C')
+        gCityPrototype.Request(gTerrain, gCities, gTransport);
+    else if (key == '+' || key == '=')
         gPixelsPerMeter = (std::min)(4.0f, gPixelsPerMeter * 2.0f);
     else if (key == '-' || key == '_')
         gPixelsPerMeter = (std::max)(0.0078125f, gPixelsPerMeter * 0.5f);

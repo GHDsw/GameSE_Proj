@@ -2,6 +2,8 @@
 
 #include "../World/WorldCoordinates.h"
 
+class Renderer;
+
 struct ActorColor
 {
     float red = 1.0f;
@@ -17,6 +19,8 @@ public:
         : position_(position), size_(size), color_(color) {}
 
     virtual ~Actor() = default;
+    virtual void Render(Renderer& renderer, const world::FloatingOrigin& origin,
+        world::WorldPosition camera, float pixelsPerMeter, int viewportSize) const;
 
     world::WorldPosition Position() const { return position_; }
     void SetPosition(world::WorldPosition position) { position_ = position; }

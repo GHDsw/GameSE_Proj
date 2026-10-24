@@ -21,28 +21,15 @@ public:
     }
 
     void Render(Renderer& renderer, const world::FloatingOrigin& origin,
-        world::WorldPosition camera, float pixelsPerMeter) const
+        world::WorldPosition camera, float pixelsPerMeter, int viewportSize) const
     {
         if (actor_)
-        {
-            float x = 0.0f;
-            float z = 0.0f;
-            float cameraX = 0.0f;
-            float cameraZ = 0.0f;
-            if (origin.TryToLocal(actor_->Position(), x, z)
-                && origin.TryToLocal(camera, cameraX, cameraZ))
-            {
-                const ActorColor color = actor_->Color();
-                const world::ScreenPoint point = world::ProjectElevated(
-                    x - cameraX, z - cameraZ, actor_->Elevation(), pixelsPerMeter);
-                renderer.DrawSolidRect(point.x, point.y, 0.0f, actor_->Size(),
-                    color.red, color.green, color.blue, color.alpha);
-            }
-        }
+            actor_->Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
 
         for (const auto& child : children_)
-            child->Render(renderer, origin, camera, pixelsPerMeter);
+            child->Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
     }
+    void ClearChildren() { children_.clear(); }
 
 private:
     std::unique_ptr<Actor> actor_;
@@ -58,10 +45,11 @@ public:
     }
 
     void Render(Renderer& renderer, const world::FloatingOrigin& origin,
-        world::WorldPosition camera, float pixelsPerMeter) const
+        world::WorldPosition camera, float pixelsPerMeter, int viewportSize = 800) const
     {
-        root_.Render(renderer, origin, camera, pixelsPerMeter);
+        root_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
     }
+    void Clear() { root_.ClearChildren(); }
 
 private:
     SceneNode root_;

@@ -329,3 +329,11 @@ Street fixtures explicitly use a medium-density City to keep their fixed-geometr
 expectations meaningful rather than implicitly relying on default Outpost data.
 F5 UI selection, real-world candidate availability and new layouts require user
 application verification. See Doc/PHASE6_STATUS.md for the first-slice scope and gaps.
+
+Comparison CPU cases cover all 11 building uses (exclusive residential/office/
+industrial/other groups), cell area, mean/maximum floors, access and error counts,
+empty-layout zero denominators and order-independent formatting. These additions
+are not yet executed. Application verification should visit C and three F5 samples,
+inspect .build/phase6/city_comparison.txt, repeat a city without duplicating its ID,
+and use F2 to resave. Only successful structural audits enter the session history;
+it retains at most four compact summaries, not four layouts or Actor scenes.

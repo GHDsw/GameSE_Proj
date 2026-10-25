@@ -16,6 +16,8 @@ namespace world
 {
 namespace
 {
+constexpr std::size_t kMaximumComparisonCities = 4;
+
 bool Project(const FloatingOrigin& origin, WorldPosition position, WorldPosition camera,
     float scale, ScreenPoint& result)
 {
@@ -169,6 +171,7 @@ void CityPrototypeView::Request(const TerrainGenerator& terrain, const CityGener
         {
             const auto issues = AuditCityLayout(result.layout);
             const auto diagnostics = AnalyzeCity(result.layout);
+            result.summary = SummarizeCity(result.layout, diagnostics, issues.size());
             result.observations = diagnostics.observations.size();
             result.report = FormatCityDiagnostics(result.layout, diagnostics, issues);
             result.report += "\nGeneration and diagnostics (ms): " + std::to_string(
@@ -196,6 +199,18 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
         lastReport_ = std::string("City sample generation exception: ") + error.what() + '\n';
         WriteDiagnostics();
         std::cerr << "City prototype generation failed: " << error.what() << '\n'; return false;
+    }
+    if (result.success)
+    {
+        const auto existing = std::find_if(comparisonSummaries_.begin(), comparisonSummaries_.end(),
+            [&](const CityComparisonSummary& s) { return s.city == result.summary.city; });
+        if (existing != comparisonSummaries_.end()) *existing = result.summary;
+        else
+        {
+            if (comparisonSummaries_.size() >= kMaximumComparisonCities)
+                comparisonSummaries_.erase(comparisonSummaries_.begin());
+            comparisonSummaries_.push_back(result.summary);
+        }
     }
     lastReport_ = std::move(result.report);
     WriteDiagnostics();
@@ -329,6 +344,15 @@ void CityPrototypeView::WriteDiagnostics() const
         file.close();
         if (!file) { std::cerr << "City report could not be written: " << path.u8string() << '\n'; return; }
         std::cout << "City diagnostics: " << path.u8string() << '\n';
+        if (!comparisonSummaries_.empty())
+        {
+            const auto comparisonPath = path.parent_path() / "city_comparison.txt";
+            std::ofstream comparison(comparisonPath, std::ios::binary | std::ios::trunc);
+            if (comparison) comparison << "\xEF\xBB\xBF" << FormatCityComparison(comparisonSummaries_);
+            comparison.close();
+            if (!comparison) std::cerr << "City comparison could not be written: " << comparisonPath.u8string() << '\n';
+            else std::cout << "City comparison: " << comparisonPath.u8string() << '\n';
+        }
     }
     catch (const std::exception& error)
     { std::cerr << "City report write failed: " << error.what() << '\n'; }

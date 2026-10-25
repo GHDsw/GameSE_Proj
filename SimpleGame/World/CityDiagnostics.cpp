@@ -255,6 +255,61 @@ CityDiagnostics AnalyzeCity(const CityLayout& layout)
     return result;
 }
 
+CityComparisonSummary SummarizeCity(const CityLayout& layout, const CityDiagnostics& diagnostics,
+    std::size_t structuralIssues)
+{
+    CityComparisonSummary result;
+    result.city = layout.anchor.id; result.grade = layout.anchor.type;
+    result.industry = layout.anchor.profile.primaryIndustry;
+    result.cells = layout.cells.size(); result.districts = layout.districts.size();
+    result.blocks = layout.blocks.size(); result.buildings = layout.buildings.size();
+    result.reachableBuildings = diagnostics.reachableBuildings;
+    result.observations = diagnostics.observations.size(); result.structuralIssues = structuralIssues;
+    result.squareKilometers = static_cast<double>(result.cells) * layout.cellMeters * layout.cellMeters / 1000000.0;
+    for (const auto& building : layout.buildings)
+    {
+        result.totalFloors += building.floors;
+        result.maximumFloors = (std::max)(result.maximumFloors, building.floors);
+        switch (building.use)
+        {
+        case BuildingUse::Apartment:
+        case BuildingUse::Tenement: ++result.residential; break;
+        case BuildingUse::OfficeTower: ++result.office; break;
+        case BuildingUse::Factory:
+        case BuildingUse::Warehouse:
+        case BuildingUse::Workshop: ++result.industrial; break;
+        default: ++result.other; break;
+        }
+    }
+    return result;
+}
+
+std::string FormatCityComparison(std::vector<CityComparisonSummary> summaries)
+{
+    std::sort(summaries.begin(), summaries.end(), [](const CityComparisonSummary& a, const CityComparisonSummary& b)
+    { return a.city < b.city; });
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text << std::fixed << std::setprecision(2);
+    text << "[도시 구조 비교]\n내부 생성기: " << kCityLayoutGeneratorVersion
+        << "\nID | 등급 | 주력 산업 | 시가지㎢ | 지구/블록 | 건물 | 평균/최고 층수 | 주거%/업무%/산업%/기타% | 건물 도로접근% | 구조오류/관찰\n";
+    for (const auto& s : summaries)
+    {
+        const auto percent = [&](std::size_t count)
+        { return s.buildings == 0 ? 0.0 : 100.0 * count / s.buildings; };
+        text << s.city << " | " << SettlementName(s.grade) << " | " << IndustryName(s.industry)
+            << " | " << s.squareKilometers << " | " << s.districts << '/' << s.blocks
+            << " | " << s.buildings << " | " << (s.buildings == 0 ? 0.0 : static_cast<double>(s.totalFloors) / s.buildings)
+            << '/' << s.maximumFloors << " | " << percent(s.residential) << '/' << percent(s.office)
+            << '/' << percent(s.industrial) << '/' << percent(s.other)
+            << " | " << percent(s.reachableBuildings) << " | " << s.structuralIssues << '/' << s.observations << '\n';
+    }
+    text << "시가지는 셀 면적 합계이며 외곽 경계 상자의 면적이 아니다. 용도 비율은 건물 수 기준이다.\n"
+        << "주거=아파트·연립, 업무=사무실, 산업=공장·창고·작업장, 기타=상점·의료·국가시설·의뢰소·유흥 등.\n"
+        << "도로접근은 그래프 연결 기준이며 보행 충돌·서비스 구현·화면 검증을 뜻하지 않는다.\n";
+    return text.str();
+}
+
 std::string FormatCityDiagnostics(const CityLayout& layout, const CityDiagnostics& diagnostics,
     const std::vector<std::string>& structuralIssues)
 {
@@ -275,6 +330,7 @@ std::string FormatCityDiagnostics(const CityLayout& layout, const CityDiagnostic
         << " | 오염 " << profile.pollution << " | 산업화 " << profile.industrialization
         << " | 수직성 " << profile.verticality << " | 도로 규칙성 " << profile.roadRegularity << "\n\n"
         << std::setprecision(0);
+    text << FormatCityComparison({ SummarizeCity(layout, diagnostics, structuralIssues.size()) }) << '\n';
     text << "[지구별 생성 단계]\nID | 구역 | 셀(2×2 후보) | 보호 핵심 부지 | 기본 블록 간격(m) | 블록 | 건축가능㎡ | 필지(건물용/공공예약) | 건물(접근가능)\n";
     for (const auto& s : diagnostics.districts)
         text << s.id << " | " << DistrictName(s.type) << " | " << s.cells << '(' << s.completeLandPatches << ") | "

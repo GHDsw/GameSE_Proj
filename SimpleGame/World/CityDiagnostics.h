@@ -42,6 +42,25 @@ struct CityDiagnostics
     std::vector<CityDiagnostic> observations;
 };
 
+// Compact, read-only comparison data; no retained layout or Actors.
+struct CityComparisonSummary
+{
+    std::uint64_t city = 0;
+    SettlementType grade = SettlementType::Outpost;
+    IndustryType industry = IndustryType::Services;
+    std::size_t cells = 0, districts = 0, blocks = 0, buildings = 0;
+    std::size_t residential = 0, office = 0, industrial = 0, other = 0;
+    std::size_t reachableBuildings = 0, observations = 0, structuralIssues = 0;
+    std::int64_t totalFloors = 0;
+    int maximumFloors = 0;
+    double squareKilometers = 0.0;
+};
+
+CityComparisonSummary SummarizeCity(const CityLayout& layout, const CityDiagnostics& diagnostics,
+    std::size_t structuralIssues = 0);
+// Rows are sorted by city ID. Shares count buildings, not floor area or occupants.
+std::string FormatCityComparison(std::vector<CityComparisonSummary> summaries);
+
 // Read-only diagnostics: they never repair/reseed or alter generation results.
 CityDiagnostics AnalyzeCity(const CityLayout& layout);
 std::vector<std::string> AuditCityAccess(const CityLayout& layout);

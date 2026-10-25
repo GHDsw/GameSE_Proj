@@ -5,6 +5,7 @@
 #include "CityViewMode.h"
 #include "CityInspection.h"
 #include "CityDesignRules.h"
+#include "CityDiagnostics.h"
 #include "../Scene/SceneGraph.h"
 
 namespace world
@@ -42,6 +43,7 @@ private:
         std::string report;
         std::size_t observations = 0;
         CitySampleKind sample = CitySampleKind::Representative;
+        CityComparisonSummary summary;
     };
     std::future<Result> pending_;
     SceneGraph groundScene_;
@@ -61,5 +63,6 @@ private:
     bool ready_ = false;
     std::string lastReport_;
     std::size_t observations_ = 0;
+    std::vector<CityComparisonSummary> comparisonSummaries_; // Up to four distinct successful cities this session.
 };
 }

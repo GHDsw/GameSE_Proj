@@ -856,6 +856,50 @@ bool HasObservation(const world::CityDiagnostics& report, world::CityDiagnosticK
         [kind](const world::CityDiagnostic& observation) { return observation.kind == kind; });
 }
 
+void TestCityComparison()
+{
+    world::CityLayout layout;
+    layout.anchor.id = 23; layout.cellMeters = 100;
+    layout.cells.resize(2); layout.districts.resize(3); layout.blocks.resize(4);
+    const world::BuildingUse uses[] = { world::BuildingUse::Apartment, world::BuildingUse::Tenement,
+        world::BuildingUse::OfficeTower, world::BuildingUse::Retail, world::BuildingUse::Clinic,
+        world::BuildingUse::ContractOffice, world::BuildingUse::Factory, world::BuildingUse::Warehouse,
+        world::BuildingUse::Workshop, world::BuildingUse::Government, world::BuildingUse::Club };
+    for (int i = 0; i < 11; ++i)
+    {
+        world::CityBuilding building;
+        building.use = uses[i]; building.floors = i + 1;
+        layout.buildings.push_back(building);
+    }
+    world::CityDiagnostics diagnostics;
+    diagnostics.reachableBuildings = 10;
+    diagnostics.observations.push_back({ world::CityDiagnosticKind::MissingClinic, 0, "test" });
+    const auto summary = world::SummarizeCity(layout, diagnostics, 2);
+    Check(summary.city == 23 && summary.cells == 2 && summary.squareKilometers == 0.02
+        && summary.districts == 3 && summary.blocks == 4, "comparison measures cell area and object counts");
+    Check(summary.buildings == 11 && summary.totalFloors == 66 && summary.maximumFloors == 11
+        && summary.residential == 2 && summary.office == 1 && summary.industrial == 3 && summary.other == 5,
+        "comparison classifies every building use exactly once and counts floors");
+    Check(summary.reachableBuildings == 10 && summary.observations == 1 && summary.structuralIssues == 2,
+        "comparison separates road access, planning observations and structural errors");
+    world::CityLayout empty;
+    empty.anchor.id = 7;
+    const auto emptySummary = world::SummarizeCity(empty, {});
+    const auto text = world::FormatCityComparison({ summary, emptySummary });
+    Check(text == world::FormatCityComparison({ emptySummary, summary })
+        && text.find("\n7 |") < text.find("\n23 |"), "comparison rows use stable city ID order");
+    Check(text.find("6.00/11") != std::string::npos && text.find("90.91") != std::string::npos,
+        "comparison formats mean floors and access percentage");
+    const auto emptyText = world::FormatCityComparison({ emptySummary });
+    Check(emptySummary.totalFloors == 0 && emptySummary.maximumFloors == 0
+        && emptyText.find("0.00/0") != std::string::npos
+        && emptyText.find("nan") == std::string::npos && emptyText.find("inf") == std::string::npos,
+        "empty comparison avoids division by zero");
+    std::reverse(layout.buildings.begin(), layout.buildings.end());
+    Check(world::FormatCityComparison({ world::SummarizeCity(layout, diagnostics, 2) })
+        == world::FormatCityComparison({ summary }), "comparison is independent of building input order");
+}
+
 void TestDiagnostics()
 {
     auto layout = StreetFixture(world::DistrictType::Downtown);
@@ -1020,6 +1064,7 @@ int main()
     TestParcels();
     TestBuildings();
     TestPublicSpaces();
+    TestCityComparison();
     TestDiagnostics();
     TestDistrictCores();
     TestRepresentative();

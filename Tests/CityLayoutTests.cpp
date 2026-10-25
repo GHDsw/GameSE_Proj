@@ -9,6 +9,7 @@
 #include "../SimpleGame/World/CityBuildings.h"
 #include "../SimpleGame/World/CityPublicSpaces.h"
 #include "../SimpleGame/World/CityDiagnostics.h"
+#include "../SimpleGame/World/CityDistrictCores.h"
 
 namespace
 {
@@ -26,6 +27,7 @@ std::uint64_t Fingerprint(const world::CityLayout& layout)
     {
         add(district.id); add(static_cast<std::uint64_t>(district.type));
         add(district.seedCell.x); add(district.seedCell.z); add(district.center); add(district.cellCount);
+        add(district.coreCell.x); add(district.coreCell.z); add(district.coreSpan);
         for (const float value : { district.density, district.wealth, district.crime,
             district.pollution, district.pedestrianDemand, district.vehicleDemand })
             add(static_cast<std::uint64_t>(value * 1000000.0f));
@@ -111,6 +113,16 @@ void TestLayout()
     for (const auto& cell : layout.cells)
         Check(!terrain(cell.position).ocean, "city growth excludes water");
     Check(layout.districts.size() > layout.centers.size(), "neighborhoods supplement urban centers");
+    for (const auto& district : layout.districts)
+        if (district.type == world::DistrictType::Corporate)
+        {
+            Check(district.coreSpan >= 2 && district.cellCount >= 4,
+                "corporate district cannot be starved to a seed sliver on ample land");
+            Check(std::any_of(layout.blocks.begin(), layout.blocks.end(), [&](const world::CityBlock& block)
+                { return block.district == district.id; }), "protected corporate core produces a real block");
+            Check(std::any_of(layout.buildings.begin(), layout.buildings.end(), [&](const world::CityBuilding& b)
+                { return b.district == district.id && b.headquarters; }), "headquarters uses available corporate land");
+        }
     std::uint32_t districtCells = 0;
     bool corporate = false, government = false, rich = false, poor = false;
     for (const auto& district : layout.districts)
@@ -153,6 +165,10 @@ void TestLayout()
     Check(!world::AuditCityLayout(broken).empty(), "duplicate district is detected");
     broken = layout; broken.districts.front().wealth = std::numeric_limits<float>::quiet_NaN();
     Check(!world::AuditCityLayout(broken).empty(), "non-finite district profile is detected");
+    broken = layout; broken.districts.front().coreSpan = 4;
+    Check(!world::AuditCityLayout(broken).empty(), "invalid protected core span is detected");
+    broken = layout; broken.districts.front().coreCell = { (std::numeric_limits<std::int64_t>::max)(), 0 };
+    Check(!world::AuditCityLayout(broken).empty(), "unrepresentable protected core is rejected safely");
     if (!layout.blocks.empty())
     {
         broken = layout; broken.blocks.push_back(broken.blocks.front());
@@ -565,6 +581,15 @@ void TestDiagnostics()
     auto unknown = layout; unknown.cells.front().district = 0;
     Check(HasObservation(world::AnalyzeCity(unknown), world::CityDiagnosticKind::UnknownDistrict),
         "unknown district references remain visible in diagnostics");
+    auto fallback = layout;
+    fallback.districts.front().type = world::DistrictType::ResidentialHigh;
+    world::UrbanDistrict corporate;
+    corporate.id = 123456; corporate.type = world::DistrictType::Corporate;
+    fallback.districts.push_back(corporate);
+    fallback.cells.front().district = corporate.id;
+    if (!fallback.buildings.empty()) fallback.buildings.front().headquarters = true;
+    Check(HasObservation(world::AnalyzeCity(fallback), world::CityDiagnosticKind::HeadquartersFallback),
+        "headquarters outside an existing corporate district remains an explicit observation");
     auto permuted = layout;
     std::reverse(permuted.cells.begin(), permuted.cells.end());
     std::reverse(permuted.blocks.begin(), permuted.blocks.end());
@@ -631,6 +656,55 @@ void TestDiagnostics()
     ++far.lots.front().roadAccess.z;
     Check(!world::AuditCityAccess(far).empty(), "far off-road access is rejected");
 }
+
+void TestDistrictCores()
+{
+    auto layout = StreetFixture(world::DistrictType::Corporate);
+    world::CityDistrictCorePlanner planner(layout.cells);
+    Check(planner.ReserveSeed(11, { 0, 0 }) && planner.ReserveSeed(12, { 2, 0 }),
+        "all center seeds can be protected before expanding cores");
+    world::CityDistrictCore first, second;
+    Check(planner.TryReserve(11, { 0, 0 }, 3, first) && first.span == 3,
+        "ample corporate land receives a three-cell-wide core");
+    Check(planner.Ownership().at({ 2, 0 }) == 12
+        && planner.TryReserve(12, { 2, 0 }, 2, second) && second.span == 2,
+        "core reservation preserves another center and its usable patch");
+    Check(planner.Ownership().size() == 13, "reserved cores are disjoint squares");
+    world::GridCoordinate minimum;
+    Check(!planner.ReserveSeed(13, { 0, 0 }) && !planner.Find({ 0, 0 }, 2, 0, minimum),
+        "new owners and unowned searches cannot consume reserved land");
+    std::reverse(layout.cells.begin(), layout.cells.end());
+    world::CityDistrictCorePlanner reordered(layout.cells);
+    world::CityDistrictCore repeated;
+    Check(reordered.ReserveSeed(11, { 0, 0 }) && reordered.ReserveSeed(12, { 2, 0 })
+        && reordered.TryReserve(11, { 0, 0 }, 3, repeated)
+        && repeated.span == first.span && repeated.minimum.x == first.minimum.x
+        && repeated.minimum.z == first.minimum.z
+        && reordered.TryReserve(12, { 2, 0 }, 2, repeated)
+        && reordered.Ownership() == planner.Ownership(), "core selection ignores input cell order");
+    auto narrow = layout;
+    narrow.cells.erase(std::remove_if(narrow.cells.begin(), narrow.cells.end(),
+        [](const world::UrbanCell& c) { return c.coordinate.z != 0; }), narrow.cells.end());
+    world::CityDistrictCorePlanner thin(narrow.cells);
+    Check(thin.TryReserve(1, { 0, 0 }, 3, repeated) && repeated.span == 1
+        && thin.Ownership().size() == 1, "narrow terrain does not fabricate a broad core");
+    auto square = layout;
+    square.cells.erase(std::remove_if(square.cells.begin(), square.cells.end(),
+        [](const world::UrbanCell& c) { return c.coordinate.x < 0 || c.coordinate.x > 1
+            || c.coordinate.z < 0 || c.coordinate.z > 1; }), square.cells.end());
+    world::CityDistrictCorePlanner small(square.cells);
+    Check(small.TryReserve(1, { 0, 0 }, 3, repeated) && repeated.span == 2
+        && small.Ownership().size() == 4, "core width falls back to the available two-by-two patch");
+    world::CityDistrictCorePlanner crowded(square.cells);
+    Check(crowded.ReserveSeed(2, { 1, 1 }) && crowded.TryReserve(1, { 0, 0 }, 3, repeated)
+        && repeated.span == 1 && crowded.Ownership().at({ 1, 1 }) == 2,
+        "fallback never steals a neighboring center seed");
+    const auto before = crowded.Ownership();
+    Check(!crowded.TryReserve(0, { 0, 0 }, 2, repeated)
+        && !crowded.TryReserve(3, { 0, 0 }, 4, repeated)
+        && !crowded.Find({ (std::numeric_limits<std::int64_t>::max)(), 0 }, 3, 0, minimum)
+        && crowded.Ownership() == before, "invalid owners, widths and extreme seeds are safe");
+}
 }
 
 int main()
@@ -642,6 +716,7 @@ int main()
     TestBuildings();
     TestPublicSpaces();
     TestDiagnostics();
+    TestDistrictCores();
     TestRepresentative();
     if (failures == 0) std::cout << "City layout tests passed.\n";
     return failures == 0 ? 0 : 1;

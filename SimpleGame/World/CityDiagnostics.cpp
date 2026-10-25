@@ -124,7 +124,7 @@ CityDiagnostics AnalyzeCity(const CityLayout& layout)
     result.buildings = layout.buildings.size(); result.publicSpaces = layout.publicSpaces.size();
     std::map<std::uint64_t, CityDistrictStatistics> statistics;
     for (const auto& district : layout.districts)
-    { auto& s = statistics[district.id]; s.id = district.id; s.type = district.type; }
+    { auto& s = statistics[district.id]; s.id = district.id; s.type = district.type; s.coreSpan = district.coreSpan; }
     using Key = std::pair<std::int64_t, std::int64_t>;
     std::map<Key, std::uint64_t> cells;
     std::map<std::uint64_t, const CityLot*> lots;
@@ -187,12 +187,14 @@ CityDiagnostics AnalyzeCity(const CityLayout& layout)
     { result.observations.push_back({ kind, district, message }); };
     std::size_t richCells = 0, poorCells = 0, richClinics = 0, poorClinics = 0, richRetail = 0, poorRetail = 0;
     std::size_t headquarters = 0, contracts = 0, richParks = 0, poorParks = 0, plazas = 0;
+    std::size_t corporateCells = 0, corporateHeadquarters = 0;
     for (const auto& entry : statistics)
     {
         const auto& s = entry.second;
         result.districts.push_back(s);
         if (s.cells > 0 && s.blocks == 0)
-            observe(CityDiagnosticKind::NoBlocks, s.id, "닫힌 도로 블록 없음. 같은 지구 2×2 육상 후보: "
+            observe(CityDiagnosticKind::NoBlocks, s.id, "닫힌 도로 블록 없음. 보호 핵심 부지 폭: "
+                + std::to_string(s.coreSpan) + "셀. 같은 지구 2×2 육상 후보: "
                 + std::to_string(s.completeLandPatches) + (s.completeLandPatches == 0
                     ? "개. 지형/구역의 폭부터 확인." : "개. 도로 루프와 단순 면 추출 조건 확인."));
         else if (s.blocks > 0 && s.buildableSquareMeters <= 0.0)
@@ -208,12 +210,16 @@ CityDiagnostics AnalyzeCity(const CityLayout& layout)
         if (Poor(s.type))
         { poorCells += s.cells; poorClinics += s.clinics; poorRetail += s.retail; poorParks += s.parks; }
         headquarters += s.headquarters; contracts += s.contracts; plazas += s.plazas;
+        if (s.type == DistrictType::Corporate) { corporateCells += s.cells; corporateHeadquarters += s.headquarters; }
     }
     if (layout.anchor.type >= SettlementType::City)
     {
         if (richCells == 0 || poorCells == 0)
             observe(CityDiagnosticKind::MissingIncomeDistrict, 0, "부유 또는 저소득 지구의 시가지 셀이 없음. 지구 생성 단계 확인.");
         if (headquarters == 0) observe(CityDiagnosticKind::MissingHeadquarters, 0, "본사 없음. 기업/부유 주거 지구의 건물용 필지 확인.");
+        if (corporateCells > 0 && headquarters > 0 && corporateHeadquarters == 0)
+            observe(CityDiagnosticKind::HeadquartersFallback, 0,
+                "기업 지구 대신 부유 주거지에 본사가 대체 배치됨. 기업 핵심 부지·블록·필지 확인.");
         if (contracts < 3) observe(CityDiagnosticKind::MissingContracts, 0,
             "의뢰소 " + std::to_string(contracts) + "/3개. 구역별 건물용 필지와 우선 시설 예약 확인.");
         if (richCells > 0 && richClinics == 0) observe(CityDiagnosticKind::MissingClinic, 0, "부유 지구 병원 없음. 해당 구역의 블록→필지→건물 단계를 확인.");
@@ -246,10 +252,10 @@ std::string FormatCityDiagnostics(const CityLayout& layout, const CityDiagnostic
         << "\n도로 노드 연결: " << diagnostics.reachableRoadNodes << '/' << diagnostics.roadNodes
         << " | 건물 접근: " << diagnostics.reachableBuildings << '/' << diagnostics.buildings
         << " | 공공 공간 접근: " << diagnostics.reachablePublicSpaces << '/' << diagnostics.publicSpaces << "\n\n";
-    text << "[지구별 생성 단계]\nID | 구역 | 셀(2×2 후보) | 블록 | 건축가능㎡ | 필지(건물용/공공예약) | 건물(접근가능)\n";
+    text << "[지구별 생성 단계]\nID | 구역 | 셀(2×2 후보) | 보호 핵심 부지 | 블록 | 건축가능㎡ | 필지(건물용/공공예약) | 건물(접근가능)\n";
     for (const auto& s : diagnostics.districts)
         text << s.id << " | " << DistrictName(s.type) << " | " << s.cells << '(' << s.completeLandPatches << ") | "
-            << s.blocks << " | " << s.buildableSquareMeters << " | " << s.lots << '(' << s.buildingLots << '/' << s.reservedLots
+            << s.coreSpan << 'x' << s.coreSpan << " | " << s.blocks << " | " << s.buildableSquareMeters << " | " << s.lots << '(' << s.buildingLots << '/' << s.reservedLots
             << ") | " << s.buildings << '(' << s.reachableBuildings << ")\n";
     text << "\n[시설·인구 수용량]\nID | 본사/의뢰소/병원/상점 | 공원/광장 | 공원㎡ | 주민/노동자\n";
     for (const auto& s : diagnostics.districts)

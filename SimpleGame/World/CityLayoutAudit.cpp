@@ -196,6 +196,20 @@ std::vector<std::string> AuditCityLayout(const CityLayout& layout)
         }
         if (owned.empty() || district.cellCount != owned.size() || connected.size() != owned.size())
             issues.push_back("Empty, disconnected district or incorrect cell count/seed.");
+        if (district.coreSpan < 1 || district.coreSpan > 3
+            || district.coreCell.x < -48 || district.coreCell.x > 48
+            || district.coreCell.z < -48 || district.coreCell.z > 48)
+            issues.push_back("Invalid protected district core.");
+        else
+        {
+            const auto core = district.coreCell;
+            if (district.seedCell.x < core.x || district.seedCell.x >= core.x + district.coreSpan
+                || district.seedCell.z < core.z || district.seedCell.z >= core.z + district.coreSpan)
+                issues.push_back("District seed is outside its protected core.");
+            for (int z = 0; z < district.coreSpan; ++z) for (int x = 0; x < district.coreSpan; ++x)
+                if (!owned.count({ core.x + x, core.z + z }))
+                    issues.push_back("District core was lost to another district or leaves land.");
+        }
         if (district.center != 0)
             for (const auto& center : layout.centers)
                 if (center.id == district.center)

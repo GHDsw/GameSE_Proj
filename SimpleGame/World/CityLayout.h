@@ -9,7 +9,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kCityLayoutGeneratorVersion = 6;
+constexpr std::uint32_t kCityLayoutGeneratorVersion = 7;
 
 enum class UrbanCenterType : std::uint8_t
 {
@@ -47,6 +47,8 @@ struct UrbanDistrict
     std::uint64_t id = 0;
     DistrictType type = DistrictType::Downtown;
     GridCoordinate seedCell;
+    GridCoordinate coreCell; // Lower-left corner of the protected seed footprint.
+    int coreSpan = 1; // 1 means only the seed fits; 2/3 reserves a real land patch.
     std::uint64_t center = 0; // Optional parent center; neighborhoods have none.
     std::uint32_t cellCount = 0;
     float density = 0.0f;

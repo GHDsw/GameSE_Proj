@@ -9,7 +9,7 @@ enum class CityDiagnosticKind : std::uint8_t
     NoBlocks, NoBuildableLand, NoFrontageLots, NoBuildingLots, MissingBuildings,
     MissingIncomeDistrict, MissingClinic, MissingRetail, MissingContracts,
     MissingHeadquarters, MissingPark, MissingPlaza, UnreachableBuildings,
-    UnreachablePublicSpaces, GrowthLimited, UnknownDistrict
+    UnreachablePublicSpaces, GrowthLimited, UnknownDistrict, HeadquartersFallback
 };
 
 struct CityDiagnostic
@@ -23,6 +23,7 @@ struct CityDistrictStatistics
 {
     std::uint64_t id = 0;
     DistrictType type = DistrictType::Downtown;
+    int coreSpan = 1;
     std::size_t cells = 0, completeLandPatches = 0, blocks = 0;
     std::size_t lots = 0, buildingLots = 0, reservedLots = 0, buildings = 0;
     std::size_t reachableBuildings = 0, headquarters = 0, contracts = 0, clinics = 0, retail = 0;

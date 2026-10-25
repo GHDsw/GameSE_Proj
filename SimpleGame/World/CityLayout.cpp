@@ -3,6 +3,7 @@
 #include "CityLots.h"
 #include "CityBuildings.h"
 #include "CityPublicSpaces.h"
+#include "CityDistrictCores.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,7 +31,7 @@ double SegmentDistance(double x, double z, double ax, double az, double bx, doub
 // Connected seeded growth, not an unconstrained geometric Voronoi diagram.
 // A cell is claimed only through an already owned neighbor. Water/holes are
 // absent from the mask, so no district can jump across them.
-void GenerateDistricts(CityLayout& layout, std::uint64_t seed)
+bool GenerateDistricts(CityLayout& layout, std::uint64_t seed)
 {
     std::map<CellKey, std::size_t> indices;
     for (std::size_t i = 0; i < layout.cells.size(); ++i)
@@ -45,6 +46,7 @@ void GenerateDistricts(CityLayout& layout, std::uint64_t seed)
         district.id = StableId(Mix64(seed ^ layout.anchor.id), SeedCategory::CityLayout,
             cell, 60 + static_cast<int>(type), kCityLayoutGeneratorVersion);
         district.type = type; district.seedCell = cell; district.center = center;
+        district.coreCell = cell;
         const auto& profile = layout.anchor.profile;
         district.density = std::clamp(profile.density, 0.0f, 1.0f);
         district.wealth = std::clamp(profile.wealth, 0.0f, 1.0f);
@@ -96,6 +98,28 @@ void GenerateDistricts(CityLayout& layout, std::uint64_t seed)
         }
         add(type, center.cell, center.id);
     }
+    CityDistrictCorePlanner cores(layout.cells);
+    for (const auto& district : layout.districts)
+        if (!cores.ReserveSeed(district.id, district.seedCell)) return false;
+    const auto reserveCore = [&](UrbanDistrict& district)
+    {
+        CityDistrictCore core;
+        const int preferred = district.type == DistrictType::Corporate || district.type == DistrictType::Industrial ? 3 : 2;
+        if (!cores.TryReserve(district.id, district.seedCell, preferred, core)) return false;
+        district.coreCell = core.minimum; district.coreSpan = core.span; return true;
+    };
+    // Protect the corporate footprint before later neighborhood seeds are sited.
+    // All other center seeds are already protected and cannot be consumed.
+    std::vector<std::size_t> centerOrder;
+    for (std::size_t i = 0; i < layout.districts.size(); ++i) centerOrder.push_back(i);
+    std::sort(centerOrder.begin(), centerOrder.end(), [&](std::size_t a, std::size_t b)
+    {
+        const auto& da = layout.districts[a]; const auto& db = layout.districts[b];
+        if ((da.type == DistrictType::Corporate) != (db.type == DistrictType::Corporate))
+            return da.type == DistrictType::Corporate;
+        return da.id < db.id;
+    });
+    for (const auto index : centerOrder) if (!reserveCore(layout.districts[index])) return false;
     GridCoordinate rich = {}, poor = {};
     for (const auto& center : layout.centers)
         if (center.type == UrbanCenterType::CorporateCenter) rich = center.cell;
@@ -105,10 +129,11 @@ void GenerateDistricts(CityLayout& layout, std::uint64_t seed)
     {
         double best = -1.0e30;
         const UrbanCell* selected = nullptr;
+        bool bestSupported = false;
         for (const auto& cell : layout.cells)
         {
             const CellKey key = { static_cast<int>(cell.coordinate.x), static_cast<int>(cell.coordinate.z) };
-            if (seeds.count(key)) continue;
+            if (seeds.count(key) || cores.Ownership().count({ key.first, key.second })) continue;
             double separation = 1.0e30;
             for (const auto& district : layout.districts)
                 separation = (std::min)(separation, distance(cell.coordinate, district.seedCell));
@@ -124,11 +149,15 @@ void GenerateDistricts(CityLayout& layout, std::uint64_t seed)
             else
                 score += 0.12 * distance(cell.coordinate, rich)
                     + 0.04 * distance(cell.coordinate, {}) - cell.transportAccess + cell.hazard;
-            if (score > best) { best = score; selected = &cell; }
+            GridCoordinate minimum;
+            const bool supported = cores.Find(cell.coordinate, 2, 0, minimum);
+            if (!selected || (supported && !bestSupported) || (supported == bestSupported && score > best))
+            { best = score; selected = &cell; bestSupported = supported; }
         }
         // A tiny or terrain-limited settlement need not contain every type.
         if (!selected) continue;
         add(type, selected->coordinate, 0);
+        if (!reserveCore(layout.districts.back())) return false;
         if (type == DistrictType::ResidentialHigh) rich = selected->coordinate;
         if (type == DistrictType::ResidentialLow) poor = selected->coordinate;
     }
@@ -180,13 +209,19 @@ void GenerateDistricts(CityLayout& layout, std::uint64_t seed)
             frontier.push({ cost + step, layout.districts[owner].id, next, owner });
         }
     };
-    // Reserve every seed before expansion so centers cannot swallow each other.
-    for (const auto& district : layout.districts)
-        layout.cells[indices.at({ static_cast<int>(district.seedCell.x),
-            static_cast<int>(district.seedCell.z) })].district = district.id;
+    // Every protected core is connected to its own seed. Expansion can never
+    // take these cells, so later cheap claims cannot choke a functional center.
+    std::map<std::uint64_t, std::size_t> districtIndices;
     for (std::size_t i = 0; i < layout.districts.size(); ++i)
-        expand(indices.at({ static_cast<int>(layout.districts[i].seedCell.x),
-            static_cast<int>(layout.districts[i].seedCell.z) }), i, 0.0);
+        districtIndices.emplace(layout.districts[i].id, i);
+    for (const auto& owned : cores.Ownership())
+        layout.cells[indices.at({ static_cast<int>(owned.first.first), static_cast<int>(owned.first.second) })].district = owned.second;
+    for (const auto& owned : cores.Ownership())
+    {
+        const auto index = indices.at({ static_cast<int>(owned.first.first), static_cast<int>(owned.first.second) });
+        const auto owner = districtIndices.at(owned.second);
+        expand(index, owner, distance(layout.cells[index].coordinate, layout.districts[owner].seedCell));
+    }
     while (!frontier.empty())
     {
         const auto claim = frontier.top(); frontier.pop();
@@ -198,6 +233,7 @@ void GenerateDistricts(CityLayout& layout, std::uint64_t seed)
     std::map<std::uint64_t, std::uint32_t> counts;
     for (const auto& cell : layout.cells) ++counts[cell.district];
     for (auto& district : layout.districts) district.cellCount = counts[district.id];
+    return true;
 }
 }
 
@@ -361,21 +397,31 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
         if (ring.size() < 4) return false;
         layout.boundary.push_back(std::move(ring));
     }
+    CityDistrictCorePlanner centerSpace(layout.cells);
     const auto addCenter = [&](UrbanCenterType type, CellKey key)
     {
         const auto& cell = accepted.at(key);
-        layout.centers.push_back({ id(cell.coordinate, 10 + static_cast<int>(type)),
-            type, cell.position, cell.coordinate });
+        const auto stable = id(cell.coordinate, 10 + static_cast<int>(type));
+        if (!centerSpace.ReserveSeed(stable, cell.coordinate)) return false;
+        if (type == UrbanCenterType::CorporateCenter)
+        {
+            CityDistrictCore protectedCore;
+            if (!centerSpace.TryReserve(stable, cell.coordinate, 3, protectedCore)) return false;
+        }
+        layout.centers.push_back({ stable, type, cell.position, cell.coordinate });
+        return true;
     };
-    addCenter(UrbanCenterType::Downtown, { 0, 0 });
+    if (!addCenter(UrbanCenterType::Downtown, { 0, 0 })) return false;
     const int centerCount = (std::min)(6, 1 + static_cast<int>(city.type));
     for (int role = 1; role < centerCount; ++role)
     {
         double best = -1.0e30;
         CellKey selected;
         bool found = false;
+        int bestSupport = 0;
         for (const auto& entry : accepted)
         {
+            if (centerSpace.Ownership().count({ entry.first.first, entry.first.second })) continue;
             double separation = 1.0e30;
             for (const auto& center : layout.centers)
                 separation = (std::min)(separation,
@@ -387,9 +433,13 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
                 + 0.04 * separation + (role == 2 ? city.profile.wealth * entry.second.flatness : 0.0)
                 + (role == 3 ? sample.resources * city.profile.industrialization : 0.0)
                 + (role == 1 ? entry.second.transportAccess : 0.0);
-            if (score > best) { best = score; selected = entry.first; found = true; }
+            GridCoordinate minimum;
+            int support = centerSpace.Find(entry.second.coordinate, 2, 0, minimum) ? 2 : 1;
+            if ((role == 2 || role == 3) && centerSpace.Find(entry.second.coordinate, 3, 0, minimum)) support = 3;
+            if (!found || support > bestSupport || (support == bestSupport && score > best))
+            { best = score; selected = entry.first; found = true; bestSupport = support; }
         }
-        if (found) addCenter(static_cast<UrbanCenterType>(role), selected);
+        if (found && !addCenter(static_cast<UrbanCenterType>(role), selected)) return false;
     }
     std::map<CellKey, std::uint64_t> nodeIds;
     std::map<std::pair<std::int64_t, std::int64_t>, std::uint64_t> nodePositions;
@@ -507,7 +557,7 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
         [](const UrbanRoadNode& a, const UrbanRoadNode& b) { return a.id < b.id; });
     std::sort(layout.roads.begin(), layout.roads.end(),
         [](const UrbanRoadEdge& a, const UrbanRoadEdge& b) { return a.id < b.id; });
-    GenerateDistricts(layout, seed_);
+    if (!GenerateDistricts(layout, seed_)) return false;
     if (!TryGenerateCityStreets(layout, seed_)) return false;
     if (!TryGenerateCityLots(layout, seed_)) return false;
     if (!TryGenerateCityPublicSpaces(layout, seed_)) return false;

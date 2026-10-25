@@ -183,6 +183,7 @@
     <ClInclude Include="World\CityBuildings.h" />
     <ClInclude Include="World\CityPublicSpaces.h" />
     <ClInclude Include="World\CityDiagnostics.h" />
+    <ClInclude Include="World\CityDistrictCores.h" />
     <ClInclude Include="Scene\CityPublicSpaceActor.h" />
     <ClInclude Include="Scene\CityBuildingActor.h" />
     <ClInclude Include="World\CityPrototypeView.h" />
@@ -217,6 +218,9 @@
     <ClCompile Include="World\CityDiagnostics.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="World\CityDistrictCores.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Scene\CityPublicSpaceActor.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>

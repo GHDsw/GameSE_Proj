@@ -71,28 +71,31 @@ bool TryGenerateCityPublicSpaces(CityLayout& layout, std::uint64_t seed)
     std::map<std::uint64_t, DistrictType> districts;
     for (const auto& district : layout.districts)
         if (!districts.emplace(district.id, district.type).second) return false;
-    int initialRich = 0, initialPoor = 0;
+    int initialRich = 0, initialPoor = 0, initialCorporate = 0;
     for (auto& lot : layout.lots)
     {
         if (!districts.count(lot.district)) return false;
         lot.publicSpace = 0;
         initialRich += Rich(districts.at(lot.district)); initialPoor += Poor(districts.at(lot.district));
+        initialCorporate += districts.at(lot.district) == DistrictType::Corporate;
     }
     layout.publicSpaces.clear(); layout.buildings.clear();
     const bool city = layout.anchor.type >= SettlementType::City;
     const int minimumRich = (std::min)(initialRich, city ? 3 : 2);
     const int minimumPoor = (std::min)(initialPoor, 2);
+    const int minimumCorporate = city ? (std::min)(initialCorporate, 1) : 0;
     const auto minimumTotal = (std::min)(layout.lots.size(), static_cast<std::size_t>(city ? 8 : 7));
     const auto preservesServices = [&](const CityRectangle& bounds)
     {
-        int rich = 0, poor = 0;
+        int rich = 0, poor = 0, corporate = 0;
         std::size_t total = 0;
         for (const auto& lot : layout.lots)
             if (lot.publicSpace == 0 && !Overlap(bounds, lot.bounds))
             {
                 ++total; rich += Rich(districts.at(lot.district)); poor += Poor(districts.at(lot.district));
+                corporate += districts.at(lot.district) == DistrictType::Corporate;
             }
-        return total >= minimumTotal && rich >= minimumRich && poor >= minimumPoor;
+        return total >= minimumTotal && rich >= minimumRich && poor >= minimumPoor && corporate >= minimumCorporate;
     };
     // Large rich park, modest poor park, then a government/downtown civic plaza.
     for (int role = 0; role < 3; ++role)
@@ -225,18 +228,23 @@ std::vector<std::string> AuditCityPublicSpaces(const CityLayout& layout)
             || lot.block != spaces.at(lot.publicSpace)->block
             || !Overlap(lot.bounds, spaces.at(lot.publicSpace)->bounds)))
             issues.push_back("Orphan public-space parcel reservation.");
-    int initialRich = 0, initialPoor = 0, rich = 0, poor = 0;
+    int initialRich = 0, initialPoor = 0, rich = 0, poor = 0, initialCorporate = 0, corporate = 0;
     std::size_t available = 0;
     for (const auto& lot : layout.lots)
         if (districts.count(lot.district))
         {
             initialRich += Rich(districts.at(lot.district)); initialPoor += Poor(districts.at(lot.district));
+            initialCorporate += districts.at(lot.district) == DistrictType::Corporate;
             if (lot.publicSpace == 0)
-            { ++available; rich += Rich(districts.at(lot.district)); poor += Poor(districts.at(lot.district)); }
+            {
+                ++available; rich += Rich(districts.at(lot.district)); poor += Poor(districts.at(lot.district));
+                corporate += districts.at(lot.district) == DistrictType::Corporate;
+            }
         }
     const bool city = layout.anchor.type >= SettlementType::City;
     if (available < (std::min)(layout.lots.size(), static_cast<std::size_t>(city ? 8 : 7))
-        || rich < (std::min)(initialRich, city ? 3 : 2) || poor < (std::min)(initialPoor, 2))
+        || rich < (std::min)(initialRich, city ? 3 : 2) || poor < (std::min)(initialPoor, 2)
+        || (city && corporate < (std::min)(initialCorporate, 1)))
         issues.push_back("Public reservations consume required service land.");
     return issues;
 }

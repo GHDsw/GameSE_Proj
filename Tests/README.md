@@ -250,6 +250,12 @@ statistics, non-mutation, reordered data, missing-stage observations, disconnect
 and off-road access, int64-limit precision and bounded report output. Runtime
 report writing, F2 handling and the window title are not executed by CPU tests.
 See `Doc/PHASE5_CHECKLIST.txt` for the user's integration/visual verification steps.
+Version 7 protects connected district cores before competitive growth. Tests cover
+input-order determinism, disjoint cores, preservation of other center seeds,
+3x3-to-2x2-to-single-cell fallback, invalid owners/spans/extreme coordinates,
+core audit mutations, corporate blocks/headquarters on ample land and explicit
+headquarters fallback diagnostics. Fingerprints include core origin and span.
+The stored version-6 report is a baseline, not evidence that version 7 passes.
 
 ```powershell
 .\Tests\VerifyPhase5.ps1 -Configuration Debug

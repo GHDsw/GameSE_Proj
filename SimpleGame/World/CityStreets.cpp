@@ -266,8 +266,9 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
         const auto& district = *districts.at(entry.second->district);
         const int span = BlockSpan(district.type);
         const int x = entry.first.first, z = entry.first.second;
-        if (FloorMod(x - district.seedCell.x, span) != 0
-            || FloorMod(z - district.seedCell.z, span) != 0) continue;
+        const auto gridOrigin = district.coreSpan >= span + 1 ? district.coreCell : district.seedCell;
+        if (FloorMod(x - gridOrigin.x, span) != 0
+            || FloorMod(z - gridOrigin.z, span) != 0) continue;
         bool fits = true;
         for (int dz = 0; dz <= span; ++dz)
             for (int dx = 0; dx <= span; ++dx)

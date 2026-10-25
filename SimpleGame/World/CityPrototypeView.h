@@ -3,6 +3,7 @@
 #include <future>
 #include "CityLayout.h"
 #include "CityViewMode.h"
+#include "CityInspection.h"
 #include "../Scene/SceneGraph.h"
 
 namespace world
@@ -21,6 +22,11 @@ public:
     void WriteDiagnostics() const;
     void CycleViewMode() { viewMode_ = NextCityViewMode(viewMode_); }
     CityViewMode ViewMode() const { return viewMode_; }
+    bool FocusFacility(WorldPosition& arrival, bool reverse);
+    const CityInspectionTarget* InspectedFacility() const
+    { return inspectionSelected_ ? &inspectionTargets_[inspectionIndex_] : nullptr; }
+    std::size_t InspectionCount() const { return inspectionTargets_.size(); }
+    std::size_t InspectionNumber() const { return inspectionSelected_ ? inspectionIndex_ + 1 : 0; }
     void Render(Renderer& renderer, const FloatingOrigin& origin, WorldPosition camera,
         float pixelsPerMeter, int viewportSize) const;
 
@@ -33,6 +39,10 @@ private:
     SceneGraph streetScene_;
     SceneGraph buildingScene_;
     SceneGraph markerScene_;
+    SceneGraph inspectionScene_;
+    std::vector<CityInspectionTarget> inspectionTargets_;
+    std::size_t inspectionIndex_ = 0;
+    bool inspectionSelected_ = false;
     CityViewMode viewMode_ = CityViewMode::Buildings;
     CityLayout layout_;
     bool ready_ = false;

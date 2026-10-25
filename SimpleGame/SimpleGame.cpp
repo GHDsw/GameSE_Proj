@@ -275,6 +275,19 @@ const wchar_t* ViewName(world::TerrainViewMode mode)
     return L"알 수 없음";
 }
 
+const wchar_t* InspectionName(world::CityInspectionKind kind)
+{
+    switch (kind)
+    {
+    case world::CityInspectionKind::Headquarters: return L"기업 본사";
+    case world::CityInspectionKind::ContractOffice: return L"의뢰소";
+    case world::CityInspectionKind::Clinic: return L"병원";
+    case world::CityInspectionKind::Retail: return L"대표 상점";
+    case world::CityInspectionKind::Park: return L"공원";
+    default: return L"광장";
+    }
+}
+
 void UpdateDebugTitle()
 {
     if (!gPlayer)
@@ -294,6 +307,9 @@ void UpdateDebugTitle()
         const auto mode = gCityPrototype.ViewMode();
         title << L"도시 표시: " << (mode == world::CityViewMode::Buildings ? L"건물" :
             (mode == world::CityViewMode::Parcels ? L"필지" : L"지구·도로")) << L" (F3) | ";
+        if (const auto* target = gCityPrototype.InspectedFacility())
+            title << L"시설 확인: " << InspectionName(target->kind) << L" "
+                << gCityPrototype.InspectionNumber() << L"/" << gCityPrototype.InspectionCount() << L" (F4) | ";
     }
     if (gPixelsPerMeter <= 0.12f && gTransportView.AuditRevision() != 0)
     {
@@ -594,6 +610,19 @@ void SpecialKeyInput(int key, int, int)
     {
         if (!gCityPrototype.HasLayout()) return;
         gCityPrototype.CycleViewMode();
+        UpdateDebugTitle();
+        gTitleDirty = false;
+        glutPostRedisplay();
+        return;
+    }
+    if (key == GLUT_KEY_F4)
+    {
+        world::WorldPosition arrival;
+        if (!gCityPrototype.FocusFacility(arrival, IsKeyHeld(VK_SHIFT))) return;
+        gMovement = {};
+        gPlayer->SetPosition(arrival);
+        gOrigin.Rebase(arrival);
+        gPixelsPerMeter = (std::max)(0.5f, gPixelsPerMeter);
         UpdateDebugTitle();
         gTitleDirty = false;
         glutPostRedisplay();

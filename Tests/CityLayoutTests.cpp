@@ -11,12 +11,78 @@
 #include "../SimpleGame/World/CityDiagnostics.h"
 #include "../SimpleGame/World/CityDistrictCores.h"
 #include "../SimpleGame/World/CityViewMode.h"
+#include "../SimpleGame/World/CityInspection.h"
 
 namespace
 {
 int failures = 0;
 void Check(bool value, const char* message)
 { if (!value) { ++failures; std::cerr << "FAIL: " << message << '\n'; } }
+
+std::uint64_t Fingerprint(const world::CityLayout& layout);
+
+void TestInspection()
+{
+    world::CityLayout layout;
+    const auto add = [&](std::uint64_t id, std::uint64_t district, world::BuildingUse use, bool headquarters)
+    {
+        world::CityLot lot;
+        lot.id = id + 1000; lot.district = district;
+        lot.roadAccess = { -10000 + static_cast<std::int64_t>(id), 700000 };
+        layout.lots.push_back(lot);
+        world::CityBuilding b;
+        b.id = id; b.lot = lot.id; b.district = district; b.use = use; b.headquarters = headquarters;
+        b.entrance = { lot.roadAccess.x, 700010 };
+        layout.buildings.push_back(b);
+    };
+    add(10, 1, world::BuildingUse::OfficeTower, true);
+    add(11, 1, world::BuildingUse::ContractOffice, false);
+    add(12, 2, world::BuildingUse::Clinic, false);
+    add(20, 1, world::BuildingUse::Retail, false);
+    add(19, 1, world::BuildingUse::Retail, false);
+    add(21, 2, world::BuildingUse::Retail, false);
+    add(22, 2, world::BuildingUse::Apartment, false);
+    for (const auto type : { world::PublicSpaceType::Park, world::PublicSpaceType::Plaza })
+    {
+        world::CityPublicSpace space;
+        space.id = type == world::PublicSpaceType::Park ? 100 : 101;
+        space.district = 2; space.type = type;
+        space.roadAccess = { -50000, 30000 }; space.entrance = { -49990, 30000 };
+        layout.publicSpaces.push_back(space);
+    }
+    const auto hash = Fingerprint(layout);
+    const auto targets = world::CityInspectionTargets(layout);
+    Check(targets.size() == 7 && Fingerprint(layout) == hash,
+        "inspection covers landmarks and one shop per district without changing generation");
+    Check(!targets.empty() && targets.front().kind == world::CityInspectionKind::Headquarters
+        && targets.front().position.x == layout.lots.front().roadAccess.x
+        && targets.front().position.z == layout.lots.front().roadAccess.z,
+        "inspection starts at the headquarters actual road access");
+    Check(std::any_of(targets.begin(), targets.end(), [](const world::CityInspectionTarget& target)
+        { return target.id == 19; }) && std::none_of(targets.begin(), targets.end(),
+        [](const world::CityInspectionTarget& target) { return target.id == 20 || target.id == 22; }),
+        "retail uses smallest stable ID per district and ordinary housing is excluded");
+    std::reverse(layout.lots.begin(), layout.lots.end());
+    std::reverse(layout.buildings.begin(), layout.buildings.end());
+    std::reverse(layout.publicSpaces.begin(), layout.publicSpaces.end());
+    const auto reordered = world::CityInspectionTargets(layout);
+    Check(reordered.size() == targets.size() && std::equal(targets.begin(), targets.end(), reordered.begin(),
+        [](const world::CityInspectionTarget& a, const world::CityInspectionTarget& b)
+        { return a.id == b.id && a.district == b.district && a.kind == b.kind
+            && a.position.x == b.position.x && a.position.z == b.position.z
+            && a.entrance.x == b.entrance.x && a.entrance.z == b.entrance.z; }),
+        "itinerary order and access points ignore input order");
+    Check(world::CityInspectionTargets({}).empty()
+        && world::NextCityInspectionIndex(0, 0, true) == 0
+        && world::NextCityInspectionIndex(7, 7, false) == 0
+        && world::NextCityInspectionIndex(7, 7, true) == 6
+        && world::NextCityInspectionIndex(7, 6, false) == 0
+        && world::NextCityInspectionIndex(7, 0, true) == 6
+        && world::NextCityInspectionIndex(1, 0, false) == 0,
+        "facility navigation handles first selection, wrapping, empty and single lists");
+    layout.lots.clear(); layout.publicSpaces.clear();
+    Check(world::CityInspectionTargets(layout).empty(), "orphan buildings are not inspection destinations");
+}
 
 void TestViewModes()
 {
@@ -799,6 +865,7 @@ void TestDistrictCores()
 
 int main()
 {
+    TestInspection();
     TestViewModes();
     TestLayout();
     TestSettlementScales();

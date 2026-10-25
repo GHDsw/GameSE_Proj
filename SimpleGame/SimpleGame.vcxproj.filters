@@ -87,6 +87,9 @@
     <ClInclude Include="World\CityViewMode.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="World\CityInspection.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
     <ClInclude Include="World\TransportBackbone.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
@@ -150,6 +153,9 @@
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="World\CityPrototypeView.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="World\CityInspection.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="RendererQuad.cpp">

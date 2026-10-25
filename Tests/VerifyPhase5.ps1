@@ -28,6 +28,7 @@ try {
         'SimpleGame\World\CityPublicSpaces.cpp' `
         'SimpleGame\World\CityDiagnostics.cpp' `
         'SimpleGame\World\CityDistrictCores.cpp' `
+        'SimpleGame\World\CityInspection.cpp' `
         "/Fo$outputRoot\" "/Fe$outputRoot\CityLayoutTests.exe"
     if ($LASTEXITCODE -ne 0) { throw "City layout test build failed: $LASTEXITCODE" }
     & (Join-Path $outputRoot 'CityLayoutTests.exe')

@@ -291,4 +291,9 @@ input, stop/reset, chunk rebasing and int64-limit-local projection. It compares
 per-frame projected motion to unquantized movement and checks player centering
 and terrain/Actor alignment. VerifyPhase5.ps1 now also builds/runs this suite.
 The earlier successful run does not cover these subsequent changes.
+CityInspection CPU cases are also authored but not executed. They cover stable
+landmark ordering, one minimum-ID retail sample per district, read-only target
+extraction, real lot road-access destinations, reordered inputs, empty/orphan
+data and forward/backward wrap. F4/Shift+F4 UI events, focus arrival, minimum
+zoom and yellow Actor markers require application verification separately.
 See `Doc/PHASE5_STATUS.md` for expected colors, limitations and the next milestone.

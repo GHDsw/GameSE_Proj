@@ -201,6 +201,9 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     groundScene_.Clear(); parcelScene_.Clear(); publicSpaceScene_.Clear();
     streetScene_.Clear(); buildingScene_.Clear(); markerScene_.Clear();
     layout_ = std::move(result.layout);
+    inspectionTargets_ = CityInspectionTargets(layout_);
+    inspectionIndex_ = 0; inspectionSelected_ = false;
+    inspectionScene_.Clear();
     std::map<std::uint64_t, ActorColor> districtColors;
     for (const auto& district : layout_.districts)
         districtColors.emplace(district.id, DistrictColor(district));
@@ -285,6 +288,22 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     return true;
 }
 
+bool CityPrototypeView::FocusFacility(WorldPosition& arrival, bool reverse)
+{
+    if (!ready_ || inspectionTargets_.empty()) return false;
+    inspectionIndex_ = NextCityInspectionIndex(inspectionTargets_.size(),
+        inspectionSelected_ ? inspectionIndex_ : inspectionTargets_.size(), reverse);
+    inspectionSelected_ = true;
+    const auto& target = inspectionTargets_[inspectionIndex_];
+    arrival = target.position;
+    inspectionScene_.Clear();
+    const ActorColor highlight = { 1.0f, 0.9f, 0.15f, 1.0f };
+    inspectionScene_.AddRootActor(std::make_unique<CityLineActor>(target.position,
+        target.entrance, 2.0f, highlight));
+    inspectionScene_.AddRootActor(std::make_unique<Actor>(target.entrance, 10.0f, highlight));
+    return true;
+}
+
 void CityPrototypeView::WriteDiagnostics() const
 {
     if (lastReport_.empty()) { std::cout << "City report unavailable. Press C to generate a city first.\n"; return; }
@@ -325,5 +344,6 @@ void CityPrototypeView::Render(Renderer& renderer, const FloatingOrigin& origin,
     if (layers.buildings)
         buildingScene_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
     markerScene_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
+    inspectionScene_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
 }
 }

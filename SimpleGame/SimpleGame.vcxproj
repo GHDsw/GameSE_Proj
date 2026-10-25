@@ -188,6 +188,7 @@
     <ClInclude Include="Scene\CityBuildingActor.h" />
     <ClInclude Include="World\CityPrototypeView.h" />
     <ClInclude Include="World\CityViewMode.h" />
+    <ClInclude Include="World\CityInspection.h" />
     <ClInclude Include="World\Transport.h" />
     <ClInclude Include="World\TransportBackbone.h" />
     <ClInclude Include="World\TransportAudit.h" />
@@ -230,6 +231,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="World\CityPrototypeView.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="World\CityInspection.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="RendererQuad.cpp" />

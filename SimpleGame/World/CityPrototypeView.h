@@ -2,6 +2,7 @@
 
 #include <future>
 #include "CityLayout.h"
+#include "CityViewMode.h"
 #include "../Scene/SceneGraph.h"
 
 namespace world
@@ -18,13 +19,21 @@ public:
     bool HasLayout() const { return ready_; }
     std::size_t DiagnosticObservationCount() const { return observations_; }
     void WriteDiagnostics() const;
+    void CycleViewMode() { viewMode_ = NextCityViewMode(viewMode_); }
+    CityViewMode ViewMode() const { return viewMode_; }
     void Render(Renderer& renderer, const FloatingOrigin& origin, WorldPosition camera,
         float pixelsPerMeter, int viewportSize) const;
 
 private:
     struct Result { bool success = false; CityLayout layout; std::string report; std::size_t observations = 0; };
     std::future<Result> pending_;
-    SceneGraph scene_;
+    SceneGraph groundScene_;
+    SceneGraph parcelScene_;
+    SceneGraph publicSpaceScene_;
+    SceneGraph streetScene_;
+    SceneGraph buildingScene_;
+    SceneGraph markerScene_;
+    CityViewMode viewMode_ = CityViewMode::Buildings;
     CityLayout layout_;
     bool ready_ = false;
     std::string lastReport_;

@@ -287,7 +287,12 @@ void UpdateDebugTitle()
     if (gCityPrototype.IsLoading())
         title << L"도시 구조 준비 중 | ";
     else if (gCityPrototype.HasLayout())
+    {
         title << L"도시 진단 관찰 " << gCityPrototype.DiagnosticObservationCount() << L"건 | ";
+        const auto mode = gCityPrototype.ViewMode();
+        title << L"도시 표시: " << (mode == world::CityViewMode::Buildings ? L"건물" :
+            (mode == world::CityViewMode::Parcels ? L"필지" : L"지구·도로")) << L" (F3) | ";
+    }
     if (gPixelsPerMeter <= 0.12f && gTransportView.AuditRevision() != 0)
     {
         const world::TransportAuditReport& audit = gTransportView.LastAudit();
@@ -571,6 +576,15 @@ void SpecialKeyInput(int key, int, int)
     if (key == GLUT_KEY_F2)
     {
         gCityPrototype.WriteDiagnostics();
+        return;
+    }
+    if (key == GLUT_KEY_F3)
+    {
+        if (!gCityPrototype.HasLayout()) return;
+        gCityPrototype.CycleViewMode();
+        UpdateDebugTitle();
+        gTitleDirty = false;
+        glutPostRedisplay();
         return;
     }
     if (key == GLUT_KEY_PAGE_UP)

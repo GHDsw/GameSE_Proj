@@ -268,6 +268,11 @@ execution remain with the user under the recorded verification preference.
 Street-stage validation additionally rejects unsupported core spans and extreme
 core origins before grid-alignment arithmetic or output mutation. Regression
 cases are authored but not executed.
+Presentation-only city view modes are CPU-tested for a three-state cycle and
+mutually exclusive parcel/building layers. Normal buildings omit debug parcels;
+parcel inspection omits buildings; district/road inspection also omits public
+spaces. Mode switching does not change generator version 8. These tests do not
+execute F3 input, Scene Graph rendering, culling, draw-call counts or window titles.
 
 ```powershell
 .\Tests\VerifyPhase5.ps1 -Configuration Debug

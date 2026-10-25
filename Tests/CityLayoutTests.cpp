@@ -10,12 +10,33 @@
 #include "../SimpleGame/World/CityPublicSpaces.h"
 #include "../SimpleGame/World/CityDiagnostics.h"
 #include "../SimpleGame/World/CityDistrictCores.h"
+#include "../SimpleGame/World/CityViewMode.h"
 
 namespace
 {
 int failures = 0;
 void Check(bool value, const char* message)
 { if (!value) { ++failures; std::cerr << "FAIL: " << message << '\n'; } }
+
+void TestViewModes()
+{
+    const auto buildings = world::LayersForCityView(world::CityViewMode::Buildings);
+    const auto parcels = world::LayersForCityView(world::CityViewMode::Parcels);
+    const auto roads = world::LayersForCityView(world::CityViewMode::DistrictsAndRoads);
+    Check(buildings.buildings && buildings.publicSpaces && !buildings.parcels,
+        "normal building view never submits parcel debug layers");
+    Check(parcels.parcels && parcels.publicSpaces && !parcels.buildings,
+        "parcel inspection excludes occluding buildings");
+    Check(!roads.parcels && !roads.buildings && !roads.publicSpaces,
+        "district and road inspection excludes lot and vertical content");
+    auto mode = world::CityViewMode::Buildings;
+    mode = world::NextCityViewMode(mode);
+    Check(mode == world::CityViewMode::Parcels, "F3 proceeds from buildings to parcels");
+    mode = world::NextCityViewMode(mode);
+    Check(mode == world::CityViewMode::DistrictsAndRoads, "F3 proceeds to districts and roads");
+    Check(world::NextCityViewMode(mode) == world::CityViewMode::Buildings,
+        "F3 wraps back to buildings without regeneration");
+}
 
 std::uint64_t Fingerprint(const world::CityLayout& layout)
 {
@@ -778,6 +799,7 @@ void TestDistrictCores()
 
 int main()
 {
+    TestViewModes();
     TestLayout();
     TestSettlementScales();
     TestStreetFaces();

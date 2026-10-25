@@ -187,6 +187,7 @@
     <ClInclude Include="Scene\CityPublicSpaceActor.h" />
     <ClInclude Include="Scene\CityBuildingActor.h" />
     <ClInclude Include="World\CityPrototypeView.h" />
+    <ClInclude Include="World\CityViewMode.h" />
     <ClInclude Include="World\Transport.h" />
     <ClInclude Include="World\TransportBackbone.h" />
     <ClInclude Include="World\TransportAudit.h" />

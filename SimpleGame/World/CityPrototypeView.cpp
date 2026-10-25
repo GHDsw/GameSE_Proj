@@ -198,20 +198,21 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     WriteDiagnostics();
     if (!result.success) { std::cerr << "City prototype generation failed.\n"; return false; }
     observations_ = result.observations;
-    scene_.Clear();
+    groundScene_.Clear(); parcelScene_.Clear(); publicSpaceScene_.Clear();
+    streetScene_.Clear(); buildingScene_.Clear(); markerScene_.Clear();
     layout_ = std::move(result.layout);
     std::map<std::uint64_t, ActorColor> districtColors;
     for (const auto& district : layout_.districts)
         districtColors.emplace(district.id, DistrictColor(district));
     for (const auto& cell : layout_.cells)
-        scene_.AddRootActor(std::make_unique<GroundCellActor>(cell, layout_.cellMeters,
+        groundScene_.AddRootActor(std::make_unique<GroundCellActor>(cell, layout_.cellMeters,
             districtColors.at(cell.district)));
     for (const auto& block : layout_.blocks)
     {
         auto color = districtColors.at(block.district);
         color.red += 0.04f; color.green += 0.04f; color.blue += 0.04f;
         for (const auto& area : block.buildableAreas)
-            scene_.AddRootActor(std::make_unique<ParcelAreaActor>(area, color, false));
+            parcelScene_.AddRootActor(std::make_unique<ParcelAreaActor>(area, color, false));
     }
     for (const auto& lot : layout_.lots)
     {
@@ -219,15 +220,15 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
         auto color = districtColors.at(lot.district);
         const float tint = 0.09f + static_cast<float>(Mix64(lot.id) % 4) * 0.025f;
         color.red += tint; color.green += tint; color.blue += tint;
-        scene_.AddRootActor(std::make_unique<ParcelAreaActor>(lot.bounds, color, true));
+        parcelScene_.AddRootActor(std::make_unique<ParcelAreaActor>(lot.bounds, color, true));
     }
     std::map<std::uint64_t, float> spaceWealth;
     for (const auto& district : layout_.districts) spaceWealth.emplace(district.id, district.wealth);
     for (const auto& space : layout_.publicSpaces)
-        scene_.AddRootActor(std::make_unique<CityPublicSpaceActor>(space, spaceWealth.at(space.district)));
+        publicSpaceScene_.AddRootActor(std::make_unique<CityPublicSpaceActor>(space, spaceWealth.at(space.district)));
     for (const auto& ring : layout_.boundary)
         for (std::size_t i = 0; i < ring.size(); ++i)
-            scene_.AddRootActor(std::make_unique<CityLineActor>(ring[i], ring[(i + 1) % ring.size()],
+            streetScene_.AddRootActor(std::make_unique<CityLineActor>(ring[i], ring[(i + 1) % ring.size()],
                 5.0f, ActorColor{ 0.15f, 0.85f, 0.9f, 1.0f }));
     std::map<std::uint64_t, WorldPosition> nodes;
     for (const auto& node : layout_.roadNodes) nodes.emplace(node.id, node.position);
@@ -235,7 +236,7 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     {
         const bool arterial = edge.roadClass == UrbanRoadClass::Arterial;
         const bool collector = edge.roadClass == UrbanRoadClass::Collector;
-        scene_.AddRootActor(std::make_unique<CityLineActor>(nodes.at(edge.a), nodes.at(edge.b),
+        streetScene_.AddRootActor(std::make_unique<CityLineActor>(nodes.at(edge.a), nodes.at(edge.b),
             static_cast<float>(UrbanRoadWidthMeters(edge.roadClass)),
             arterial ? ActorColor{ 0.65f, 0.7f, 0.8f, 1.0f } :
                 (collector ? ActorColor{ 0.85f, 0.68f, 0.4f, 1.0f } :
@@ -251,13 +252,13 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     std::sort(buildings.begin(), buildings.end(), [&](const CityBuilding* a, const CityBuilding* b)
     { const double da = depth(*a), db = depth(*b); return da != db ? da > db : a->id < b->id; });
     for (const auto* building : buildings)
-        scene_.AddRootActor(std::make_unique<CityBuildingActor>(*building,
+        buildingScene_.AddRootActor(std::make_unique<CityBuildingActor>(*building,
             layout_.anchor.profile.primaryIndustry, wealth.at(building->district)));
     for (const auto& block : layout_.blocks)
-        scene_.AddRootActor(std::make_unique<Actor>(block.labelPosition, 3.0f,
+        markerScene_.AddRootActor(std::make_unique<Actor>(block.labelPosition, 3.0f,
             ActorColor{ 0.8f, 0.85f, 0.9f, 1.0f }));
     for (const auto& center : layout_.centers)
-        scene_.AddRootActor(std::make_unique<Actor>(center.position, 10.0f, CenterColor(center.type)));
+        markerScene_.AddRootActor(std::make_unique<Actor>(center.position, 10.0f, CenterColor(center.type)));
     ready_ = true;
     arrival = layout_.anchor.position;
     int contracts = 0, clinics = 0, retail = 0, headquarters = 0;
@@ -313,7 +314,16 @@ void CityPrototypeView::WriteDiagnostics() const
 void CityPrototypeView::Render(Renderer& renderer, const FloatingOrigin& origin,
     WorldPosition camera, float pixelsPerMeter, int viewportSize) const
 {
-    if (ready_ && pixelsPerMeter >= 0.015625f)
-        scene_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
+    if (!ready_ || pixelsPerMeter < 0.015625f) return;
+    const auto layers = LayersForCityView(viewMode_);
+    groundScene_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
+    if (layers.parcels)
+        parcelScene_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
+    if (layers.publicSpaces)
+        publicSpaceScene_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
+    streetScene_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
+    if (layers.buildings)
+        buildingScene_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
+    markerScene_.Render(renderer, origin, camera, pixelsPerMeter, viewportSize);
 }
 }

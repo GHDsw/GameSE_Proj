@@ -9,7 +9,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kCityLayoutGeneratorVersion = 11;
+constexpr std::uint32_t kCityLayoutGeneratorVersion = 12;
 
 enum class UrbanCenterType : std::uint8_t
 {

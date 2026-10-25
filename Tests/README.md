@@ -316,7 +316,7 @@ The separate completion record combines this evidence; CPU receipts alone
 remain CPU-only. Long-duration movement/FPS and collision/interiors are not certified.
 See `Doc/PHASE5_STATUS.md` for expected colors, limitations and the next milestone.
 
-## Phase 6 city variation (version 11)
+## Phase 6 city variation (version 12)
 
 Run VerifyPhase6.ps1 -Configuration Debug or Release. It reuses the maintained
 city/movement regression runner but writes receipts and logs to .build/phase6.
@@ -324,7 +324,7 @@ New CPU cases compare controlled corporate/industrial metropolitan profiles and
 a small town: neighborhood eligibility, density, block spacing, height limits,
 building-use weights, existing-anchor selection, ID tie breaks, missing/invalid
 candidates, generated invariants and deterministic regeneration. These cases are
-authored but not executed. Version-8 Phase 5 receipts do not validate version 11.
+authored but not executed. Version-8 Phase 5 receipts do not validate version 12.
 Street fixtures explicitly use a medium-density City to keep their fixed-geometry
 expectations meaningful rather than implicitly relying on default Outpost data.
 F5 UI selection, real-world candidate availability and new layouts require user
@@ -365,3 +365,15 @@ fixtures explicitly set roadRegularity=1. The old four industrial blocks can mer
 but must retain their large scale. These new cases have not been run.
 Inspect version-11 C/F5 reports and F3 road/parcel views; compare rectangular,
 concave and elongated counts. No diagonal/curved roads or Phase-6 completion is certified.
+
+Version 12 reserves one contract office per available district before filling
+any remaining quota in shared districts. HQ and the previously reserved income-band
+clinics/retail remain protected. District use priority and building ID break ties.
+AnalyzeCityContracts conservatively counts coverage without replacing any existing
+retail, clinic or HQ. Feasible concentration is both an audit error and a Korean
+planning observation; comparison reports show office count and occupied/eligible
+district counts. Tests add three-district coverage, one/two-district fallback,
+deliberately concentrated placement detection and comparison metadata, retaining
+the existing service and order-determinism assertions. These tests are unexecuted.
+The existing version-11 comparison files recorded three samples with zero errors/
+observations and complete building road access, but do not validate version 12.

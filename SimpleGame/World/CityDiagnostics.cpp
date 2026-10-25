@@ -1,5 +1,6 @@
 #include "CityDiagnostics.h"
 #include "CityDesignRules.h"
+#include "CityBuildings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -248,6 +249,11 @@ CityDiagnostics AnalyzeCity(const CityLayout& layout)
     }
     if (result.reachableBuildings < result.buildings)
         observe(CityDiagnosticKind::UnreachableBuildings, 0, "도시 중심에서 접근 도로까지 연결되지 않는 건물이 있음.");
+    const auto coverage = AnalyzeCityContracts(layout);
+    if (coverage.offices >= 3 && coverage.districts < (std::min)(std::size_t{ 3 }, coverage.eligibleDistricts))
+        observe(CityDiagnosticKind::ConcentratedContracts, 0,
+            "의뢰소가 " + std::to_string(coverage.districts) + "개 지구에 집중됨. 본사·병원·상점을 제외한 분산 후보 지구: "
+                + std::to_string(coverage.eligibleDistricts) + "개. 의뢰소 우선 예약 확인.");
     if (result.reachablePublicSpaces < result.publicSpaces)
         observe(CityDiagnosticKind::UnreachablePublicSpaces, 0, "도시 중심에서 접근 도로까지 연결되지 않는 공공 공간이 있음.");
     if (layout.growthLimited) observe(CityDiagnosticKind::GrowthLimited, 0, "시가지가 목표 면적에 도달하지 못함. 지형·수계·탐색 반경 확인.");
@@ -266,6 +272,9 @@ CityComparisonSummary SummarizeCity(const CityLayout& layout, const CityDiagnost
     result.reachableBuildings = diagnostics.reachableBuildings;
     result.observations = diagnostics.observations.size(); result.structuralIssues = structuralIssues;
     result.squareKilometers = static_cast<double>(result.cells) * layout.cellMeters * layout.cellMeters / 1000000.0;
+    const auto coverage = AnalyzeCityContracts(layout);
+    result.contractOffices = coverage.offices; result.contractDistricts = coverage.districts;
+    result.contractEligibleDistricts = coverage.eligibleDistricts;
     std::map<std::uint64_t, DistrictType> districtTypes;
     for (const auto& district : layout.districts) districtTypes.emplace(district.id, district.type);
     for (const auto& cell : layout.cells)
@@ -368,7 +377,11 @@ std::string FormatCityComparison(std::vector<CityComparisonSummary> summaries)
     for (const auto& s : summaries)
         text << s.city << " | " << s.rectangularBlocks << '/' << s.concaveBlocks << '/' << s.unclassifiedBlocks
             << " | " << s.elongatedBlocks << '\n';
-    text << "블록 형태는 직교 경계와 면적/경계상자로 집계한다. 구조 유효성은 별도 검사 결과를 확인한다.\n"
+    text << "\n[의뢰소 분산]\nID | 의뢰소 수/배치 지구 수 | 보수적 분산 후보 지구 수\n";
+    for (const auto& s : summaries)
+        text << s.city << " | " << s.contractOffices << '/' << s.contractDistricts << " | " << s.contractEligibleDistricts << '\n';
+    text << "분산 후보는 본사·병원·기존 상점을 바꾸지 않는 기준이다. 실제 의뢰 서비스나 최소 이동 거리 보장은 아니다.\n"
+        << "블록 형태는 직교 경계와 면적/경계상자로 집계한다. 구조 유효성은 별도 검사 결과를 확인한다.\n"
         << "시가지는 셀 면적 합계이며 외곽 경계 상자의 면적이 아니다. 지구 비중도 셀 면적 기준이다. 용도 비율은 건물 수 기준이다.\n"
         << "주거=아파트·연립, 업무=사무실, 산업=공장·창고·작업장, 기타=상점·의료·국가시설·의뢰소·유흥 등.\n"
         << "도로접근은 그래프 연결 기준이며 보행 충돌·서비스 구현·화면 검증을 뜻하지 않는다.\n";

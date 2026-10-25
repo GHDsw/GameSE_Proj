@@ -10,7 +10,7 @@ enum class CityDiagnosticKind : std::uint8_t
     NoBlocks, NoBuildableLand, NoFrontageLots, NoBuildingLots, MissingBuildings,
     MissingIncomeDistrict, MissingClinic, MissingRetail, MissingContracts,
     MissingHeadquarters, MissingPark, MissingPlaza, UnreachableBuildings,
-    UnreachablePublicSpaces, GrowthLimited, UnknownDistrict, HeadquartersFallback
+    UnreachablePublicSpaces, GrowthLimited, UnknownDistrict, HeadquartersFallback, ConcentratedContracts
 };
 
 struct CityDiagnostic
@@ -59,6 +59,7 @@ struct CityComparisonSummary
     std::array<std::size_t, static_cast<std::size_t>(UrbanCenterType::OldTown) + 1> centersByRole{};
     std::size_t unknownDistrictCells = 0;
     std::size_t rectangularBlocks = 0, concaveBlocks = 0, elongatedBlocks = 0, unclassifiedBlocks = 0;
+    std::size_t contractOffices = 0, contractDistricts = 0, contractEligibleDistricts = 0;
 };
 
 CityComparisonSummary SummarizeCity(const CityLayout& layout, const CityDiagnostics& diagnostics,

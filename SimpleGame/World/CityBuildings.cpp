@@ -21,6 +21,23 @@ bool Enterable(BuildingUse use)
 { return use == BuildingUse::Retail || use == BuildingUse::Clinic
     || use == BuildingUse::ContractOffice || use == BuildingUse::Club; }
 
+int ContractDistrictPriority(DistrictType type)
+{
+    switch (type)
+    {
+    case DistrictType::Downtown: return 0;
+    case DistrictType::Commercial: return 1;
+    case DistrictType::Entertainment: return 2;
+    case DistrictType::ResidentialLow: return 3;
+    case DistrictType::Slum: return 4;
+    case DistrictType::ResidentialHigh: return 5;
+    case DistrictType::Logistics: return 6;
+    case DistrictType::Industrial: return 7;
+    case DistrictType::Government: return 8;
+    default: return 9;
+    }
+}
+
 bool Entrance(const CityLot& lot, const CityRectangle& footprint, WorldPosition& result)
 {
     const auto x = lot.entrance.x, z = lot.entrance.z;
@@ -56,6 +73,23 @@ void Populate(CityBuilding& b, const UrbanDistrict& district, const CityAnchor& 
     b.enterable = Enterable(b.use);
     b.facadeVariant = static_cast<std::uint8_t>(roll % 3);
 }
+}
+
+CityContractCoverage AnalyzeCityContracts(const CityLayout& layout)
+{
+    CityContractCoverage result;
+    std::set<std::uint64_t> validDistricts, occupied, eligible;
+    for (const auto& district : layout.districts) validDistricts.insert(district.id);
+    for (const auto& building : layout.buildings)
+    {
+        if (!validDistricts.count(building.district)) continue;
+        if (building.use == BuildingUse::ContractOffice)
+        { ++result.offices; occupied.insert(building.district); }
+        if (!building.headquarters && building.use != BuildingUse::Clinic && building.use != BuildingUse::Retail)
+            eligible.insert(building.district);
+    }
+    result.districts = occupied.size(); result.eligibleDistricts = eligible.size();
+    return result;
 }
 
 bool TryGenerateCityBuildings(CityLayout& layout, std::uint64_t seed)
@@ -117,12 +151,39 @@ bool TryGenerateCityBuildings(CityLayout& layout, std::uint64_t seed)
     // Functional buildings in both income bands; services/interiors come later.
     for (int group = 1; group <= 2; ++group)
     { reserve(BuildingUse::Clinic, 1, group); reserve(BuildingUse::Retail, 1, group); }
-    const auto contains = [&](BuildingUse use)
-    { return std::any_of(layout.buildings.begin(), layout.buildings.end(),
-        [use](const CityBuilding& b) { return b.use == use; }); };
-    if (!contains(BuildingUse::Clinic)) reserve(BuildingUse::Clinic, 1, 0);
-    if (!contains(BuildingUse::Retail)) reserve(BuildingUse::Retail, 1, 0);
-    reserve(BuildingUse::ContractOffice, 3, 0);
+    const auto ensureService = [&](BuildingUse use)
+    {
+        if (std::any_of(layout.buildings.begin(), layout.buildings.end(),
+            [&](const CityBuilding& b) { return b.use == use && reserved.count(b.id); })) return;
+        const auto existing = std::find_if(layout.buildings.begin(), layout.buildings.end(),
+            [use](const CityBuilding& b) { return b.use == use; });
+        if (existing != layout.buildings.end()) reserved.insert(existing->id);
+        else reserve(use, 1, 0);
+    };
+    ensureService(BuildingUse::Clinic);
+    ensureService(BuildingUse::Retail);
+    // Reserve one office per feasible district first, without displacing the
+    // headquarters or the income-band services reserved above. Buildings are
+    // ID-sorted, so the first candidate in each district is stable.
+    std::map<std::uint64_t, CityBuilding*> districtCandidates;
+    for (auto& building : layout.buildings)
+        if (!reserved.count(building.id)) districtCandidates.emplace(building.district, &building);
+    std::vector<CityBuilding*> candidates;
+    for (const auto& entry : districtCandidates) candidates.push_back(entry.second);
+    std::sort(candidates.begin(), candidates.end(), [&](const CityBuilding* a, const CityBuilding* b)
+    {
+        const int pa = ContractDistrictPriority(districts.at(a->district)->type);
+        const int pb = ContractDistrictPriority(districts.at(b->district)->type);
+        return pa != pb ? pa < pb : a->id < b->id;
+    });
+    int remaining = 3;
+    for (auto* candidate : candidates)
+    {
+        if (remaining == 0) break;
+        candidate->use = BuildingUse::ContractOffice;
+        reserved.insert(candidate->id); --remaining;
+    }
+    reserve(BuildingUse::ContractOffice, remaining, 0); // Limited land can require shared-district offices.
     for (auto& building : layout.buildings)
         Populate(building, *districts.at(building.district), layout.anchor);
     return true;
@@ -191,6 +252,9 @@ std::vector<std::string> AuditCityBuildings(const CityLayout& layout)
         }
     const bool needsHq = layout.anchor.type >= SettlementType::City && richLots > 0;
     if (needsHq && headquarters != 1) issues.push_back("Missing headquarters on available rich land.");
+    const auto coverage = AnalyzeCityContracts(layout);
+    if (coverage.offices >= 3 && coverage.districts < (std::min)(std::size_t{ 3 }, coverage.eligibleDistricts))
+        issues.push_back("Contract offices are concentrated despite available districts.");
     if (richLots >= (needsHq ? 3 : 2) && poorLots >= 2
         && lots.size() >= static_cast<std::size_t>(needsHq ? 8 : 7)
         && (contracts < 3 || !richClinic || !poorClinic || !richRetail || !poorRetail))

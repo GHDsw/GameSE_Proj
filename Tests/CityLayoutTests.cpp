@@ -881,6 +881,47 @@ void TestBuildings()
     for (const auto& b : layout.buildings)
     { hq += b.headquarters; contracts += b.use == world::BuildingUse::ContractOffice; }
     Check(hq == 1 && contracts >= 3, "viable city reserves a headquarters and three contract offices");
+    const auto coverage = world::AnalyzeCityContracts(layout);
+    Check(coverage.offices == 3 && coverage.districts == 3 && coverage.eligibleDistricts == 3,
+        "available neighborhoods receive distinct contract offices without displacing services");
+    const auto summary = world::SummarizeCity(layout, world::AnalyzeCity(layout));
+    Check(summary.contractOffices == coverage.offices && summary.contractDistricts == coverage.districts,
+        "comparison reports actual contract office coverage");
+    auto concentrated = layout;
+    for (auto& b : concentrated.buildings)
+        if (b.use == world::BuildingUse::ContractOffice) { b.use = world::BuildingUse::OfficeTower; b.enterable = false; }
+    int placed = 0;
+    for (auto& b : concentrated.buildings)
+        if (placed < 3 && b.district == layout.districts.front().id && !b.headquarters
+            && b.use != world::BuildingUse::Clinic && b.use != world::BuildingUse::Retail)
+        { b.use = world::BuildingUse::ContractOffice; b.enterable = true; b.floors = 1; ++placed; }
+    Check(placed == 3, "concentration regression has enough unprotected buildings in one district");
+    const auto concentratedIssues = world::AuditCityBuildings(concentrated);
+    Check(std::find(concentratedIssues.begin(), concentratedIssues.end(),
+        "Contract offices are concentrated despite available districts.") != concentratedIssues.end(),
+        "building audit detects avoidable concentration separately from missing offices");
+    const auto concentratedReport = world::AnalyzeCity(concentrated);
+    Check(std::any_of(concentratedReport.observations.begin(), concentratedReport.observations.end(),
+        [](const world::CityDiagnostic& d) { return d.kind == world::CityDiagnosticKind::ConcentratedContracts; }),
+        "planning diagnostics explain avoidable contract concentration");
+    for (const int availableDistricts : { 1, 2 })
+    {
+        auto limited = layout;
+        for (std::size_t i = 0; i < limited.lots.size(); ++i)
+            limited.lots[i].district = layout.districts[i % availableDistricts].id;
+        Check(world::TryGenerateCityBuildings(limited, world::kWorldSeed) && world::AuditCityBuildings(limited).empty(),
+            "limited districts can share offices without fabricating new lots");
+        const auto limitedCoverage = world::AnalyzeCityContracts(limited);
+        Check(limitedCoverage.offices == 3 && limitedCoverage.districts == static_cast<std::size_t>(availableDistricts),
+            "fallback retains three offices while using all available districts");
+    }
+    auto commercialOnly = layout;
+    for (auto& lot : commercialOnly.lots) lot.district = 1102;
+    Check(world::TryGenerateCityBuildings(commercialOnly, world::kWorldSeed), "single commercial district generates services");
+    for (const auto use : { world::BuildingUse::Clinic, world::BuildingUse::Retail })
+        Check(std::any_of(commercialOnly.buildings.begin(), commercialOnly.buildings.end(),
+            [use](const world::CityBuilding& b) { return b.use == use; }),
+            "fallback global services stay protected when income-band districts are absent");
     const auto hash = Fingerprint(layout);
     std::reverse(layout.lots.begin(), layout.lots.end());
     std::reverse(layout.districts.begin(), layout.districts.end());

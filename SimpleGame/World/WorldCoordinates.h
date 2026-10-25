@@ -92,6 +92,15 @@ public:
 
     WorldPosition Anchor() const { return anchor_; }
 
+    // Presentation-only offset; never changes world addresses or generation.
+    void SetCameraOffset(float x, float z) { cameraOffsetX_ = x; cameraOffsetZ_ = z; }
+    bool TryCameraToLocal(WorldPosition position, float& x, float& z) const
+    {
+        if (!TryToLocal(position, x, z)) return false;
+        x += cameraOffsetX_; z += cameraOffsetZ_;
+        return true;
+    }
+
     bool TryToLocal(WorldPosition position, float& x, float& z) const
     {
         return TryDifference(position.x, anchor_.x, x)
@@ -114,5 +123,7 @@ private:
     }
 
     WorldPosition anchor_;
+    float cameraOffsetX_ = 0.0f;
+    float cameraOffsetZ_ = 0.0f;
 };
 }

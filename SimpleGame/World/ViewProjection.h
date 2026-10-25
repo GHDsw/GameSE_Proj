@@ -24,6 +24,13 @@ inline ScreenPoint ProjectGround(float x, float z, float pixelsPerMeter)
         (x + z) * kVertical * pixelsPerMeter };
 }
 
+// Sub-meter camera correction is applied before projection and culling.
+inline ScreenPoint ProjectGround(float x, float z, float pixelsPerMeter,
+    GroundOffset cameraOffset)
+{
+    return ProjectGround(x - cameraOffset.x, z - cameraOffset.z, pixelsPerMeter);
+}
+
 inline ScreenPoint ProjectElevated(float x, float z, float height,
     float pixelsPerMeter)
 {

@@ -112,7 +112,7 @@ bool CityDebugView::Update(const CityGenerator& cities, WorldPosition focus,
 }
 
 void CityDebugView::Render(Renderer& renderer, WorldPosition focus,
-    float pixelsPerMeter, int viewportSize) const
+    float pixelsPerMeter, int viewportSize, GroundOffset cameraOffset) const
 {
     // City anchors are diagnostic markers, not constructed world Actors yet.
     if (pixelsPerMeter > 0.12f)
@@ -136,7 +136,7 @@ void CityDebugView::Render(Renderer& renderer, WorldPosition focus,
                 // Nearby macro regions guarantee that the difference fits int64.
                 const float localX = static_cast<float>(city.position.x - focus.x);
                 const float localZ = static_cast<float>(city.position.z - focus.z);
-                const ScreenPoint point = ProjectGround(localX, localZ, pixelsPerMeter);
+                const ScreenPoint point = ProjectGround(localX, localZ, pixelsPerMeter, cameraOffset);
                 const float markerSize = 9.0f + 2.0f * static_cast<float>(city.type);
                 const float visibleLimit = 0.5f * viewportSize + markerSize;
                 if (std::fabs(point.x) > visibleLimit

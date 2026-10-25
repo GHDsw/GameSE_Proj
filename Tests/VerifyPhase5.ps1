@@ -32,6 +32,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "City layout test build failed: $LASTEXITCODE" }
     & (Join-Path $outputRoot 'CityLayoutTests.exe')
     if ($LASTEXITCODE -ne 0) { throw "City layout tests failed: $LASTEXITCODE" }
-    Write-Host "Phase 5 city-layout, building and public-space tests passed ($Configuration)."
+    & cl.exe @flags 'Tests\PlayerMovementTests.cpp' "/Fo$outputRoot\" "/Fe$outputRoot\PlayerMovementTests.exe"
+    if ($LASTEXITCODE -ne 0) { throw "Player movement test build failed: $LASTEXITCODE" }
+    & (Join-Path $outputRoot 'PlayerMovementTests.exe')
+    if ($LASTEXITCODE -ne 0) { throw "Player movement tests failed: $LASTEXITCODE" }
+    Write-Host "Phase 5 city-layout, building, public-space and movement tests passed ($Configuration)."
 }
 finally { Pop-Location }

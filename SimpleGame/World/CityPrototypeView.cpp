@@ -20,7 +20,7 @@ bool Project(const FloatingOrigin& origin, WorldPosition position, WorldPosition
     float scale, ScreenPoint& result)
 {
     float x, z, cx, cz;
-    if (!origin.TryToLocal(position, x, z) || !origin.TryToLocal(camera, cx, cz)) return false;
+    if (!origin.TryToLocal(position, x, z) || !origin.TryCameraToLocal(camera, cx, cz)) return false;
     result = ProjectGround(x - cx, z - cz, scale);
     return true;
 }

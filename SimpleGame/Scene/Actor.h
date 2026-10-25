@@ -24,6 +24,7 @@ public:
 
     world::WorldPosition Position() const { return position_; }
     void SetPosition(world::WorldPosition position) { position_ = position; }
+    void SetRenderOffset(float x, float z) { renderOffsetX_ = x; renderOffsetZ_ = z; }
     float Size() const { return size_; }
     ActorColor Color() const { return color_; }
     float Elevation() const { return elevation_; }
@@ -34,4 +35,6 @@ private:
     float size_;
     ActorColor color_;
     float elevation_ = 0.0f;
+    float renderOffsetX_ = 0.0f;
+    float renderOffsetZ_ = 0.0f;
 };

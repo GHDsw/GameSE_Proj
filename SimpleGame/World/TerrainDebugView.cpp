@@ -88,20 +88,20 @@ Color SampleColor(const TerrainSample& sample, TerrainViewMode mode)
 }
 
 void DrawGroundQuad(Renderer& renderer, float x0, float z0, float x1, float z1,
-    float pixelsPerMeter, int viewportSize, Color color)
+    float pixelsPerMeter, int viewportSize, Color color, GroundOffset cameraOffset)
 {
     const ScreenPoint corners[4] = {
-        ProjectGround(x0, z0, pixelsPerMeter),
-        ProjectGround(x1, z0, pixelsPerMeter),
-        ProjectGround(x1, z1, pixelsPerMeter),
-        ProjectGround(x0, z1, pixelsPerMeter)
+        ProjectGround(x0, z0, pixelsPerMeter, cameraOffset),
+        ProjectGround(x1, z0, pixelsPerMeter, cameraOffset),
+        ProjectGround(x1, z1, pixelsPerMeter, cameraOffset),
+        ProjectGround(x0, z1, pixelsPerMeter, cameraOffset)
     };
     if (IntersectsViewport(corners, viewportSize, viewportSize))
         renderer.DrawSolidQuad(corners, color.r, color.g, color.b, 1.0f);
 }
 
 void DrawMacroBoundary(Renderer& renderer, WorldPosition focus,
-    float pixelsPerMeter, int viewportSize)
+    float pixelsPerMeter, int viewportSize, GroundOffset cameraOffset)
 {
     if (pixelsPerMeter > 0.1f)
         return;
@@ -116,17 +116,17 @@ void DrawMacroBoundary(Renderer& renderer, WorldPosition focus,
         const float x = i * size - originX;
         const float z = i * size - originZ;
         DrawGroundQuad(renderer, x, -size - originZ, x + width,
-            2.0f * size - originZ, pixelsPerMeter, viewportSize, line);
+            2.0f * size - originZ, pixelsPerMeter, viewportSize, line, cameraOffset);
         DrawGroundQuad(renderer, -size - originX, z,
             2.0f * size - originX, z + width, pixelsPerMeter, viewportSize,
-            line);
+            line, cameraOffset);
     }
 }
 }
 
 void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrain,
     WorldPosition focus, float pixelsPerMeter, int viewportSize,
-    TerrainViewMode mode, const CityGenerator* cities) const
+    TerrainViewMode mode, const CityGenerator* cities, GroundOffset cameraOffset) const
 {
     std::int64_t tileSize = 128;
     while (tileSize > 32 && tileSize * pixelsPerMeter > 64.0f)
@@ -153,10 +153,10 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
             const float x1 = static_cast<float>(localX + tileSize);
             const float z1 = static_cast<float>(localZ + tileSize);
             const ScreenPoint corners[4] = {
-                ProjectGround(x0, z0, pixelsPerMeter),
-                ProjectGround(x1, z0, pixelsPerMeter),
-                ProjectGround(x1, z1, pixelsPerMeter),
-                ProjectGround(x0, z1, pixelsPerMeter)
+                ProjectGround(x0, z0, pixelsPerMeter, cameraOffset),
+                ProjectGround(x1, z0, pixelsPerMeter, cameraOffset),
+                ProjectGround(x1, z1, pixelsPerMeter, cameraOffset),
+                ProjectGround(x0, z1, pixelsPerMeter, cameraOffset)
             };
             if (!IntersectsViewport(corners, viewportSize, viewportSize))
                 continue;
@@ -180,6 +180,6 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
             renderer.DrawSolidQuad(corners, color.r, color.g, color.b, 1.0f);
         }
     }
-    DrawMacroBoundary(renderer, focus, pixelsPerMeter, viewportSize);
+    DrawMacroBoundary(renderer, focus, pixelsPerMeter, viewportSize, cameraOffset);
 }
 }

@@ -57,7 +57,7 @@ void CityBuildingActor::Render(Renderer& renderer, const world::FloatingOrigin& 
         f.maximum, { f.minimum.x, f.maximum.z } };
     world::ScreenPoint ground[4], roof[4];
     float cx, cz;
-    if (!origin.TryToLocal(camera, cx, cz)) return;
+    if (!origin.TryCameraToLocal(camera, cx, cz)) return;
     const bool detailed = scale >= 0.25f || building_.headquarters;
     const float height = detailed ? building_.floors * 4.0f * scale : 0.0f;
     for (int i = 0; i < 4; ++i)

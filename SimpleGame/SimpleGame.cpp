@@ -380,9 +380,14 @@ void UpdateMovement(int)
             IsKeyHeld('W'), IsKeyHeld('S'), IsKeyHeld('A'),
             IsKeyHeld('D'), IsKeyHeld(VK_SHIFT)
         };
+        const auto previousMovement = gMovement;
         const world::MovementStep step = world::AdvanceMovement(
             gMovement, input, elapsedSeconds, gPixelsPerMeter);
-        MovePlayer(step.x, step.z);
+        if ((step.x != 0 || step.z != 0) && !MovePlayer(step.x, step.z))
+            gMovement = previousMovement;
+        else if (previousMovement.remainderX != gMovement.remainderX
+            || previousMovement.remainderZ != gMovement.remainderZ)
+            glutPostRedisplay(); // Sub-meter-only motion must also produce a frame.
     }
     if (gPlayer)
     {
@@ -503,16 +508,21 @@ void RenderScene()
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (gRenderer && gRenderer->IsInitialized() && gPlayer)
     {
+        const world::GroundOffset cameraOffset = {
+            static_cast<float>(gMovement.remainderX), static_cast<float>(gMovement.remainderZ) };
+        auto viewOrigin = gOrigin;
+        viewOrigin.SetCameraOffset(cameraOffset.x, cameraOffset.z);
+        gPlayer->SetRenderOffset(cameraOffset.x, cameraOffset.z);
         const Clock::time_point terrainStart = Clock::now();
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
-            gPixelsPerMeter, kWindowSize, gViewMode, &gCities);
+            gPixelsPerMeter, kWindowSize, gViewMode, &gCities, cameraOffset);
         diagnostics.terrainMilliseconds = ElapsedMilliseconds(terrainStart,
             Clock::now());
         diagnostics.terrainDrawCalls = gRenderer->FrameDrawCallCount();
 
         const Clock::time_point transportStart = Clock::now();
         gTransportView.Render(*gRenderer, gPlayer->Position(),
-            gPixelsPerMeter, kWindowSize);
+            gPixelsPerMeter, kWindowSize, cameraOffset);
         diagnostics.transportMilliseconds = ElapsedMilliseconds(
             transportStart, Clock::now());
         const std::uint64_t afterTransport = gRenderer->FrameDrawCallCount();
@@ -521,15 +531,15 @@ void RenderScene()
 
         const Clock::time_point cityStart = Clock::now();
         gCityView.Render(*gRenderer, gPlayer->Position(),
-            gPixelsPerMeter, kWindowSize);
+            gPixelsPerMeter, kWindowSize, cameraOffset);
         diagnostics.cityMilliseconds = ElapsedMilliseconds(cityStart,
             Clock::now());
         const std::uint64_t afterCity = gRenderer->FrameDrawCallCount();
         diagnostics.cityDrawCalls = afterCity - afterTransport;
 
         const Clock::time_point actorStart = Clock::now();
-        gCityPrototype.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter, kWindowSize);
-        gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
+        gCityPrototype.Render(*gRenderer, viewOrigin, gPlayer->Position(), gPixelsPerMeter, kWindowSize);
+        gScene.Render(*gRenderer, viewOrigin, gPlayer->Position(), gPixelsPerMeter);
         diagnostics.actorMilliseconds = ElapsedMilliseconds(actorStart,
             Clock::now());
         diagnostics.actorDrawCalls = gRenderer->FrameDrawCallCount()

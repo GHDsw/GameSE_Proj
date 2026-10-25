@@ -24,6 +24,7 @@ class TerrainDebugView
 public:
     void Render(Renderer& renderer, const TerrainGenerator& terrain,
         WorldPosition focus, float pixelsPerMeter, int viewportSize,
-        TerrainViewMode mode, const CityGenerator* cities = nullptr) const;
+        TerrainViewMode mode, const CityGenerator* cities = nullptr,
+        GroundOffset cameraOffset = {}) const;
 };
 }

@@ -13,7 +13,7 @@ void CityPublicSpaceActor::Render(Renderer& renderer, const world::FloatingOrigi
     world::WorldPosition camera, float scale, int viewport) const
 {
     float x, z, cx, cz;
-    if (!origin.TryToLocal(Position(), x, z) || !origin.TryToLocal(camera, cx, cz)) return;
+    if (!origin.TryToLocal(Position(), x, z) || !origin.TryCameraToLocal(camera, cx, cz)) return;
     x -= cx; z -= cz;
     const float width = static_cast<float>(world::TransportCoordinateDelta(space_.bounds.minimum.x, space_.bounds.maximum.x));
     const float depth = static_cast<float>(world::TransportCoordinateDelta(space_.bounds.minimum.z, space_.bounds.maximum.z));

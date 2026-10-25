@@ -20,7 +20,7 @@ public:
     bool Update(const TransportGenerator& generator, WorldPosition focus,
         float pixelsPerMeter);
     void Render(Renderer& renderer, WorldPosition focus,
-        float pixelsPerMeter, int viewportSize);
+        float pixelsPerMeter, int viewportSize, GroundOffset cameraOffset = {});
     std::size_t CachedRegionCount() const { return regions_.size(); }
     bool IsLoading() const { return pending_.valid(); }
     bool IsAuditing() const { return auditDirty_ || auditPending_.valid(); }

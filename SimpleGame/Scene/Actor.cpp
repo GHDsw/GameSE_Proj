@@ -8,8 +8,8 @@ void Actor::Render(Renderer& renderer, const world::FloatingOrigin& origin,
 {
     float x, z, cameraX, cameraZ;
     if (!origin.TryToLocal(Position(), x, z)
-        || !origin.TryToLocal(camera, cameraX, cameraZ)) return;
-    const auto point = world::ProjectElevated(x - cameraX, z - cameraZ,
+        || !origin.TryCameraToLocal(camera, cameraX, cameraZ)) return;
+    const auto point = world::ProjectElevated(x + renderOffsetX_ - cameraX, z + renderOffsetZ_ - cameraZ,
         Elevation(), pixelsPerMeter);
     if (std::fabs(point.x) > viewportSize * 0.5f + Size()
         || std::fabs(point.y) > viewportSize * 0.5f + Size()) return;

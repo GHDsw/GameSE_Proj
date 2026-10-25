@@ -285,4 +285,10 @@ Builds and execution normally remain with the user after Phase 4. On explicit
 one-task delegation, Debug/Release Phase 5 CPU tests and x64 application builds
 passed on 2026-10-25. Debug UI inspection covered C, the F3 cycle and zoomed
 layers; see `Doc/PHASE5_VERIFICATION_2026-10-25.md` for limits and warning fixes.
+Subsequent fractional-camera regressions are authored, not yet executed:
+PlayerMovementTests now checks 4/8/16 zoom, direction changes, diagonal/running
+input, stop/reset, chunk rebasing and int64-limit-local projection. It compares
+per-frame projected motion to unquantized movement and checks player centering
+and terrain/Actor alignment. VerifyPhase5.ps1 now also builds/runs this suite.
+The earlier successful run does not cover these subsequent changes.
 See `Doc/PHASE5_STATUS.md` for expected colors, limitations and the next milestone.

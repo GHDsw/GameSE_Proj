@@ -221,7 +221,7 @@ bool TransportDebugView::Update(const TransportGenerator& generator,
 }
 
 void TransportDebugView::Render(Renderer& renderer, WorldPosition focus,
-    float pixelsPerMeter, int viewportSize)
+    float pixelsPerMeter, int viewportSize, GroundOffset cameraOffset)
 {
     if (pixelsPerMeter > 0.12f)
         return;
@@ -294,11 +294,11 @@ void TransportDebugView::Render(Renderer& renderer, WorldPosition focus,
             const ScreenPoint from = ProjectGround(
                 static_cast<float>(static_cast<double>(a.x) - focus.x),
                 static_cast<float>(static_cast<double>(a.z) - focus.z),
-                pixelsPerMeter);
+                pixelsPerMeter, cameraOffset);
             const ScreenPoint to = ProjectGround(
                 static_cast<float>(static_cast<double>(b.x) - focus.x),
                 static_cast<float>(static_cast<double>(b.z) - focus.z),
-                pixelsPerMeter);
+                pixelsPerMeter, cameraOffset);
             const float dx = to.x - from.x;
             const float dy = to.y - from.y;
             const float length = std::hypot(dx, dy);
@@ -333,7 +333,7 @@ void TransportDebugView::Render(Renderer& renderer, WorldPosition focus,
                 static_cast<float>(static_cast<double>(city.position.x)
                     - focus.x),
                 static_cast<float>(static_cast<double>(city.position.z)
-                    - focus.z), pixelsPerMeter);
+                    - focus.z), pixelsPerMeter, cameraOffset);
             const float visibleLimit = 0.5f * viewportSize + 25.0f;
             if (std::fabs(point.x) > visibleLimit
                 || std::fabs(point.y) > visibleLimit)

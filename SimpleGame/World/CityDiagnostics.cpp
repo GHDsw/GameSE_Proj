@@ -266,6 +266,20 @@ CityComparisonSummary SummarizeCity(const CityLayout& layout, const CityDiagnost
     result.reachableBuildings = diagnostics.reachableBuildings;
     result.observations = diagnostics.observations.size(); result.structuralIssues = structuralIssues;
     result.squareKilometers = static_cast<double>(result.cells) * layout.cellMeters * layout.cellMeters / 1000000.0;
+    std::map<std::uint64_t, DistrictType> districtTypes;
+    for (const auto& district : layout.districts) districtTypes.emplace(district.id, district.type);
+    for (const auto& cell : layout.cells)
+    {
+        const auto found = districtTypes.find(cell.district);
+        if (found == districtTypes.end() || static_cast<std::size_t>(found->second) >= result.districtCells.size())
+            ++result.unknownDistrictCells;
+        else ++result.districtCells[static_cast<std::size_t>(found->second)];
+    }
+    for (const auto& center : layout.centers)
+    {
+        const auto role = static_cast<std::size_t>(center.type);
+        if (role < result.centersByRole.size()) ++result.centersByRole[role];
+    }
     for (const auto& building : layout.buildings)
     {
         result.totalFloors += building.floors;
@@ -304,7 +318,25 @@ std::string FormatCityComparison(std::vector<CityComparisonSummary> summaries)
             << '/' << percent(s.industrial) << '/' << percent(s.other)
             << " | " << percent(s.reachableBuildings) << " | " << s.structuralIssues << '/' << s.observations << '\n';
     }
-    text << "시가지는 셀 면적 합계이며 외곽 경계 상자의 면적이 아니다. 용도 비율은 건물 수 기준이다.\n"
+    text << "\n[중심지 구성]\nID | 도심/교통/기업/산업/상업/구도심\n";
+    for (const auto& s : summaries)
+    {
+        text << s.city << " | ";
+        for (std::size_t i = 0; i < s.centersByRole.size(); ++i)
+            text << (i == 0 ? "" : "/") << s.centersByRole[i];
+        text << '\n';
+    }
+    text << "\n[지구 면적 비중(%)]\nID | 도심/상업/부유주거/저소득주거/산업/기업/빈민/유흥/물류/국가시설 | 미분류\n";
+    for (const auto& s : summaries)
+    {
+        const auto percent = [&](std::size_t count)
+        { return s.cells == 0 ? 0.0 : 100.0 * count / s.cells; };
+        text << s.city << " | ";
+        for (std::size_t i = 0; i < s.districtCells.size(); ++i)
+            text << (i == 0 ? "" : "/") << percent(s.districtCells[i]);
+        text << " | " << percent(s.unknownDistrictCells) << '\n';
+    }
+    text << "시가지는 셀 면적 합계이며 외곽 경계 상자의 면적이 아니다. 지구 비중도 셀 면적 기준이다. 용도 비율은 건물 수 기준이다.\n"
         << "주거=아파트·연립, 업무=사무실, 산업=공장·창고·작업장, 기타=상점·의료·국가시설·의뢰소·유흥 등.\n"
         << "도로접근은 그래프 연결 기준이며 보행 충돌·서비스 구현·화면 검증을 뜻하지 않는다.\n";
     return text.str();
@@ -331,9 +363,10 @@ std::string FormatCityDiagnostics(const CityLayout& layout, const CityDiagnostic
         << " | 수직성 " << profile.verticality << " | 도로 규칙성 " << profile.roadRegularity << "\n\n"
         << std::setprecision(0);
     text << FormatCityComparison({ SummarizeCity(layout, diagnostics, structuralIssues.size()) }) << '\n';
-    text << "[지구별 생성 단계]\nID | 구역 | 셀(2×2 후보) | 보호 핵심 부지 | 기본 블록 간격(m) | 블록 | 건축가능㎡ | 필지(건물용/공공예약) | 건물(접근가능)\n";
+    text << "[지구별 생성 단계]\nID | 구역 | 셀(2×2 후보) | 성장 영향력 | 보호 핵심 부지 | 기본 블록 간격(m) | 블록 | 건축가능㎡ | 필지(건물용/공공예약) | 건물(접근가능)\n";
     for (const auto& s : diagnostics.districts)
         text << s.id << " | " << DistrictName(s.type) << " | " << s.cells << '(' << s.completeLandPatches << ") | "
+            << std::setprecision(2) << CityDistrictGrowthWeight(s.type, profile) << std::setprecision(0) << " | "
             << s.coreSpan << 'x' << s.coreSpan << " | " << CityBlockSpan(s.type, layout.anchor) * layout.cellMeters
             << " | " << s.blocks << " | " << s.buildableSquareMeters << " | " << s.lots << '(' << s.buildingLots << '/' << s.reservedLots
             << ") | " << s.buildings << '(' << s.reachableBuildings << ")\n";

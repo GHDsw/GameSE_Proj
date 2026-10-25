@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <future>
 #include <iostream>
 #include <limits>
@@ -103,6 +104,47 @@ void TestCityDesignRules()
     world::CityAnchor town;
     town.id = 6003; town.position = corporate.position; town.type = world::SettlementType::Town;
     town.profile.density = 0.2f; town.profile.wealth = 0.4f; town.profile.verticality = 0.1f;
+    const auto corporateRoles = world::CityCenterRoles(corporate);
+    const auto industrialRoles = world::CityCenterRoles(industrial);
+    const auto hasRole = [](const std::vector<world::UrbanCenterType>& roles, world::UrbanCenterType role)
+    { return std::find(roles.begin(), roles.end(), role) != roles.end(); };
+    Check(corporateRoles.size() >= 2 && corporateRoles.front() == world::UrbanCenterType::Downtown
+        && corporateRoles[1] == world::UrbanCenterType::CorporateCenter
+        && !hasRole(corporateRoles, world::UrbanCenterType::IndustrialCenter)
+        && !hasRole(corporateRoles, world::UrbanCenterType::OldTown)
+        && hasRole(industrialRoles, world::UrbanCenterType::IndustrialCenter)
+        && hasRole(industrialRoles, world::UrbanCenterType::OldTown),
+        "equal-grade profiles request different functional centers with corporate land reserved early");
+    Check(world::CityDistrictGrowthWeight(world::DistrictType::Corporate, corporate.profile)
+            > world::CityDistrictGrowthWeight(world::DistrictType::Corporate, industrial.profile)
+        && world::CityDistrictGrowthWeight(world::DistrictType::Industrial, industrial.profile)
+            > world::CityDistrictGrowthWeight(world::DistrictType::Industrial, corporate.profile)
+        && world::CityDistrictGrowthWeight(world::DistrictType::Slum, industrial.profile)
+            > world::CityDistrictGrowthWeight(world::DistrictType::Slum, corporate.profile),
+        "profile influence changes territorial expansion speeds, not density alone");
+    for (int grade = 0; grade <= static_cast<int>(world::SettlementType::MegaCity); ++grade)
+        for (const float endpoint : { 0.0f, 1.0f })
+        {
+            auto boundary = town; boundary.type = static_cast<world::SettlementType>(grade);
+            auto& p = boundary.profile;
+            p.density = p.wealth = p.corporateControl = p.crime = p.pollution
+                = p.industrialization = p.verticality = p.roadRegularity = endpoint;
+            auto roles = world::CityCenterRoles(boundary);
+            Check(!roles.empty() && roles.front() == world::UrbanCenterType::Downtown
+                && roles.size() <= static_cast<std::size_t>((std::min)(6, 1 + grade))
+                && roles == world::CityCenterRoles(boundary), "center requests obey grade budgets and are deterministic");
+            std::sort(roles.begin(), roles.end());
+            Check(std::adjacent_find(roles.begin(), roles.end()) == roles.end(), "no duplicate center roles are requested");
+            for (int type = 0; type <= static_cast<int>(world::DistrictType::Government); ++type)
+            {
+                const double weight = world::CityDistrictGrowthWeight(static_cast<world::DistrictType>(type), p);
+                Check(std::isfinite(weight) && weight > 0.0, "district growth stays finite and positive at profile endpoints");
+            }
+        }
+    auto productionTown = town;
+    productionTown.profile.primaryIndustry = world::IndustryType::Manufacturing;
+    Check(hasRole(world::CityCenterRoles(productionTown), world::UrbanCenterType::IndustrialCenter),
+        "primary production can request an industrial center below the industrialization threshold");
     Check(!world::WantsCityNeighborhood(world::DistrictType::Slum, corporate)
         && world::WantsCityNeighborhood(world::DistrictType::Slum, industrial),
         "crime, pollution and wealth affect neighborhood composition");
@@ -156,6 +198,7 @@ void TestCityDesignRules()
     auto invalid = corporate;
     invalid.profile.corporateControl = std::numeric_limits<float>::quiet_NaN();
     Check(!world::ValidCityDesignProfile(invalid.profile)
+        && world::CityCenterRoles(invalid).empty()
         && world::SelectCitySample({ invalid }, world::CitySampleKind::Corporate) == nullptr,
         "invalid profile fields cannot silently drive sample selection");
     const world::CityLayoutGenerator generator([](world::WorldPosition) { return world::TerrainSample{}; });
@@ -167,6 +210,15 @@ void TestCityDesignRules()
         Check(generated, "controlled Phase 6 comparison city generates");
         if (!generated) continue;
         Check(world::AuditCityLayout(layout).empty(), "profile variants preserve complete city invariants");
+        const auto requested = world::CityCenterRoles(anchor);
+        Check(layout.centers.size() <= requested.size(), "terrain cannot introduce an unrequested center role");
+        for (const auto& center : layout.centers)
+            Check(hasRole(requested, center.type), "realized center roles come from the profile plan");
+        const auto summary = world::SummarizeCity(layout, world::AnalyzeCity(layout));
+        std::size_t classifiedCells = summary.unknownDistrictCells;
+        for (const auto count : summary.districtCells) classifiedCells += count;
+        Check(classifiedCells == layout.cells.size() && summary.unknownDistrictCells == 0,
+            "profile-driven districts cover the full city in area comparisons");
         if (anchor.id == corporate.id)
         { metropolitanCells = layout.cells.size(); metropolitanDistricts = layout.districts.size(); }
         if (anchor.id == town.id)
@@ -181,6 +233,7 @@ void TestCityDesignRules()
         Check(generator.TryGenerate(anchor, {}, repeated) && Fingerprint(repeated) == Fingerprint(layout),
             "each design profile remains deterministic");
         std::cout << "Phase6 sample " << anchor.id << " | cells " << layout.cells.size()
+            << " | centers " << layout.centers.size()
             << " | districts " << layout.districts.size() << " | blocks " << layout.blocks.size()
             << " | buildings " << layout.buildings.size() << '\n';
     }
@@ -861,6 +914,14 @@ void TestCityComparison()
     world::CityLayout layout;
     layout.anchor.id = 23; layout.cellMeters = 100;
     layout.cells.resize(2); layout.districts.resize(3); layout.blocks.resize(4);
+    layout.districts[0].id = 101; layout.districts[0].type = world::DistrictType::Corporate;
+    layout.districts[1].id = 102; layout.districts[1].type = world::DistrictType::Industrial;
+    layout.districts[2].id = 103; layout.districts[2].type = world::DistrictType::ResidentialLow;
+    layout.cells[0].district = 101; layout.cells[1].district = 102;
+    world::UrbanCenter downtown, corporateCenter;
+    downtown.type = world::UrbanCenterType::Downtown;
+    corporateCenter.type = world::UrbanCenterType::CorporateCenter;
+    layout.centers = { corporateCenter, downtown };
     const world::BuildingUse uses[] = { world::BuildingUse::Apartment, world::BuildingUse::Tenement,
         world::BuildingUse::OfficeTower, world::BuildingUse::Retail, world::BuildingUse::Clinic,
         world::BuildingUse::ContractOffice, world::BuildingUse::Factory, world::BuildingUse::Warehouse,
@@ -875,6 +936,16 @@ void TestCityComparison()
     diagnostics.reachableBuildings = 10;
     diagnostics.observations.push_back({ world::CityDiagnosticKind::MissingClinic, 0, "test" });
     const auto summary = world::SummarizeCity(layout, diagnostics, 2);
+    Check(summary.districtCells[static_cast<std::size_t>(world::DistrictType::Corporate)] == 1
+        && summary.districtCells[static_cast<std::size_t>(world::DistrictType::Industrial)] == 1
+        && summary.unknownDistrictCells == 0
+        && summary.centersByRole[static_cast<std::size_t>(world::UrbanCenterType::Downtown)] == 1
+        && summary.centersByRole[static_cast<std::size_t>(world::UrbanCenterType::CorporateCenter)] == 1,
+        "comparison counts actual district cells and center roles rather than planned quotas");
+    auto unknown = layout; unknown.cells[0].district = 999;
+    unknown.districts[1].type = static_cast<world::DistrictType>(255);
+    Check(world::SummarizeCity(unknown, diagnostics).unknownDistrictCells == 2,
+        "unknown district references and invalid types are counted safely");
     Check(summary.city == 23 && summary.cells == 2 && summary.squareKilometers == 0.02
         && summary.districts == 3 && summary.blocks == 4, "comparison measures cell area and object counts");
     Check(summary.buildings == 11 && summary.totalFloors == 66 && summary.maximumFloors == 11
@@ -890,12 +961,17 @@ void TestCityComparison()
         && text.find("\n7 |") < text.find("\n23 |"), "comparison rows use stable city ID order");
     Check(text.find("6.00/11") != std::string::npos && text.find("90.91") != std::string::npos,
         "comparison formats mean floors and access percentage");
+    Check(text.find("1/0/1/0/0/0") != std::string::npos && text.find("50.00/50.00") != std::string::npos,
+        "comparison formats actual center roles and half-city district area shares");
     const auto emptyText = world::FormatCityComparison({ emptySummary });
     Check(emptySummary.totalFloors == 0 && emptySummary.maximumFloors == 0
         && emptyText.find("0.00/0") != std::string::npos
         && emptyText.find("nan") == std::string::npos && emptyText.find("inf") == std::string::npos,
         "empty comparison avoids division by zero");
     std::reverse(layout.buildings.begin(), layout.buildings.end());
+    std::reverse(layout.districts.begin(), layout.districts.end());
+    std::reverse(layout.cells.begin(), layout.cells.end());
+    std::reverse(layout.centers.begin(), layout.centers.end());
     Check(world::FormatCityComparison({ world::SummarizeCity(layout, diagnostics, 2) })
         == world::FormatCityComparison({ summary }), "comparison is independent of building input order");
 }

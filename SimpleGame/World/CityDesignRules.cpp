@@ -15,6 +15,13 @@ constexpr float kLowDensityThreshold = 0.3f;
 constexpr float kRegularGridThreshold = 0.75f;
 constexpr float kCorporateGridThreshold = 0.65f;
 constexpr int kMaximumBlockSpan = 3;
+constexpr std::size_t kMaximumCityCenters = 6;
+constexpr float kIndustrialCenterThreshold = 0.45f;
+constexpr float kCommercialWealthThreshold = 0.45f;
+constexpr float kCommercialDensityThreshold = 0.55f;
+constexpr float kCorporateCenterThreshold = 0.65f;
+constexpr float kOldTownCrimeThreshold = 0.5f;
+constexpr float kOldTownControlCeiling = 0.55f;
 }
 
 bool ValidCityDesignProfile(const CityProfile& profile)
@@ -52,6 +59,62 @@ float CityDistrictDensity(DistrictType type, const CityProfile& profile)
     case DistrictType::Industrial:
     case DistrictType::Logistics: return 0.15f + 0.35f * density;
     default: return 0.30f + 0.65f * density;
+    }
+}
+
+std::vector<UrbanCenterType> CityCenterRoles(const CityAnchor& city)
+{
+    if (city.type > SettlementType::MegaCity || !ValidCityDesignProfile(city.profile)) return {};
+    const auto& p = city.profile;
+    const std::size_t budget = (std::min)(kMaximumCityCenters, std::size_t{ 1 } + static_cast<std::size_t>(city.type));
+    std::vector<UrbanCenterType> result = { UrbanCenterType::Downtown };
+    // A metropolitan headquarters must have a corporate district candidate.
+    // Reserve it before optional centers compete for suitable land.
+    if (city.type >= SettlementType::City) result.push_back(UrbanCenterType::CorporateCenter);
+    const bool production = p.primaryIndustry == IndustryType::Extraction
+        || p.primaryIndustry == IndustryType::Manufacturing || p.primaryIndustry == IndustryType::Military;
+    const bool services = p.primaryIndustry == IndustryType::Services
+        || p.primaryIndustry == IndustryType::Medical || p.primaryIndustry == IndustryType::Electronics;
+    struct Candidate { UrbanCenterType type; double priority; };
+    std::vector<Candidate> candidates;
+    if (city.type >= SettlementType::Town || p.primaryIndustry == IndustryType::Logistics)
+        candidates.push_back({ UrbanCenterType::TransitHub, 1.0 + p.industrialization + 0.5 * p.density
+            + (p.primaryIndustry == IndustryType::Logistics ? 0.5 : 0.0) });
+    if (city.type == SettlementType::Town && p.corporateControl >= kCorporateCenterThreshold)
+        candidates.push_back({ UrbanCenterType::CorporateCenter, 3.0 * p.corporateControl + p.wealth });
+    if (p.industrialization >= kIndustrialCenterThreshold || production)
+        candidates.push_back({ UrbanCenterType::IndustrialCenter,
+            3.0 * p.industrialization + p.pollution + (production ? 1.5 : 0.0) });
+    if (p.wealth >= kCommercialWealthThreshold || p.density >= kCommercialDensityThreshold || services)
+        candidates.push_back({ UrbanCenterType::CommercialCenter,
+            1.0 + p.wealth + 0.5 * p.density + (services ? 0.5 : 0.0) });
+    if (city.type >= SettlementType::Town
+        && (p.crime >= kOldTownCrimeThreshold || p.corporateControl < kOldTownControlCeiling))
+        candidates.push_back({ UrbanCenterType::OldTown, 1.0 + p.crime + 0.5 * (1.0 - p.corporateControl) });
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b)
+    { return a.priority != b.priority ? a.priority > b.priority : a.type < b.type; });
+    for (const auto& candidate : candidates)
+    {
+        if (result.size() >= budget) break;
+        result.push_back(candidate.type);
+    }
+    return result;
+}
+
+double CityDistrictGrowthWeight(DistrictType type, const CityProfile& p)
+{
+    switch (type)
+    {
+    case DistrictType::Corporate: return 0.65 + 1.35 * p.corporateControl;
+    case DistrictType::Industrial: return 0.5 + 1.5 * p.industrialization;
+    case DistrictType::Logistics: return 0.7 + 0.8 * p.industrialization;
+    case DistrictType::ResidentialHigh: return 0.6 + p.wealth;
+    case DistrictType::ResidentialLow: return 1.65 - 0.65 * p.wealth;
+    case DistrictType::Slum: return 0.65 + p.crime + 0.35 * p.pollution;
+    case DistrictType::Commercial: return 0.85 + 0.65 * p.wealth;
+    case DistrictType::Government: return 0.8 + 0.5 * p.corporateControl;
+    case DistrictType::Entertainment: return 0.7 + 0.4 * p.crime + 0.2 * p.wealth;
+    default: return 1.0 + 0.4 * p.density;
     }
 }
 

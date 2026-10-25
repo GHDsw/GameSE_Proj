@@ -187,6 +187,9 @@ bool GenerateDistricts(CityLayout& layout, std::uint64_t seed)
     }
     using Claim = std::tuple<double, std::uint64_t, std::size_t, std::size_t>;
     std::priority_queue<Claim, std::vector<Claim>, std::greater<Claim>> frontier;
+    std::vector<double> growthWeights;
+    for (const auto& district : layout.districts)
+        growthWeights.push_back(CityDistrictGrowthWeight(district.type, layout.anchor.profile));
     const auto expand = [&](std::size_t index, std::size_t owner, double cost)
     {
         const auto& cell = layout.cells[index];
@@ -208,7 +211,7 @@ bool GenerateDistricts(CityLayout& layout, std::uint64_t seed)
                 step += 0.9 * (1.0 - access[next]);
             if (type == DistrictType::Slum)
                 step += 0.7 * access[next] + 0.4 * (1.0 - neighbor.hazard);
-            frontier.push({ cost + step, layout.districts[owner].id, next, owner });
+            frontier.push({ cost + step / growthWeights[owner], layout.districts[owner].id, next, owner });
         }
     };
     // Every protected core is connected to its own seed. Expansion can never
@@ -222,7 +225,7 @@ bool GenerateDistricts(CityLayout& layout, std::uint64_t seed)
     {
         const auto index = indices.at({ static_cast<int>(owned.first.first), static_cast<int>(owned.first.second) });
         const auto owner = districtIndices.at(owned.second);
-        expand(index, owner, distance(layout.cells[index].coordinate, layout.districts[owner].seedCell));
+        expand(index, owner, distance(layout.cells[index].coordinate, layout.districts[owner].seedCell) / growthWeights[owner]);
     }
     while (!frontier.empty())
     {
@@ -410,9 +413,10 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
         return true;
     };
     if (!addCenter(UrbanCenterType::Downtown, { 0, 0 })) return false;
-    const int centerCount = (std::min)(6, 1 + static_cast<int>(city.type));
-    for (int role = 1; role < centerCount; ++role)
+    const auto roles = CityCenterRoles(city);
+    for (std::size_t roleIndex = 1; roleIndex < roles.size(); ++roleIndex)
     {
+        const auto role = roles[roleIndex];
         double best = -1.0e30;
         CellKey selected;
         bool found = false;
@@ -427,17 +431,19 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
                         entry.first.second - static_cast<double>(center.cell.z)));
             if (separation < p.minimumCenterSeparationCells) continue;
             const auto sample = terrain_(entry.second.position);
-            const double score = entry.second.growthScore
-                + 0.04 * separation + (role == 2 ? city.profile.wealth * entry.second.flatness : 0.0)
-                + (role == 3 ? sample.resources * city.profile.industrialization : 0.0)
-                + (role == 1 ? entry.second.transportAccess : 0.0);
+            const double radial = std::hypot(static_cast<double>(entry.first.first), static_cast<double>(entry.first.second));
+            const double score = entry.second.growthScore + 0.04 * separation
+                + (role == UrbanCenterType::CorporateCenter ? city.profile.wealth * entry.second.flatness - 0.04 * radial : 0.0)
+                + (role == UrbanCenterType::IndustrialCenter ? sample.resources * city.profile.industrialization + 0.03 * radial : 0.0)
+                + (role == UrbanCenterType::TransitHub ? entry.second.transportAccess : 0.0);
             GridCoordinate minimum;
             int support = centerSpace.Find(entry.second.coordinate, 2, 0, minimum) ? 2 : 1;
-            if ((role == 2 || role == 3) && centerSpace.Find(entry.second.coordinate, 3, 0, minimum)) support = 3;
+            if ((role == UrbanCenterType::CorporateCenter || role == UrbanCenterType::IndustrialCenter)
+                && centerSpace.Find(entry.second.coordinate, 3, 0, minimum)) support = 3;
             if (!found || support > bestSupport || (support == bestSupport && score > best))
             { best = score; selected = entry.first; found = true; bestSupport = support; }
         }
-        if (found && !addCenter(static_cast<UrbanCenterType>(role), selected)) return false;
+        if (found && !addCenter(role, selected)) return false;
     }
     std::map<CellKey, std::uint64_t> nodeIds;
     std::map<std::pair<std::int64_t, std::int64_t>, std::uint64_t> nodePositions;

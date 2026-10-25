@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include "CityLayout.h"
 
 namespace world
@@ -54,6 +55,9 @@ struct CityComparisonSummary
     std::int64_t totalFloors = 0;
     int maximumFloors = 0;
     double squareKilometers = 0.0;
+    std::array<std::size_t, static_cast<std::size_t>(DistrictType::Government) + 1> districtCells{};
+    std::array<std::size_t, static_cast<std::size_t>(UrbanCenterType::OldTown) + 1> centersByRole{};
+    std::size_t unknownDistrictCells = 0;
 };
 
 CityComparisonSummary SummarizeCity(const CityLayout& layout, const CityDiagnostics& diagnostics,

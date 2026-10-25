@@ -316,7 +316,7 @@ The separate completion record combines this evidence; CPU receipts alone
 remain CPU-only. Long-duration movement/FPS and collision/interiors are not certified.
 See `Doc/PHASE5_STATUS.md` for expected colors, limitations and the next milestone.
 
-## Phase 6 city variation (version 9)
+## Phase 6 city variation (version 10)
 
 Run VerifyPhase6.ps1 -Configuration Debug or Release. It reuses the maintained
 city/movement regression runner but writes receipts and logs to .build/phase6.
@@ -324,7 +324,7 @@ New CPU cases compare controlled corporate/industrial metropolitan profiles and
 a small town: neighborhood eligibility, density, block spacing, height limits,
 building-use weights, existing-anchor selection, ID tie breaks, missing/invalid
 candidates, generated invariants and deterministic regeneration. These cases are
-authored but not executed. Version-8 Phase 5 receipts do not validate version 9.
+authored but not executed. Version-8 Phase 5 receipts do not validate version 10.
 Street fixtures explicitly use a medium-density City to keep their fixed-geometry
 expectations meaningful rather than implicitly relying on default Outpost data.
 F5 UI selection, real-world candidate availability and new layouts require user
@@ -337,3 +337,16 @@ are not yet executed. Application verification should visit C and three F5 sampl
 inspect .build/phase6/city_comparison.txt, repeat a city without duplicating its ID,
 and use F2 to resave. Only successful structural audits enter the session history;
 it retains at most four compact summaries, not four layouts or Actor scenes.
+
+Version 10 replaces enum-prefix center selection with profile-scored role requests
+bounded by settlement grade. City+ reserves a corporate center before optional
+centers. Terrain can reduce the realized set. Connected district expansion uses
+positive profile-derived speeds, including the protected-core initial cost; these
+are preferences, not exact area quotas. Tests cover equal-grade role differences,
+grade budgets, unique/deterministic requests, production industry, positive finite
+weights at profile endpoints, realized-role membership and complete area accounting.
+Comparison reports now include actual center counts and district cell-area shares,
+including unknown/invalid references; empty and reordered data remain covered.
+These new tests are not executed. Verify C and the three F5 categories on version 10,
+checking both geometry/access audits and planning observations. Old reports do not
+certify the new layout; road geometry is still orthogonal, not curved/irregular.

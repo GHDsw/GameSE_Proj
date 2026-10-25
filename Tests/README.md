@@ -281,6 +281,8 @@ execute F3 input, Scene Graph rendering, culling, draw-call counts or window tit
 
 These commands build and execute the CPU tests only; build the application
 normally in Visual Studio and press C to visit the representative city prototype.
-The assistant did not run these builds/tests or launch the application, respecting
-the user's build/visual-verification preference after Phase 4.
+Builds and execution normally remain with the user after Phase 4. On explicit
+one-task delegation, Debug/Release Phase 5 CPU tests and x64 application builds
+passed on 2026-10-25. Debug UI inspection covered C, the F3 cycle and zoomed
+layers; see `Doc/PHASE5_VERIFICATION_2026-10-25.md` for limits and warning fixes.
 See `Doc/PHASE5_STATUS.md` for expected colors, limitations and the next milestone.

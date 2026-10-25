@@ -306,7 +306,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
         int selectedSpan = 0;
         for (int span = (std::max)(1, BlockSpan(district.type) - 1); span >= 1 && !found; --span)
         {
-            double best = 1.0e30;
+            std::int64_t best = 1000; // Local grid coordinates are bounded to [-48, 48].
             for (const auto& entry : index.cells)
             {
                 const int x = entry.first.first, z = entry.first.second;
@@ -317,7 +317,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
                         const auto cell = index.cells.find({ x + dx, z + dz });
                         fits &= cell != index.cells.end() && cell->second->district == district.id;
                     }
-                const double distance = std::abs(x - district.seedCell.x) + std::abs(z - district.seedCell.z);
+                const auto distance = std::abs(x - district.seedCell.x) + std::abs(z - district.seedCell.z);
                 // Ordered cells and strict comparison give stable tie breaks.
                 if (fits && distance < best)
                 { best = distance; selected = entry.first; selectedSpan = span; found = true; }

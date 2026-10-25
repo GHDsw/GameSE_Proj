@@ -305,7 +305,7 @@ std::vector<std::string> AuditCityLots(const CityLayout& layout)
     for (const auto& lot : layout.lots)
     {
         const auto parent = blocks.find(lot.block);
-        Rect r;
+        Rect r = {};
         if (lot.id == 0 || !ids.insert(lot.id).second || parent == blocks.end()
             || lot.district != parent->second->district || !LocalRect(layout.anchor.position, lot.bounds, r))
         { issues.push_back("Invalid lot identity, parent, district or bounds."); continue; }

@@ -55,6 +55,8 @@ world::TransportDebugView gTransportView;
 world::CityDebugView gCityView;
 world::CityPrototypeView gCityPrototype;
 world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
+constexpr float kMinimumPixelsPerMeter = 0.0078125f;
+constexpr float kMaximumPixelsPerMeter = 16.0f;
 float gPixelsPerMeter = 4.0f;
 
 struct Phase4Verification
@@ -556,9 +558,9 @@ void KeyInput(unsigned char key, int, int)
     if (key == 'c' || key == 'C')
         gCityPrototype.Request(gTerrain, gCities, gTransport);
     else if (key == '+' || key == '=')
-        gPixelsPerMeter = (std::min)(4.0f, gPixelsPerMeter * 2.0f);
+        gPixelsPerMeter = (std::min)(kMaximumPixelsPerMeter, gPixelsPerMeter * 2.0f);
     else if (key == '-' || key == '_')
-        gPixelsPerMeter = (std::max)(0.0078125f, gPixelsPerMeter * 0.5f);
+        gPixelsPerMeter = (std::max)(kMinimumPixelsPerMeter, gPixelsPerMeter * 0.5f);
     else if (key >= '1' && key <= '8')
         gViewMode = static_cast<world::TerrainViewMode>(key - '1');
     else

@@ -165,6 +165,151 @@ std::uint64_t DominantDistrict(const Face& face, const StreetIndex& index)
         if (vote.second > majority) { majority = vote.second; result = vote.first; }
     return result;
 }
+
+// Merge only complete simple faces. The boundary stays on the existing planar
+// street lattice; arterial/collector edges and mixed-district faces are immutable.
+// Disjoint two/three-face groups bound work and avoid iterative road simplification.
+void VaryBlockShapes(CityLayout& layout, std::uint64_t seed)
+{
+    const auto index = Index(layout);
+    const auto faces = ExtractFaces(index);
+    if (faces.empty()) return;
+    std::map<std::uint64_t, DistrictType> types;
+    for (const auto& district : layout.districts) types.emplace(district.id, district.type);
+    std::map<std::uint64_t, UrbanRoadClass> classes;
+    for (const auto& road : layout.roads) classes.emplace(road.id, road.roadClass);
+    std::set<std::uint64_t> protectedNodes;
+    for (const auto& node : layout.roadNodes)
+    {
+        if (node.position.x == layout.anchor.position.x && node.position.z == layout.anchor.position.z)
+            protectedNodes.insert(node.id);
+        for (const auto& center : layout.centers)
+            if (node.position.x == center.position.x && node.position.z == center.position.z) protectedNodes.insert(node.id);
+    }
+    for (const auto& gateway : layout.gateways) protectedNodes.insert(gateway.roadNode);
+    std::vector<std::uint64_t> owners(faces.size(), 0);
+    std::map<Pair, std::vector<std::size_t>> edgeFaces;
+    for (std::size_t i = 0; i < faces.size(); ++i)
+    {
+        const auto owner = index.cells.at(faces[i].polygon.front())->district;
+        bool homogeneous = types.count(owner) != 0;
+        for (const auto tile : faces[i].tiles)
+            for (int dz = 0; dz <= 1; ++dz) for (int dx = 0; dx <= 1; ++dx)
+                homogeneous &= index.cells.at({ tile.first + dx, tile.second + dz })->district == owner;
+        if (!homogeneous || CityBlockVariationFor(types.at(owner), layout.anchor.profile) == CityBlockVariation::Uniform) continue;
+        owners[i] = owner;
+        const auto& polygon = faces[i].polygon;
+        for (std::size_t j = 0; j < polygon.size(); ++j)
+            edgeFaces[Ordered(index.nodes.at(polygon[j]), index.nodes.at(polygon[(j + 1) % polygon.size()]))].push_back(i);
+    }
+    std::vector<std::set<std::size_t>> neighbors(faces.size());
+    for (const auto& entry : edgeFaces)
+        if (entry.second.size() == 2 && classes.at(index.roads.at(entry.first)) >= UrbanRoadClass::Local)
+        {
+            const auto a = entry.second[0], b = entry.second[1];
+            if (owners[a] == owners[b]) { neighbors[a].insert(b); neighbors[b].insert(a); }
+        }
+    struct Candidate
+    {
+        std::vector<std::size_t> faces;
+        std::uint64_t priority;
+    };
+    std::vector<Candidate> candidates;
+    std::set<std::vector<std::size_t>> seen;
+    const auto offer = [&](std::vector<std::size_t> group)
+    {
+        std::sort(group.begin(), group.end());
+        if (!seen.insert(group).second) return;
+        std::uint64_t priority = Mix64(seed ^ layout.anchor.id ^ owners[group.front()]);
+        for (const auto face : group)
+            for (const auto point : faces[face].polygon)
+                priority = Mix64(priority ^ index.nodes.at(point));
+        const auto variation = CityBlockVariationFor(types.at(owners[group.front()]), layout.anchor.profile);
+        const int chance = variation == CityBlockVariation::Elongated ? 100
+            : static_cast<int>(40.0f + 60.0f * (1.0f - layout.anchor.profile.roadRegularity));
+        if (priority % 100 < static_cast<std::uint64_t>(chance)) candidates.push_back({ std::move(group), priority });
+    };
+    for (std::size_t a = 0; a < faces.size(); ++a)
+        for (const auto b : neighbors[a])
+        {
+            offer({ a, b });
+            if (CityBlockVariationFor(types.at(owners[a]), layout.anchor.profile) != CityBlockVariation::Mixed) continue;
+            for (const auto c : neighbors[a]) if (b < c) offer({ a, b, c });
+        }
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b)
+    {
+        // Prefer an L-shaped three-face grouping before rectangular pairs.
+        if (a.faces.size() != b.faces.size()) return a.faces.size() > b.faces.size();
+        return a.priority != b.priority ? a.priority < b.priority : a.faces < b.faces;
+    });
+    std::vector<bool> used(faces.size(), false);
+    std::set<std::uint64_t> removedRoads;
+    for (const auto& candidate : candidates)
+    {
+        if (std::any_of(candidate.faces.begin(), candidate.faces.end(), [&](std::size_t i) { return used[i]; })) continue;
+        std::map<std::pair<Key, Key>, int> directed;
+        std::size_t tiles = 0;
+        for (const auto i : candidate.faces)
+        {
+            tiles += faces[i].tiles.size();
+            const auto& polygon = faces[i].polygon;
+            for (std::size_t j = 0; j < polygon.size(); ++j)
+                ++directed[{ polygon[j], polygon[(j + 1) % polygon.size()] }];
+        }
+        std::map<Key, Key> boundary;
+        std::set<std::uint64_t> internalRoads;
+        bool valid = true;
+        for (const auto& entry : directed)
+        {
+            const auto a = entry.first.first, b = entry.first.second;
+            if (entry.second != 1) { valid = false; break; }
+            if (directed.count({ b, a }))
+            {
+                const auto road = index.roads.at(Ordered(index.nodes.at(a), index.nodes.at(b)));
+                if (classes.at(road) < UrbanRoadClass::Local
+                    || protectedNodes.count(index.nodes.at(a)) || protectedNodes.count(index.nodes.at(b)))
+                { valid = false; break; }
+                internalRoads.insert(road);
+            }
+            else if (!boundary.emplace(a, b).second) { valid = false; break; }
+        }
+        if (!valid || internalRoads.empty() || boundary.empty()) continue;
+        std::vector<Key> polygon;
+        auto cursor = boundary.begin()->first;
+        do
+        {
+            polygon.push_back(cursor);
+            const auto next = boundary.find(cursor);
+            if (next == boundary.end() || polygon.size() > boundary.size()) { valid = false; break; }
+            cursor = next->second;
+        } while (cursor != polygon.front());
+        Face merged;
+        if (!valid || polygon.size() != boundary.size() || !DescribeFace(polygon, index, merged)
+            || merged.tiles.size() != tiles) continue; // No holes, pinches, crossings or filled notches.
+        Key minimum = polygon.front(), maximum = polygon.front();
+        for (const auto point : polygon)
+        {
+            minimum.first = (std::min)(minimum.first, point.first); minimum.second = (std::min)(minimum.second, point.second);
+            maximum.first = (std::max)(maximum.first, point.first); maximum.second = (std::max)(maximum.second, point.second);
+        }
+        const int width = maximum.first - minimum.first, depth = maximum.second - minimum.second;
+        const bool concave = tiles < static_cast<std::size_t>(width * depth);
+        const auto variation = CityBlockVariationFor(types.at(owners[candidate.faces.front()]), layout.anchor.profile);
+        if (variation == CityBlockVariation::Elongated
+            && (concave || (std::max)(width, depth) < 1.5 * (std::min)(width, depth))) continue;
+        if (candidate.faces.size() == 3 && !concave) continue;
+        for (const auto face : candidate.faces) used[face] = true;
+        removedRoads.insert(internalRoads.begin(), internalRoads.end());
+    }
+    layout.roads.erase(std::remove_if(layout.roads.begin(), layout.roads.end(),
+        [&](const UrbanRoadEdge& road) { return removedRoads.count(road.id) != 0; }), layout.roads.end());
+    std::set<std::uint64_t> retainedNodes = protectedNodes;
+    for (const auto& road : layout.roads) { retainedNodes.insert(road.a); retainedNodes.insert(road.b); }
+    // A middle node of a removed divider may have become unused. Preserve all
+    // semantic anchors as well, even in a degenerate one-node road network.
+    layout.roadNodes.erase(std::remove_if(layout.roadNodes.begin(), layout.roadNodes.end(),
+        [&](const UrbanRoadNode& node) { return retainedNodes.count(node.id) == 0; }), layout.roadNodes.end());
+}
 }
 
 bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
@@ -193,6 +338,23 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
     std::map<Pair, std::size_t> roadIndices;
     for (std::size_t i = 0; i < layout.roads.size(); ++i)
         roadIndices.emplace(Ordered(layout.roads[i].a, layout.roads[i].b), i);
+    // Track actual grid-road connectivity, not mere node existence. Reusing a
+    // rooted loop avoids turning every potential divider into a Collector.
+    std::map<Key, Key> components;
+    for (const auto& cell : index.cells) components.emplace(cell.first, cell.first);
+    const auto leader = [&](Key key)
+    {
+        Key root = key;
+        while (components.at(root) != root) root = components.at(root);
+        while (key != root) { const auto next = components.at(key); components.at(key) = root; key = next; }
+        return root;
+    };
+    const auto join = [&](Key a, Key b)
+    {
+        a = leader(a); b = leader(b);
+        if (a != b) components.at((std::max)(a, b)) = (std::min)(a, b);
+    };
+    for (const auto& entry : index.graph) for (const auto next : entry.second) join(entry.first, next);
     const auto node = [&](Key key)
     {
         auto found = index.nodes.find(key);
@@ -204,6 +366,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
     };
     const auto connect = [&](Key a, Key b, UrbanRoadClass roadClass)
     {
+        join(a, b);
         const auto pair = Ordered(node(a), node(b));
         const auto existing = roadIndices.find(pair);
         if (existing != roadIndices.end())
@@ -225,8 +388,8 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
             roadClass == UrbanRoadClass::Collector ? 40.0f :
                 (roadClass == UrbanRoadClass::Alley ? 15.0f : 25.0f) });
     };
-    // One rooted connector tree; connecting through a pre-existing loop node
-    // alone would not guarantee that the loop reaches the main network.
+    // A connector is needed only until the actual road component reaches the
+    // root. An unrelated pre-existing loop is not considered connected.
     std::map<Key, Key> parents;
     std::queue<Key> pending;
     parents.emplace(Key{ 0, 0 }, Key{ 0, 0 }); pending.push({ 0, 0 });
@@ -243,7 +406,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
     const auto connectToRoot = [&](Key key)
     {
         node(key);
-        while (key != Key{ 0, 0 })
+        while (leader(key) != leader({ 0, 0 }))
         {
             const auto parent = parents.at(key);
             connect(key, parent, UrbanRoadClass::Collector); key = parent;
@@ -324,6 +487,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
         }
         connectToRoot(selected);
     }
+    VaryBlockShapes(layout, seed);
     std::sort(layout.roadNodes.begin(), layout.roadNodes.end(),
         [](const UrbanRoadNode& a, const UrbanRoadNode& b) { return a.id < b.id; });
     std::sort(layout.roads.begin(), layout.roads.end(),

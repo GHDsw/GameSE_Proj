@@ -280,6 +280,34 @@ CityComparisonSummary SummarizeCity(const CityLayout& layout, const CityDiagnost
         const auto role = static_cast<std::size_t>(center.type);
         if (role < result.centersByRole.size()) ++result.centersByRole[role];
     }
+    std::map<std::uint64_t, WorldPosition> nodes;
+    for (const auto& node : layout.roadNodes) nodes.emplace(node.id, node.position);
+    for (const auto& block : layout.blocks)
+    {
+        WorldPosition minimum{}, maximum{};
+        bool valid = block.boundaryNodes.size() >= 4 && std::isfinite(block.areaSquareMeters) && block.areaSquareMeters > 0.0;
+        bool first = true;
+        for (const auto id : block.boundaryNodes)
+        {
+            const auto found = nodes.find(id);
+            if (found == nodes.end()) { valid = false; break; }
+            const auto point = found->second;
+            if (first) { minimum = maximum = point; first = false; }
+            minimum.x = (std::min)(minimum.x, point.x); minimum.z = (std::min)(minimum.z, point.z);
+            maximum.x = (std::max)(maximum.x, point.x); maximum.z = (std::max)(maximum.z, point.z);
+        }
+        const double width = TransportCoordinateDelta(minimum.x, maximum.x);
+        const double depth = TransportCoordinateDelta(minimum.z, maximum.z);
+        const double boxArea = width * depth;
+        if (!valid || !std::isfinite(boxArea) || width <= 0.0 || depth <= 0.0 || block.areaSquareMeters > boxArea)
+            ++result.unclassifiedBlocks;
+        else if (block.areaSquareMeters < boxArea) ++result.concaveBlocks;
+        else
+        {
+            ++result.rectangularBlocks;
+            result.elongatedBlocks += (std::max)(width, depth) >= 1.5 * (std::min)(width, depth);
+        }
+    }
     for (const auto& building : layout.buildings)
     {
         result.totalFloors += building.floors;
@@ -336,7 +364,12 @@ std::string FormatCityComparison(std::vector<CityComparisonSummary> summaries)
             text << (i == 0 ? "" : "/") << percent(s.districtCells[i]);
         text << " | " << percent(s.unknownDistrictCells) << '\n';
     }
-    text << "시가지는 셀 면적 합계이며 외곽 경계 상자의 면적이 아니다. 지구 비중도 셀 면적 기준이다. 용도 비율은 건물 수 기준이다.\n"
+    text << "\n[블록 형태]\nID | 직사각형/꺾인형/미분류 | 직사각형 중 장변형(종횡비 1.5 이상)\n";
+    for (const auto& s : summaries)
+        text << s.city << " | " << s.rectangularBlocks << '/' << s.concaveBlocks << '/' << s.unclassifiedBlocks
+            << " | " << s.elongatedBlocks << '\n';
+    text << "블록 형태는 직교 경계와 면적/경계상자로 집계한다. 구조 유효성은 별도 검사 결과를 확인한다.\n"
+        << "시가지는 셀 면적 합계이며 외곽 경계 상자의 면적이 아니다. 지구 비중도 셀 면적 기준이다. 용도 비율은 건물 수 기준이다.\n"
         << "주거=아파트·연립, 업무=사무실, 산업=공장·창고·작업장, 기타=상점·의료·국가시설·의뢰소·유흥 등.\n"
         << "도로접근은 그래프 연결 기준이며 보행 충돌·서비스 구현·화면 검증을 뜻하지 않는다.\n";
     return text.str();

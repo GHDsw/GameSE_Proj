@@ -58,6 +58,7 @@ struct CityComparisonSummary
     std::array<std::size_t, static_cast<std::size_t>(DistrictType::Government) + 1> districtCells{};
     std::array<std::size_t, static_cast<std::size_t>(UrbanCenterType::OldTown) + 1> centersByRole{};
     std::size_t unknownDistrictCells = 0;
+    std::size_t rectangularBlocks = 0, concaveBlocks = 0, elongatedBlocks = 0, unclassifiedBlocks = 0;
 };
 
 CityComparisonSummary SummarizeCity(const CityLayout& layout, const CityDiagnostics& diagnostics,

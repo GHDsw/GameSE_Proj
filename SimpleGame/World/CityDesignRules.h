@@ -13,6 +13,8 @@ std::vector<UrbanCenterType> CityCenterRoles(const CityAnchor& city);
 // Positive expansion speed, not a target area quota. Requires a valid profile.
 double CityDistrictGrowthWeight(DistrictType type, const CityProfile& profile);
 int CityBlockSpan(DistrictType type, const CityAnchor& city);
+enum class CityBlockVariation : std::uint8_t { Uniform, Elongated, Mixed };
+CityBlockVariation CityBlockVariationFor(DistrictType type, const CityProfile& profile);
 int CityBuildingFloorLimit(BuildingUse use, SettlementType grade);
 BuildingUse CityDefaultBuildingUse(DistrictType type, const CityProfile& profile, std::uint64_t roll);
 

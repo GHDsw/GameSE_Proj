@@ -535,18 +535,19 @@ void TestSettlementScales()
         "non-finite city profile fails without replacing the prior layout");
 }
 
-world::CityLayout StreetFixture(world::DistrictType type)
+world::CityLayout StreetFixture(world::DistrictType type, int radius = 3)
 {
     world::CityLayout layout;
     layout.anchor.type = world::SettlementType::City;
     layout.anchor.profile.density = 0.5f;
+    layout.anchor.profile.roadRegularity = 1.0f; // Explicit uniform-grid control for fixed geometry tests.
     layout.anchor.id = 701;
     layout.anchor.position = { -50000, -70000 };
     world::UrbanDistrict district;
     district.id = 702; district.type = type;
     layout.districts.push_back(district);
-    for (int z = -3; z <= 3; ++z)
-        for (int x = -3; x <= 3; ++x)
+    for (int z = -radius; z <= radius; ++z)
+        for (int x = -radius; x <= radius; ++x)
         {
             world::UrbanCell cell;
             cell.coordinate = { x, z }; cell.district = district.id;
@@ -567,11 +568,11 @@ void TestStreetFaces()
         && world::AuditCityBlocks(downtown).empty(), "fine street grid forms valid faces");
     Check(world::TryGenerateCityStreets(industry, world::kWorldSeed)
         && world::AuditCityBlocks(industry).empty(), "industrial street grid forms valid faces");
-    Check(downtown.blocks.size() == 36 && industry.blocks.size() == 4,
+    Check(downtown.blocks.size() == 36 && !industry.blocks.empty() && industry.blocks.size() <= 4,
         "same land supports smaller downtown blocks and larger industrial blocks");
     for (const auto& block : industry.blocks)
-        Check(block.areaSquareMeters == 9.0 * industry.cellMeters * industry.cellMeters,
-            "industrial fixture has nine-tile blocks");
+        Check(block.areaSquareMeters >= 9.0 * industry.cellMeters * industry.cellMeters,
+            "industrial fixture retains large blocks after elongated merging");
     const auto hash = Fingerprint(industry);
     std::reverse(industry.cells.begin(), industry.cells.end());
     std::reverse(industry.roadNodes.begin(), industry.roadNodes.end());
@@ -606,6 +607,89 @@ void TestStreetFaces()
         broken.blocks.front().labelPosition = { 0, 0 };
         Check(!world::AuditCityBlocks(broken).empty(), "exterior block label is detected");
     }
+}
+
+void TestBlockVariation()
+{
+    auto regular = StreetFixture(world::DistrictType::Downtown);
+    auto mixed = regular; mixed.anchor.profile.roadRegularity = 0.0f;
+    Check(world::CityBlockVariationFor(world::DistrictType::Downtown, regular.anchor.profile) == world::CityBlockVariation::Uniform
+        && world::CityBlockVariationFor(world::DistrictType::Downtown, mixed.anchor.profile) == world::CityBlockVariation::Mixed
+        && world::CityBlockVariationFor(world::DistrictType::Industrial, regular.anchor.profile) == world::CityBlockVariation::Elongated,
+        "district function and road regularity select distinct block-shape policies");
+    Check(world::TryGenerateCityStreets(regular, world::kWorldSeed)
+        && world::TryGenerateCityStreets(mixed, world::kWorldSeed), "uniform and mixed block fixtures generate");
+    const auto uniformSummary = world::SummarizeCity(regular, world::AnalyzeCity(regular));
+    const auto mixedAccess = world::AnalyzeCity(mixed);
+    const auto mixedSummary = world::SummarizeCity(mixed, mixedAccess);
+    Check(uniformSummary.concaveBlocks == 0 && mixedSummary.concaveBlocks > 0
+        && mixed.blocks.size() < regular.blocks.size(), "low regularity produces actual concave faces, not cosmetic parcel shapes");
+    double regularArea = 0.0, mixedArea = 0.0;
+    for (const auto& block : regular.blocks) regularArea += block.areaSquareMeters;
+    for (const auto& block : mixed.blocks) mixedArea += block.areaSquareMeters;
+    Check(regularArea == mixedArea && mixedSummary.unclassifiedBlocks == 0
+        && world::AuditCityBlocks(mixed).empty()
+        && mixedAccess.reachableRoadNodes == mixedAccess.roadNodes,
+        "merging conserves bounded-face area and connected valid road geometry");
+    auto protectedGrid = regular;
+    protectedGrid.anchor.profile.roadRegularity = 0.0f;
+    Check(world::TryGenerateCityStreets(protectedGrid, world::kWorldSeed), "existing rooted roads survive shape variation");
+    for (const auto& road : regular.roads)
+        if (road.roadClass <= world::UrbanRoadClass::Collector)
+        {
+            const auto found = std::find_if(protectedGrid.roads.begin(), protectedGrid.roads.end(),
+                [&](const world::UrbanRoadEdge& candidate) { return candidate.id == road.id; });
+            Check(found != protectedGrid.roads.end() && found->a == road.a && found->b == road.b
+                && found->roadClass == road.roadClass, "arterial and collector edges are never removed or demoted");
+        }
+    const auto hash = Fingerprint(mixed);
+    std::reverse(mixed.cells.begin(), mixed.cells.end());
+    std::reverse(mixed.roads.begin(), mixed.roads.end());
+    std::reverse(mixed.roadNodes.begin(), mixed.roadNodes.end());
+    Check(world::TryGenerateCityStreets(mixed, world::kWorldSeed), "mixed streets can regenerate from reordered inputs");
+    std::reverse(mixed.cells.begin(), mixed.cells.end());
+    Check(Fingerprint(mixed) == hash, "block-shape choices and IDs are deterministic across street rebuilds");
+    Check(world::TryGenerateCityLots(mixed, world::kWorldSeed) && world::AuditCityLots(mixed).empty()
+        && world::TryGenerateCityBuildings(mixed, world::kWorldSeed) && world::AuditCityBuildings(mixed).empty()
+        && world::AuditCityAccess(mixed).empty() && !mixed.buildings.empty(),
+        "generated concave blocks continue through setback parcels to accessible buildings");
+    for (const auto type : { world::DistrictType::Corporate, world::DistrictType::Government })
+    {
+        auto low = StreetFixture(type), high = low;
+        low.anchor.profile.roadRegularity = 0.0f;
+        Check(world::TryGenerateCityStreets(low, world::kWorldSeed) && world::TryGenerateCityStreets(high, world::kWorldSeed)
+            && Fingerprint(low) == Fingerprint(high), "corporate and state districts retain their ordered geometry");
+    }
+    auto freight = StreetFixture(world::DistrictType::Logistics, 6);
+    Check(world::TryGenerateCityStreets(freight, world::kWorldSeed)
+        && world::AuditCityBlocks(freight).empty()
+        && world::SummarizeCity(freight, world::AnalyzeCity(freight)).elongatedBlocks > 0,
+        "freight geometry contains elongated road-bounded blocks");
+    auto hole = StreetFixture(world::DistrictType::Downtown);
+    hole.anchor.profile.roadRegularity = 0.0f;
+    hole.cells.erase(std::remove_if(hole.cells.begin(), hole.cells.end(),
+        [](const world::UrbanCell& cell) { return cell.coordinate.x == 1 && cell.coordinate.z == 1; }), hole.cells.end());
+    Check(world::TryGenerateCityStreets(hole, world::kWorldSeed) && world::AuditCityBlocks(hole).empty(),
+        "irregular merging never fills missing terrain inside a face");
+    auto detached = StreetFixture(world::DistrictType::Downtown, 4);
+    detached.cells.erase(std::remove_if(detached.cells.begin(), detached.cells.end(),
+        [](const world::UrbanCell& cell)
+        { return !(cell.coordinate.z == 0 && cell.coordinate.x >= 0)
+            && !(cell.coordinate.z == 1 && cell.coordinate.x >= 3); }), detached.cells.end());
+    detached.districts.front().seedCell = { 3, 1 };
+    const world::GridCoordinate loop[] = { { 3, 0 }, { 4, 0 }, { 4, 1 }, { 3, 1 } };
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+        world::WorldPosition position;
+        Check(world::TryMove(detached.anchor.position, loop[i].x * detached.cellMeters,
+            loop[i].z * detached.cellMeters, position), "detached loop coordinates fit");
+        detached.roadNodes.push_back({ 9000 + i, position });
+        detached.roads.push_back({ 9100 + i, 9000 + i, 9000 + (i + 1) % 4, world::UrbanRoadClass::Local, 2, 25.0f });
+    }
+    Check(world::TryGenerateCityStreets(detached, world::kWorldSeed), "a detached pre-existing loop gets a rooted connector");
+    const auto detachedAccess = world::AnalyzeCity(detached);
+    Check(world::AuditCityBlocks(detached).empty() && detachedAccess.reachableRoadNodes == detachedAccess.roadNodes,
+        "existing nodes and closed loops are not mistaken for root connectivity");
 }
 
 void TestCoarseDistrictFallback()
@@ -936,6 +1020,16 @@ void TestCityComparison()
     diagnostics.reachableBuildings = 10;
     diagnostics.observations.push_back({ world::CityDiagnosticKind::MissingClinic, 0, "test" });
     const auto summary = world::SummarizeCity(layout, diagnostics, 2);
+    Check(summary.unclassifiedBlocks == 4, "comparison does not label missing block boundaries as rectangles");
+    auto bentBlock = ParcelFixture(true, world::UrbanRoadClass::Local);
+    bentBlock.blocks.front().areaSquareMeters = 256.0 * 256.0 - 128.0 * 128.0;
+    auto longBlock = ParcelFixture(false, world::UrbanRoadClass::Local, 512);
+    longBlock.blocks.front().areaSquareMeters = 512.0 * 256.0;
+    const auto bentSummary = world::SummarizeCity(bentBlock, {});
+    const auto longSummary = world::SummarizeCity(longBlock, {});
+    Check(bentSummary.concaveBlocks == 1 && bentSummary.rectangularBlocks == 0
+        && longSummary.rectangularBlocks == 1 && longSummary.elongatedBlocks == 1,
+        "comparison distinguishes known concave and elongated block geometry");
     Check(summary.districtCells[static_cast<std::size_t>(world::DistrictType::Corporate)] == 1
         && summary.districtCells[static_cast<std::size_t>(world::DistrictType::Industrial)] == 1
         && summary.unknownDistrictCells == 0
@@ -1136,6 +1230,7 @@ int main()
     TestLayout();
     TestSettlementScales();
     TestStreetFaces();
+    TestBlockVariation();
     TestCoarseDistrictFallback();
     TestParcels();
     TestBuildings();

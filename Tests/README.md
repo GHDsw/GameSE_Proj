@@ -316,7 +316,7 @@ The separate completion record combines this evidence; CPU receipts alone
 remain CPU-only. Long-duration movement/FPS and collision/interiors are not certified.
 See `Doc/PHASE5_STATUS.md` for expected colors, limitations and the next milestone.
 
-## Phase 6 city variation (version 10)
+## Phase 6 city variation (version 11)
 
 Run VerifyPhase6.ps1 -Configuration Debug or Release. It reuses the maintained
 city/movement regression runner but writes receipts and logs to .build/phase6.
@@ -324,7 +324,7 @@ New CPU cases compare controlled corporate/industrial metropolitan profiles and
 a small town: neighborhood eligibility, density, block spacing, height limits,
 building-use weights, existing-anchor selection, ID tie breaks, missing/invalid
 candidates, generated invariants and deterministic regeneration. These cases are
-authored but not executed. Version-8 Phase 5 receipts do not validate version 10.
+authored but not executed. Version-8 Phase 5 receipts do not validate version 11.
 Street fixtures explicitly use a medium-density City to keep their fixed-geometry
 expectations meaningful rather than implicitly relying on default Outpost data.
 F5 UI selection, real-world candidate availability and new layouts require user
@@ -349,4 +349,19 @@ Comparison reports now include actual center counts and district cell-area share
 including unknown/invalid references; empty and reordered data remain covered.
 These new tests are not executed. Verify C and the three F5 categories on version 10,
 checking both geometry/access audits and planning observations. Old reports do not
-certify the new layout; road geometry is still orthogonal, not curved/irregular.
+certify the new layout; road geometry is still orthogonal, not curved or rotated.
+
+Version 11 merges disjoint groups of two or three original simple road faces.
+Only homogeneous land districts and removable Local/Alley dividers are eligible.
+Arterial/Collector and semantic anchor incident roads are protected. Rooted road
+components now prevent redundant connectors, without assuming isolated loops
+are rooted. Corporate/state grids stay ordered; industrial/freight pairs become
+elongated rectangles; low-regularity neighborhoods prefer concave triples and
+mixed rectangular pairs. Canonical boundaries and stable hashes order candidates.
+Tests cover actual concave faces, area conservation, connectivity, protected roads,
+rebuild/input-order determinism, parcels/buildings/access, corporate/state controls,
+freight elongation, terrain holes and known/unknown shape statistics. Fixed-grid
+fixtures explicitly set roadRegularity=1. The old four industrial blocks can merge
+but must retain their large scale. These new cases have not been run.
+Inspect version-11 C/F5 reports and F3 road/parcel views; compare rectangular,
+concave and elongated counts. No diagonal/curved roads or Phase-6 completion is certified.

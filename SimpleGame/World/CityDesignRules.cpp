@@ -132,6 +132,13 @@ int CityBlockSpan(DistrictType type, const CityAnchor& city)
     return (std::min)(kMaximumBlockSpan, span);
 }
 
+CityBlockVariation CityBlockVariationFor(DistrictType type, const CityProfile& profile)
+{
+    if (type == DistrictType::Corporate || type == DistrictType::Government) return CityBlockVariation::Uniform;
+    if (type == DistrictType::Industrial || type == DistrictType::Logistics) return CityBlockVariation::Elongated;
+    return profile.roadRegularity >= kRegularGridThreshold ? CityBlockVariation::Uniform : CityBlockVariation::Mixed;
+}
+
 int CityBuildingFloorLimit(BuildingUse use, SettlementType grade)
 {
     int maximum = 3;

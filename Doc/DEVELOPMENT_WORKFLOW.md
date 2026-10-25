@@ -14,3 +14,7 @@
   사용자가 특정 작업의 빌드·실행을 명시적으로 위임한 경우 해당 작업에 한해 수행한다.
 - Phase별 변경 사항·생성기 버전·남은 작업은 `PHASE<n>_STATUS.md`에 기록한다.
 - Visual Studio 상태 파일과 기존 빌드 산출물 변경은 소스 작업과 구분해 보존한다.
+- 같은 체크아웃의 같은 중간 출력 폴더에 독립 빌드를 동시에 실행하지 않는다.
+  별도 검증 빌드는 기존처럼 독립 `OutDir`/`IntDir`를 사용한다. `/FS`는 컴파일 PDB
+  쓰기를 동기화하는 보완책이며 객체·추적 로그 등 다른 파일의 중복 쓰기를 방지하지 않는다.
+  참고: [Microsoft /FS 설명](https://learn.microsoft.com/en-us/cpp/build/reference/fs-force-synchronous-pdb-writes?view=msvc-170).

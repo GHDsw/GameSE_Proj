@@ -285,13 +285,13 @@ Builds and execution normally remain with the user after Phase 4. On explicit
 one-task delegation, Debug/Release Phase 5 CPU tests and x64 application builds
 passed on 2026-10-25. Debug UI inspection covered C, the F3 cycle and zoomed
 layers; see `Doc/PHASE5_VERIFICATION_2026-10-25.md` for limits and warning fixes.
-Subsequent fractional-camera regressions are authored, not yet executed:
+Fractional-camera regressions passed in the final Debug/Release verification:
 PlayerMovementTests now checks 4/8/16 zoom, direction changes, diagonal/running
 input, stop/reset, chunk rebasing and int64-limit-local projection. It compares
 per-frame projected motion to unquantized movement and checks player centering
 and terrain/Actor alignment. VerifyPhase5.ps1 now also builds/runs this suite.
-The earlier successful run does not cover these subsequent changes.
-CityInspection CPU cases are also authored but not executed. They cover stable
+The earlier partial run is superseded by Doc/PHASE5_COMPLETION.md.
+CityInspection CPU cases passed in both configurations. They cover stable
 landmark ordering, one minimum-ID retail sample per district, read-only target
 extraction, real lot road-access destinations, reordered inputs, empty/orphan
 data and forward/backward wrap. F4/Shift+F4 UI events, focus arrival, minimum
@@ -300,7 +300,7 @@ The final default-representative integration case additionally requires zero
 observations, complete access coverage, one headquarters, at least three contract
 offices, all six inspection categories, source road-access destinations and a
 matching fingerprint after input-link reordering. It prints representative metrics.
-These new assertions are not yet executed. They are specific to the default
+These final assertions passed in both configurations. They are specific to the default
 representative, not a requirement for every terrain-limited settlement.
 
 VerifyPhase5.ps1 preserves per-run city-build/city-tests/movement-build/movement-tests
@@ -308,4 +308,10 @@ logs and summary.json under .build/phase5/<configuration>/verification-*.
 The latest verification-summary.json records running/passed/failed, stage, completed
 checks, timestamps and Git metadata. A passed CPU receipt does not certify the
 application, visual quality or Phase completion. See Doc/PHASE5_ACCEPTANCE.md.
+Final verification of source revision ec64162 passed with a clean source tree.
+Both CPU configurations produced fingerprint 6090510711547106494, 2963/2963
+reachable buildings and 3/3 public spaces. Debug UI inspection visited all 13
+facility stops; Release received a generation/navigation/layer smoke check.
+The separate completion record combines this evidence; CPU receipts alone
+remain CPU-only. Long-duration movement/FPS and collision/interiors are not certified.
 See `Doc/PHASE5_STATUS.md` for expected colors, limitations and the next milestone.

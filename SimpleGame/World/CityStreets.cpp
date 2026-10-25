@@ -1,4 +1,5 @@
 #include "CityStreets.h"
+#include "CityDesignRules.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,19 +18,6 @@ constexpr int kDirections[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
 
 Pair Ordered(std::uint64_t a, std::uint64_t b)
 { return { (std::min)(a, b), (std::max)(a, b) }; }
-
-int BlockSpan(DistrictType type)
-{
-    switch (type)
-    {
-    case DistrictType::Industrial:
-    case DistrictType::Logistics: return 3;
-    case DistrictType::ResidentialHigh:
-    case DistrictType::Corporate:
-    case DistrictType::Government: return 2;
-    default: return 1;
-    }
-}
 
 struct StreetIndex
 {
@@ -182,7 +170,7 @@ std::uint64_t DominantDistrict(const Face& face, const StreetIndex& index)
 bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
 {
     auto index = Index(layout);
-    if (layout.cellMeters < 128 || layout.cellMeters > 1024
+    if (!ValidCityDesignProfile(layout.anchor.profile) || layout.cellMeters < 128 || layout.cellMeters > 1024
         || layout.cellMeters % 2 != 0 || !index.cells.count({ 0, 0 })
         || index.cells.size() != layout.cells.size() || layout.districts.empty()) return false;
     std::map<std::uint64_t, const UrbanDistrict*> districts;
@@ -267,7 +255,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
     for (const auto& entry : index.cells)
     {
         const auto& district = *districts.at(entry.second->district);
-        const int span = BlockSpan(district.type);
+        const int span = CityBlockSpan(district.type, layout.anchor);
         const int x = entry.first.first, z = entry.first.second;
         const auto gridOrigin = district.coreSpan >= span + 1 ? district.coreCell : district.seedCell;
         if (FloorMod(x - gridOrigin.x, span) != 0
@@ -304,7 +292,7 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
         bool found = false;
         Key selected;
         int selectedSpan = 0;
-        for (int span = (std::max)(1, BlockSpan(district.type) - 1); span >= 1 && !found; --span)
+        for (int span = (std::max)(1, CityBlockSpan(district.type, layout.anchor) - 1); span >= 1 && !found; --span)
         {
             std::int64_t best = 1000; // Local grid coordinates are bounded to [-48, 48].
             for (const auto& entry : index.cells)

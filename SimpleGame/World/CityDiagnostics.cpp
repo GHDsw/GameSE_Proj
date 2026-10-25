@@ -1,4 +1,5 @@
 #include "CityDiagnostics.h"
+#include "CityDesignRules.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,21 @@ namespace
 {
 bool Rich(DistrictType t) { return t == DistrictType::Corporate || t == DistrictType::ResidentialHigh; }
 bool Poor(DistrictType t) { return t == DistrictType::ResidentialLow || t == DistrictType::Slum; }
+
+const char* IndustryName(IndustryType type)
+{
+    switch (type)
+    {
+    case IndustryType::Extraction: return "자원 채굴";
+    case IndustryType::Agriculture: return "농업";
+    case IndustryType::Manufacturing: return "제조";
+    case IndustryType::Logistics: return "물류";
+    case IndustryType::Military: return "군사";
+    case IndustryType::Medical: return "의료";
+    case IndustryType::Electronics: return "전자";
+    default: return "서비스";
+    }
+}
 double Area(const CityRectangle& r)
 { return TransportCoordinateDelta(r.minimum.x, r.maximum.x) * TransportCoordinateDelta(r.minimum.z, r.maximum.z); }
 
@@ -245,17 +261,25 @@ std::string FormatCityDiagnostics(const CityLayout& layout, const CityDiagnostic
     std::ostringstream text;
     text.imbue(std::locale::classic());
     text << std::fixed << std::setprecision(0);
-    text << "Phase 5 도시 생성 진단\n도시 ID: " << layout.anchor.id << " | 내부 생성기: " << kCityLayoutGeneratorVersion
+    text << "도시 생성 진단\n도시 ID: " << layout.anchor.id << " | 내부 생성기: " << kCityLayoutGeneratorVersion
         << " | 등급: " << SettlementName(layout.anchor.type)
         << "\n위치: " << layout.anchor.position.x << ", " << layout.anchor.position.z
         << "\n구조 검사 오류: " << structuralIssues.size() << " | 기획/분포 관찰: " << diagnostics.observations.size()
         << "\n도로 노드 연결: " << diagnostics.reachableRoadNodes << '/' << diagnostics.roadNodes
         << " | 건물 접근: " << diagnostics.reachableBuildings << '/' << diagnostics.buildings
         << " | 공공 공간 접근: " << diagnostics.reachablePublicSpaces << '/' << diagnostics.publicSpaces << "\n\n";
-    text << "[지구별 생성 단계]\nID | 구역 | 셀(2×2 후보) | 보호 핵심 부지 | 블록 | 건축가능㎡ | 필지(건물용/공공예약) | 건물(접근가능)\n";
+    const auto& profile = layout.anchor.profile;
+    text << std::setprecision(2) << "[도시 프로필]\n주력 산업 " << IndustryName(profile.primaryIndustry)
+        << " | 밀도 " << profile.density << " | 부 " << profile.wealth
+        << " | 기업 통제 " << profile.corporateControl << " | 범죄 " << profile.crime
+        << " | 오염 " << profile.pollution << " | 산업화 " << profile.industrialization
+        << " | 수직성 " << profile.verticality << " | 도로 규칙성 " << profile.roadRegularity << "\n\n"
+        << std::setprecision(0);
+    text << "[지구별 생성 단계]\nID | 구역 | 셀(2×2 후보) | 보호 핵심 부지 | 기본 블록 간격(m) | 블록 | 건축가능㎡ | 필지(건물용/공공예약) | 건물(접근가능)\n";
     for (const auto& s : diagnostics.districts)
         text << s.id << " | " << DistrictName(s.type) << " | " << s.cells << '(' << s.completeLandPatches << ") | "
-            << s.coreSpan << 'x' << s.coreSpan << " | " << s.blocks << " | " << s.buildableSquareMeters << " | " << s.lots << '(' << s.buildingLots << '/' << s.reservedLots
+            << s.coreSpan << 'x' << s.coreSpan << " | " << CityBlockSpan(s.type, layout.anchor) * layout.cellMeters
+            << " | " << s.blocks << " | " << s.buildableSquareMeters << " | " << s.lots << '(' << s.buildingLots << '/' << s.reservedLots
             << ") | " << s.buildings << '(' << s.reachableBuildings << ")\n";
     text << "\n[시설·인구 수용량]\nID | 본사/의뢰소/병원/상점 | 공원/광장 | 공원㎡ | 주민/노동자\n";
     for (const auto& s : diagnostics.districts)

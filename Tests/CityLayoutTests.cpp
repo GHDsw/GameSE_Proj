@@ -12,6 +12,7 @@
 #include "../SimpleGame/World/CityDistrictCores.h"
 #include "../SimpleGame/World/CityViewMode.h"
 #include "../SimpleGame/World/CityInspection.h"
+#include "../SimpleGame/World/CityDesignRules.h"
 
 namespace
 {
@@ -82,6 +83,107 @@ void TestInspection()
         "facility navigation handles first selection, wrapping, empty and single lists");
     layout.lots.clear(); layout.publicSpaces.clear();
     Check(world::CityInspectionTargets(layout).empty(), "orphan buildings are not inspection destinations");
+}
+
+void TestCityDesignRules()
+{
+    world::CityAnchor corporate;
+    corporate.id = 6001; corporate.position = { -80000, -60000 };
+    corporate.type = world::SettlementType::MegaCity;
+    corporate.profile.density = 0.95f; corporate.profile.wealth = 0.9f;
+    corporate.profile.corporateControl = 0.95f; corporate.profile.verticality = 0.95f;
+    corporate.profile.roadRegularity = 0.9f; corporate.profile.crime = 0.15f;
+    corporate.profile.pollution = 0.1f; corporate.profile.primaryIndustry = world::IndustryType::Electronics;
+    auto industrial = corporate;
+    industrial.id = 6002; industrial.profile.wealth = 0.2f; industrial.profile.density = 0.55f;
+    industrial.profile.industrialization = 0.95f; industrial.profile.pollution = 0.9f;
+    industrial.profile.crime = 0.8f; industrial.profile.corporateControl = 0.3f;
+    industrial.profile.verticality = 0.15f; industrial.profile.roadRegularity = 0.35f;
+    industrial.profile.primaryIndustry = world::IndustryType::Manufacturing;
+    world::CityAnchor town;
+    town.id = 6003; town.position = corporate.position; town.type = world::SettlementType::Town;
+    town.profile.density = 0.2f; town.profile.wealth = 0.4f; town.profile.verticality = 0.1f;
+    Check(!world::WantsCityNeighborhood(world::DistrictType::Slum, corporate)
+        && world::WantsCityNeighborhood(world::DistrictType::Slum, industrial),
+        "crime, pollution and wealth affect neighborhood composition");
+    auto outpost = town; outpost.type = world::SettlementType::Outpost;
+    Check(!world::WantsCityNeighborhood(world::DistrictType::Government, outpost)
+        && world::WantsCityNeighborhood(world::DistrictType::ResidentialLow, outpost),
+        "small outposts need housing without every metropolitan district");
+    Check(world::CityBlockSpan(world::DistrictType::Downtown, corporate)
+            < world::CityBlockSpan(world::DistrictType::Downtown, town)
+        && world::CityBlockSpan(world::DistrictType::Industrial, industrial) == 3,
+        "grade and density alter block scale while freight land retains large blocks");
+    Check(world::CityDistrictDensity(world::DistrictType::Downtown, corporate.profile)
+        > world::CityDistrictDensity(world::DistrictType::Downtown, town.profile),
+        "district density is not overwritten by a fixed metropolis constant");
+    Check(world::CityBuildingFloorLimit(world::BuildingUse::OfficeTower, town.type) == 6
+        && world::CityBuildingFloorLimit(world::BuildingUse::OfficeTower, corporate.type) == 32,
+        "small-town office heights differ structurally from metropolitan towers");
+    int corporateOffices = 0, industrialOffices = 0, factories = 0;
+    for (std::uint64_t roll = 0; roll < 100; ++roll)
+    {
+        corporateOffices += world::CityDefaultBuildingUse(world::DistrictType::Commercial,
+            corporate.profile, roll) == world::BuildingUse::OfficeTower;
+        industrialOffices += world::CityDefaultBuildingUse(world::DistrictType::Commercial,
+            industrial.profile, roll) == world::BuildingUse::OfficeTower;
+        factories += world::CityDefaultBuildingUse(world::DistrictType::Industrial,
+            industrial.profile, roll) == world::BuildingUse::Factory;
+    }
+    Check(corporateOffices > industrialOffices && factories > 50,
+        "corporate control and industrialization affect use distributions, not just colors");
+    std::vector<world::CityAnchor> anchors = { town, industrial, corporate };
+    const auto* selectedCorporate = world::SelectCitySample(anchors, world::CitySampleKind::Corporate);
+    const auto* selectedIndustrial = world::SelectCitySample(anchors, world::CitySampleKind::Industrial);
+    const auto* selectedTown = world::SelectCitySample(anchors, world::CitySampleKind::SmallTown);
+    Check(selectedCorporate && selectedCorporate->id == corporate.id
+        && selectedIndustrial && selectedIndustrial->id == industrial.id
+        && selectedTown && selectedTown->id == town.id,
+        "comparison selects existing anchors with their real profiles and grades");
+    std::reverse(anchors.begin(), anchors.end());
+    selectedCorporate = world::SelectCitySample(anchors, world::CitySampleKind::Corporate);
+    Check(selectedCorporate && selectedCorporate->id == corporate.id
+        && world::SelectCitySample({}, world::CitySampleKind::SmallTown) == nullptr,
+        "sample selection ignores input order and handles absent categories");
+    auto tied = corporate; tied.id = corporate.id - 1;
+    const std::vector<world::CityAnchor> ties = { corporate, tied };
+    const auto* tieResult = world::SelectCitySample(ties, world::CitySampleKind::Corporate);
+    Check(tieResult && tieResult->id == tied.id
+        && world::NextCitySample(world::CitySampleKind::Corporate) == world::CitySampleKind::Industrial
+        && world::NextCitySample(world::CitySampleKind::Industrial) == world::CitySampleKind::SmallTown
+        && world::NextCitySample(world::CitySampleKind::SmallTown) == world::CitySampleKind::Corporate,
+        "ties use stable IDs and comparison categories cycle without changing city data");
+    auto invalid = corporate;
+    invalid.profile.corporateControl = std::numeric_limits<float>::quiet_NaN();
+    Check(!world::ValidCityDesignProfile(invalid.profile)
+        && world::SelectCitySample({ invalid }, world::CitySampleKind::Corporate) == nullptr,
+        "invalid profile fields cannot silently drive sample selection");
+    const world::CityLayoutGenerator generator([](world::WorldPosition) { return world::TerrainSample{}; });
+    std::size_t metropolitanCells = 0, metropolitanDistricts = 0;
+    for (const auto& anchor : { corporate, industrial, town })
+    {
+        world::CityLayout layout;
+        const bool generated = generator.TryGenerate(anchor, {}, layout);
+        Check(generated, "controlled Phase 6 comparison city generates");
+        if (!generated) continue;
+        Check(world::AuditCityLayout(layout).empty(), "profile variants preserve complete city invariants");
+        if (anchor.id == corporate.id)
+        { metropolitanCells = layout.cells.size(); metropolitanDistricts = layout.districts.size(); }
+        if (anchor.id == town.id)
+        {
+            Check(layout.cells.size() < metropolitanCells && layout.districts.size() < metropolitanDistricts,
+                "small town has less land and fewer functional districts");
+            for (const auto& b : layout.buildings)
+                Check(!b.headquarters && b.floors <= world::CityBuildingFloorLimit(b.use, anchor.type),
+                    "small-town generated buildings respect their grade height limits");
+        }
+        world::CityLayout repeated;
+        Check(generator.TryGenerate(anchor, {}, repeated) && Fingerprint(repeated) == Fingerprint(layout),
+            "each design profile remains deterministic");
+        std::cout << "Phase6 sample " << anchor.id << " | cells " << layout.cells.size()
+            << " | districts " << layout.districts.size() << " | blocks " << layout.blocks.size()
+            << " | buildings " << layout.buildings.size() << '\n';
+    }
 }
 
 void TestViewModes()
@@ -383,6 +485,8 @@ void TestSettlementScales()
 world::CityLayout StreetFixture(world::DistrictType type)
 {
     world::CityLayout layout;
+    layout.anchor.type = world::SettlementType::City;
+    layout.anchor.profile.density = 0.5f;
     layout.anchor.id = 701;
     layout.anchor.position = { -50000, -70000 };
     world::UrbanDistrict district;
@@ -906,6 +1010,7 @@ void TestDistrictCores()
 
 int main()
 {
+    TestCityDesignRules();
     TestInspection();
     TestViewModes();
     TestLayout();

@@ -135,12 +135,14 @@ ActorColor DistrictColor(const UrbanDistrict& district)
 }
 
 void CityPrototypeView::Request(const TerrainGenerator& terrain, const CityGenerator& cities,
-    const TransportGenerator& transport)
+    const TransportGenerator& transport, CitySampleKind sample)
 {
     if (pending_.valid()) return;
-    pending_ = std::async(std::launch::async, [&terrain, &cities, &transport]()
+    sampleCursor_ = sample;
+    pending_ = std::async(std::launch::async, [&terrain, &cities, &transport, sample]()
     {
         Result result;
+        result.sample = sample;
         const int span = TransportParameters{}.planningRegionMacroRegions;
         std::vector<CityAnchor> anchors;
         for (int z = 0; z < span; ++z)
@@ -148,18 +150,19 @@ void CityPrototypeView::Request(const TerrainGenerator& terrain, const CityGener
             {
                 std::vector<CityAnchor> region;
                 if (!cities.TryGenerateMacroRegion({ x, z }, region))
-                { result.report = "Phase 5: representative settlement discovery failed.\n"; return result; }
+                { result.report = "City sample: representative settlement discovery failed.\n"; return result; }
                 for (const auto& city : region)
                 {
                     const auto sample = terrain.Sample(city.position);
                     if (!sample.ocean && !sample.river) anchors.push_back(city);
                 }
             }
-        const auto* representative = SelectRegionalRepresentative(anchors);
-        if (!representative) { result.report = "Phase 5: no land representative was found.\n"; return result; }
+        const auto* representative = SelectCitySample(anchors, sample);
+        if (!representative)
+        { result.report = "City sample: no eligible land city for the requested category. Previous scene is preserved.\n"; return result; }
         TransportNetwork network;
         if (!transport.TryGenerateMacroRegion(GridAt(representative->position, kMacroRegionSize),
-            network)) { result.report = "Phase 5: representative transport preparation failed.\n"; return result; }
+            network)) { result.report = "City sample: representative transport preparation failed.\n"; return result; }
         const auto start = std::chrono::steady_clock::now();
         result.success = CityLayoutGenerator(terrain).TryGenerate(*representative, network, result.layout);
         if (result.success)
@@ -176,7 +179,7 @@ void CityPrototypeView::Request(const TerrainGenerator& terrain, const CityGener
                 result.success = false;
             }
         }
-        else result.report = "Phase 5: city layout generation failed for city " + std::to_string(representative->id)
+        else result.report = "City sample: city layout generation failed for city " + std::to_string(representative->id)
             + ". Previous scene is preserved; no partial layout is reported as valid.\n";
         return result;
     });
@@ -190,7 +193,7 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     try { result = pending_.get(); }
     catch (const std::exception& error)
     {
-        lastReport_ = std::string("Phase 5 generation exception: ") + error.what() + '\n';
+        lastReport_ = std::string("City sample generation exception: ") + error.what() + '\n';
         WriteDiagnostics();
         std::cerr << "City prototype generation failed: " << error.what() << '\n'; return false;
     }
@@ -201,6 +204,7 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
     groundScene_.Clear(); parcelScene_.Clear(); publicSpaceScene_.Clear();
     streetScene_.Clear(); buildingScene_.Clear(); markerScene_.Clear();
     layout_ = std::move(result.layout);
+    sampleKind_ = result.sample;
     inspectionTargets_ = CityInspectionTargets(layout_);
     inspectionIndex_ = 0; inspectionSelected_ = false;
     inspectionScene_.Clear();
@@ -272,7 +276,7 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
         retail += building.use == BuildingUse::Retail;
         headquarters += building.headquarters;
     }
-    std::cout << "Phase5 city " << layout_.anchor.id << " | cells " << layout_.cells.size()
+    std::cout << "City sample city " << layout_.anchor.id << " | cells " << layout_.cells.size()
         << " | rings " << layout_.boundary.size() << " | centers " << layout_.centers.size()
         << " | districts " << layout_.districts.size()
         << " | blocks " << layout_.blocks.size()
@@ -284,7 +288,7 @@ bool CityPrototypeView::Update(WorldPosition& arrival)
         << " | roads " << layout_.roads.size() << " | gateways " << layout_.gateways.size()
         << " | growth limited " << layout_.growthLimited << '\n';
     if (layout_.anchor.type >= SettlementType::City && (contracts < 3 || headquarters == 0))
-        std::cerr << "Phase5: additional suitable parcels are needed for city landmarks/services.\n";
+        std::cerr << "City sample: additional suitable parcels are needed for city landmarks/services.\n";
     return true;
 }
 
@@ -318,7 +322,7 @@ void CityPrototypeView::WriteDiagnostics() const
             if (parent == root || parent.empty()) { root = working; break; }
             root = parent;
         }
-        const auto path = root / ".build" / "phase5" / "city_report.txt";
+        const auto path = root / ".build" / "phase6" / "city_report.txt";
         fs::create_directories(path.parent_path());
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
         if (file) file << "\xEF\xBB\xBF" << lastReport_;

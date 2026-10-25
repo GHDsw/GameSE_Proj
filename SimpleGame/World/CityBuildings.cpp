@@ -1,4 +1,5 @@
 #include "CityBuildings.h"
+#include "CityDesignRules.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,23 +21,6 @@ bool Enterable(BuildingUse use)
 { return use == BuildingUse::Retail || use == BuildingUse::Clinic
     || use == BuildingUse::ContractOffice || use == BuildingUse::Club; }
 
-BuildingUse DefaultUse(DistrictType type, std::uint64_t roll)
-{
-    switch (type)
-    {
-    case DistrictType::Corporate: return BuildingUse::OfficeTower;
-    case DistrictType::Industrial: return roll % 2 ? BuildingUse::Factory : BuildingUse::Warehouse;
-    case DistrictType::Logistics: return BuildingUse::Warehouse;
-    case DistrictType::Government: return BuildingUse::Government;
-    case DistrictType::ResidentialHigh: return roll % 4 ? BuildingUse::Apartment : BuildingUse::Retail;
-    case DistrictType::ResidentialLow:
-    case DistrictType::Slum: return roll % 4 ? BuildingUse::Tenement : BuildingUse::Workshop;
-    case DistrictType::Entertainment: return roll % 3 ? BuildingUse::Club : BuildingUse::Retail;
-    case DistrictType::Commercial: return BuildingUse::Retail;
-    default: return roll % 3 ? BuildingUse::OfficeTower : BuildingUse::Apartment;
-    }
-}
-
 bool Entrance(const CityLot& lot, const CityRectangle& footprint, WorldPosition& result)
 {
     const auto x = lot.entrance.x, z = lot.entrance.z;
@@ -51,14 +35,11 @@ bool Entrance(const CityLot& lot, const CityRectangle& footprint, WorldPosition&
     return true;
 }
 
-void Populate(CityBuilding& b, const UrbanDistrict& district, const CityProfile& profile)
+void Populate(CityBuilding& b, const UrbanDistrict& district, const CityAnchor& city)
 {
+    const auto& profile = city.profile;
     const auto roll = Mix64(b.id);
-    int maximum = 3;
-    if (b.use == BuildingUse::Apartment || b.use == BuildingUse::Tenement) maximum = 12;
-    if (b.use == BuildingUse::OfficeTower) maximum = 32;
-    if (b.use == BuildingUse::Government) maximum = 8;
-    if (b.use == BuildingUse::Factory || b.use == BuildingUse::Warehouse) maximum = 2;
+    const int maximum = CityBuildingFloorLimit(b.use, city.type);
     const double intensity = 0.25 + 0.40 * district.density + 0.35 * profile.verticality;
     b.floors = b.headquarters ? 40 : 1 + static_cast<int>(roll % maximum * intensity);
     b.floors = (std::min)(maximum, b.floors);
@@ -79,8 +60,7 @@ void Populate(CityBuilding& b, const UrbanDistrict& district, const CityProfile&
 
 bool TryGenerateCityBuildings(CityLayout& layout, std::uint64_t seed)
 {
-    if (!std::isfinite(layout.anchor.profile.verticality)
-        || layout.anchor.profile.verticality < 0.0f || layout.anchor.profile.verticality > 1.0f) return false;
+    if (!ValidCityDesignProfile(layout.anchor.profile)) return false;
     std::map<std::uint64_t, const UrbanDistrict*> districts;
     for (const auto& district : layout.districts)
         if (district.id == 0 || district.type > DistrictType::Government
@@ -98,7 +78,8 @@ bool TryGenerateCityBuildings(CityLayout& layout, std::uint64_t seed)
         CityBuilding building;
         building.id = StableId(Mix64(seed ^ lot.id), SeedCategory::CityLayout, {}, 100, kCityLayoutGeneratorVersion);
         building.lot = lot.id; building.district = lot.district;
-        building.use = DefaultUse(districts.at(lot.district)->type, Mix64(building.id));
+        building.use = CityDefaultBuildingUse(districts.at(lot.district)->type,
+            layout.anchor.profile, Mix64(building.id));
         const int setback = districts.at(lot.district)->wealth >= 0.75f ? 3 : 2;
         if (!TryMove(lot.bounds.minimum, setback, setback, building.footprint.minimum)
             || !TryMove(lot.bounds.maximum, -setback, -setback, building.footprint.maximum)
@@ -143,7 +124,7 @@ bool TryGenerateCityBuildings(CityLayout& layout, std::uint64_t seed)
     if (!contains(BuildingUse::Retail)) reserve(BuildingUse::Retail, 1, 0);
     reserve(BuildingUse::ContractOffice, 3, 0);
     for (auto& building : layout.buildings)
-        Populate(building, *districts.at(building.district), layout.anchor.profile);
+        Populate(building, *districts.at(building.district), layout.anchor);
     return true;
 }
 
@@ -179,10 +160,17 @@ std::vector<std::string> AuditCityBuildings(const CityLayout& layout)
         if (b.headquarters)
         {
             ++headquarters; hqFloors = b.floors;
+            if (layout.anchor.type < SettlementType::City)
+                issues.push_back("Small settlements must not contain metropolitan headquarters.");
             if (!Rich(districts.at(b.district)) || b.use != BuildingUse::OfficeTower)
                 issues.push_back("Corporate headquarters must be an office on rich land.");
         }
-        else tallest = (std::max)(tallest, b.floors);
+        else
+        {
+            tallest = (std::max)(tallest, b.floors);
+            if (b.floors > CityBuildingFloorLimit(b.use, layout.anchor.type))
+                issues.push_back("Building exceeds its settlement grade height limit.");
+        }
     }
     if (occupied.size() != lots.size()) issues.push_back("Missing building on an allocated parcel.");
     if (headquarters > 1 || (headquarters == 1 && hqFloors <= tallest))

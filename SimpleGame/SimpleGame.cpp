@@ -288,6 +288,17 @@ const wchar_t* InspectionName(world::CityInspectionKind kind)
     }
 }
 
+const wchar_t* CitySampleName(world::CitySampleKind sample)
+{
+    switch (sample)
+    {
+    case world::CitySampleKind::Corporate: return L"기업 중심 도시";
+    case world::CitySampleKind::Industrial: return L"산업·오염 도시";
+    case world::CitySampleKind::SmallTown: return L"소도시";
+    default: return L"지역 대표 도시";
+    }
+}
+
 void UpdateDebugTitle()
 {
     if (!gPlayer)
@@ -304,6 +315,7 @@ void UpdateDebugTitle()
     else if (gCityPrototype.HasLayout())
     {
         title << L"도시 진단 관찰 " << gCityPrototype.DiagnosticObservationCount() << L"건 | ";
+        title << CitySampleName(gCityPrototype.SampleKind()) << L" (F5) | ";
         const auto mode = gCityPrototype.ViewMode();
         title << L"도시 표시: " << (mode == world::CityViewMode::Buildings ? L"건물" :
             (mode == world::CityViewMode::Parcels ? L"필지" : L"지구·도로")) << L" (F3) | ";
@@ -623,6 +635,14 @@ void SpecialKeyInput(int key, int, int)
         gPlayer->SetPosition(arrival);
         gOrigin.Rebase(arrival);
         gPixelsPerMeter = (std::max)(0.5f, gPixelsPerMeter);
+        UpdateDebugTitle();
+        gTitleDirty = false;
+        glutPostRedisplay();
+        return;
+    }
+    if (key == GLUT_KEY_F5)
+    {
+        gCityPrototype.RequestNextSample(gTerrain, gCities, gTransport);
         UpdateDebugTitle();
         gTitleDirty = false;
         glutPostRedisplay();

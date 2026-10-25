@@ -1,8 +1,8 @@
 # Phase별 개발 브랜치 운영
 
-- 각 Phase는 전용 브랜치에서 구현한다. 현재 Phase 5 작업 브랜치는 `Phase5city`다.
-- Phase 5는 완료 검증을 마쳤다. 다음 구현은 Phase 6 전용 브랜치에서 시작하며
-  완료 근거는 `PHASE5_COMPLETION.md`를 따른다. main 자동 병합은 하지 않는다.
+- 각 Phase는 전용 브랜치에서 구현한다. 현재 Phase 6 작업 브랜치는 `codex/phase6`다.
+- Phase 5는 `Phase5city`에 보존했다. 완료 근거는 `PHASE5_COMPLETION.md`, 현재 작업
+  상태는 `PHASE6_STATUS.md`를 따른다. main 자동 병합은 하지 않는다.
 - Codex는 작업 시작 시 현재 브랜치와 변경 내역을 확인하고 해당 Phase의 상태 문서를 읽는다.
 - 현재 Phase의 미완료 작업을 이어서 수행하며, 검증 근거 없이 다음 Phase 완료를 선언하지 않는다.
 - 다음 Phase를 시작할 때는 사용자가 준비한 브랜치를 우선 사용한다.

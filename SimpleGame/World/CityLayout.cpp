@@ -4,6 +4,7 @@
 #include "CityBuildings.h"
 #include "CityPublicSpaces.h"
 #include "CityDistrictCores.h"
+#include "CityDesignRules.h"
 
 #include <algorithm>
 #include <cmath>
@@ -48,7 +49,6 @@ bool GenerateDistricts(CityLayout& layout, std::uint64_t seed)
         district.type = type; district.seedCell = cell; district.center = center;
         district.coreCell = cell;
         const auto& profile = layout.anchor.profile;
-        district.density = std::clamp(profile.density, 0.0f, 1.0f);
         district.wealth = std::clamp(profile.wealth, 0.0f, 1.0f);
         district.crime = std::clamp(profile.crime, 0.0f, 1.0f);
         district.pollution = std::clamp(profile.pollution, 0.0f, 1.0f);
@@ -57,30 +57,31 @@ bool GenerateDistricts(CityLayout& layout, std::uint64_t seed)
         {
         case DistrictType::Corporate:
             district.wealth = 0.85f + 0.15f * district.wealth;
-            district.density = 0.9f; district.crime *= 0.2f;
+            district.crime *= 0.2f;
             district.pollution *= 0.3f; district.vehicleDemand = 0.8f; break;
         case DistrictType::ResidentialHigh:
             district.wealth = 0.75f + 0.25f * district.wealth;
-            district.density = 0.55f; district.crime *= 0.3f;
+            district.crime *= 0.3f;
             district.pollution *= 0.25f; break;
         case DistrictType::ResidentialLow:
-            district.wealth *= 0.4f; district.density = 0.75f;
+            district.wealth *= 0.4f;
             district.crime = 0.35f + 0.5f * district.crime; break;
         case DistrictType::Slum:
-            district.wealth *= 0.15f; district.density = 0.9f;
+            district.wealth *= 0.15f;
             district.crime = 0.65f + 0.35f * district.crime;
             district.pollution = 0.5f + 0.5f * district.pollution; break;
         case DistrictType::Industrial:
         case DistrictType::Logistics:
-            district.density = 0.35f; district.pollution = 0.65f + 0.35f * district.pollution;
+            district.pollution = 0.65f + 0.35f * district.pollution;
             district.pedestrianDemand = 0.2f; district.vehicleDemand = 0.95f; break;
         case DistrictType::Government:
             district.wealth = 0.55f; district.crime *= 0.4f;
             district.pedestrianDemand = 0.7f; break;
         default:
-            district.density = 0.85f; district.pedestrianDemand = 0.9f;
+            district.pedestrianDemand = 0.9f;
             district.vehicleDemand = 0.7f; break;
         }
+        district.density = CityDistrictDensity(type, profile);
         seeds.emplace(static_cast<int>(cell.x), static_cast<int>(cell.z));
         layout.districts.push_back(district);
     };
@@ -127,6 +128,7 @@ bool GenerateDistricts(CityLayout& layout, std::uint64_t seed)
         DistrictType::ResidentialLow, DistrictType::Slum, DistrictType::Government };
     for (const auto type : neighborhoods)
     {
+        if (!WantsCityNeighborhood(type, layout.anchor)) continue;
         double best = -1.0e30;
         const UrbanCell* selected = nullptr;
         bool bestSupported = false;
@@ -247,12 +249,8 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
         || p.cellsPerGrade < 0 || p.cellsPerGrade > 128
         || p.minimumCenterSeparationCells < 1 || p.minimumCenterSeparationCells > 8
         || !std::isfinite(p.maximumSlope) || p.maximumSlope <= 0.0f
-        || city.type > SettlementType::MegaCity)
+        || city.type > SettlementType::MegaCity || !ValidCityDesignProfile(city.profile))
         return false;
-    const float profileValues[] = { city.profile.density, city.profile.wealth,
-        city.profile.crime, city.profile.pollution, city.profile.industrialization };
-    for (const float value : profileValues)
-        if (!std::isfinite(value) || value < 0.0f || value > 1.0f) return false;
     CityLayout layout;
     layout.anchor = city;
     layout.cellMeters = p.cellMeters;

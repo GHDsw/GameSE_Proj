@@ -4,16 +4,20 @@
 #include "CityLayout.h"
 #include "CityViewMode.h"
 #include "CityInspection.h"
+#include "CityDesignRules.h"
 #include "../Scene/SceneGraph.h"
 
 namespace world
 {
-// One opt-in representative-city prototype, not unrestricted city streaming.
+// One opt-in city preview at a time, not unrestricted city streaming.
 class CityPrototypeView
 {
 public:
     void Request(const TerrainGenerator& terrain, const CityGenerator& cities,
-        const TransportGenerator& transport);
+        const TransportGenerator& transport, CitySampleKind sample = CitySampleKind::Representative);
+    void RequestNextSample(const TerrainGenerator& terrain, const CityGenerator& cities,
+        const TransportGenerator& transport) { Request(terrain, cities, transport, NextCitySample(sampleCursor_)); }
+    CitySampleKind SampleKind() const { return sampleKind_; }
     // Consumes completed CPU generation and creates Actors on the main thread.
     bool Update(WorldPosition& arrival);
     bool IsLoading() const { return pending_.valid(); }
@@ -31,7 +35,14 @@ public:
         float pixelsPerMeter, int viewportSize) const;
 
 private:
-    struct Result { bool success = false; CityLayout layout; std::string report; std::size_t observations = 0; };
+    struct Result
+    {
+        bool success = false;
+        CityLayout layout;
+        std::string report;
+        std::size_t observations = 0;
+        CitySampleKind sample = CitySampleKind::Representative;
+    };
     std::future<Result> pending_;
     SceneGraph groundScene_;
     SceneGraph parcelScene_;
@@ -44,6 +55,8 @@ private:
     std::size_t inspectionIndex_ = 0;
     bool inspectionSelected_ = false;
     CityViewMode viewMode_ = CityViewMode::Buildings;
+    CitySampleKind sampleKind_ = CitySampleKind::Representative;
+    CitySampleKind sampleCursor_ = CitySampleKind::Representative;
     CityLayout layout_;
     bool ready_ = false;
     std::string lastReport_;

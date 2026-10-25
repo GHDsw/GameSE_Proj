@@ -1,12 +1,14 @@
 param(
     [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Debug'
+    [string]$Configuration = 'Debug',
+    [ValidateSet('phase5', 'phase6')]
+    [string]$OutputPhase = 'phase5'
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$outputRoot = Join-Path $repoRoot ".build\phase5\$Configuration"
+$outputRoot = Join-Path $repoRoot ".build\$OutputPhase\$Configuration"
 New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
 $verificationStarted = [DateTime]::UtcNow.ToString('o')
 $runName = 'verification-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff') + '-' + $PID
@@ -21,7 +23,7 @@ $sourceChanges = @()
 function Write-VerificationSummary([string]$State) {
     $finished = if ($State -eq 'running') { $null } else { [DateTime]::UtcNow.ToString('o') }
     $summary = [ordered]@{
-        state = $State; scope = 'CPU tests only; not a Phase 5 completion decision'
+        state = $State; scope = "CPU tests only; not a $OutputPhase completion decision"
         configuration = $Configuration; stage = $verificationStage
         startedUtc = $verificationStarted; finishedUtc = $finished
         revision = $revision; branch = $branch; sourceChanges = $sourceChanges
@@ -62,6 +64,7 @@ try {
             'SimpleGame\World\CityDiagnostics.cpp' `
             'SimpleGame\World\CityDistrictCores.cpp' `
             'SimpleGame\World\CityInspection.cpp' `
+            'SimpleGame\World\CityDesignRules.cpp' `
             "/Fo$outputRoot\" "/Fe$outputRoot\CityLayoutTests.exe" 2>&1 |
             Tee-Object -FilePath (Join-Path $logRoot 'city-build.log')
         if ($LASTEXITCODE -ne 0) { throw "City layout test build failed: $LASTEXITCODE" }
@@ -86,7 +89,7 @@ try {
         $completedChecks += 'movement-tests'
         $verificationStage = 'complete'
         Write-VerificationSummary 'passed'
-        Write-Host "Phase 5 city-layout, building, public-space and movement tests passed ($Configuration)."
+        Write-Host "$OutputPhase city-layout, building, public-space and movement tests passed ($Configuration)."
         Write-Host "CPU verification summary: $(Join-Path $outputRoot 'verification-summary.json')"
     }
     finally { Pop-Location }

@@ -315,3 +315,17 @@ facility stops; Release received a generation/navigation/layer smoke check.
 The separate completion record combines this evidence; CPU receipts alone
 remain CPU-only. Long-duration movement/FPS and collision/interiors are not certified.
 See `Doc/PHASE5_STATUS.md` for expected colors, limitations and the next milestone.
+
+## Phase 6 city variation (version 9)
+
+Run VerifyPhase6.ps1 -Configuration Debug or Release. It reuses the maintained
+city/movement regression runner but writes receipts and logs to .build/phase6.
+New CPU cases compare controlled corporate/industrial metropolitan profiles and
+a small town: neighborhood eligibility, density, block spacing, height limits,
+building-use weights, existing-anchor selection, ID tie breaks, missing/invalid
+candidates, generated invariants and deterministic regeneration. These cases are
+authored but not executed. Version-8 Phase 5 receipts do not validate version 9.
+Street fixtures explicitly use a medium-density City to keep their fixed-geometry
+expectations meaningful rather than implicitly relying on default Outpost data.
+F5 UI selection, real-world candidate availability and new layouts require user
+application verification. See Doc/PHASE6_STATUS.md for the first-slice scope and gaps.

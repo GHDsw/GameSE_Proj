@@ -257,6 +257,18 @@ core audit mutations, corporate blocks/headquarters on ample land and explicit
 headquarters fallback diagnostics. Fingerprints include core origin and span.
 The stored version-6 report is a baseline, not evidence that version 7 passes.
 
+Version 8 extends missing-loop fallback to all districts. Industrial/logistics
+districts prefer a two-cell block on a complete 3x3 patch, then a one-cell block
+on a 2x2 patch. Existing full-size loops retain their spacing. Tests cover those
+fallback sizes, civic fallback, input reordering/repetition, downstream lots and
+buildings, narrow corridors and foreign-district corners. The stored version-7
+runtime report has zero structural issues and a corporate headquarters, but no
+logistics blocks; it is not evidence that version 8 passes. Builds and test
+execution remain with the user under the recorded verification preference.
+Street-stage validation additionally rejects unsupported core spans and extreme
+core origins before grid-alignment arithmetic or output mutation. Regression
+cases are authored but not executed.
+
 ```powershell
 .\Tests\VerifyPhase5.ps1 -Configuration Debug
 .\Tests\VerifyPhase5.ps1 -Configuration Release

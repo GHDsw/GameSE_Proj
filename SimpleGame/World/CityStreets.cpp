@@ -191,6 +191,9 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
         if (district.id == 0 || district.type > DistrictType::Government
             || district.seedCell.x < -48 || district.seedCell.x > 48
             || district.seedCell.z < -48 || district.seedCell.z > 48
+            || district.coreSpan < 1 || district.coreSpan > 3
+            || district.coreCell.x < -48 || district.coreCell.x > 48
+            || district.coreCell.z < -48 || district.coreCell.z > 48
             || !index.cells.count({ static_cast<int>(district.seedCell.x), static_cast<int>(district.seedCell.z) })
             || !districts.emplace(district.id, &district).second) return false;
     }
@@ -292,36 +295,45 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
         }
         connectToRoot(entry.first);
     }
-    // A coarse 2-cell residential/corporate grid can miss a small district
-    // entirely. Reserve one real 1-cell loop if a complete 2x2 land patch fits.
+    // Coarse grids can miss an irregular district even when it has usable
+    // land. Prefer the largest smaller loop, keeping freight blocks spacious
+    // when a 3x3 patch fits instead of immediately using a residential scale.
     for (const auto& district : layout.districts)
     {
-        const bool serviceDistrict = district.type == DistrictType::Corporate
-            || district.type == DistrictType::ResidentialHigh || district.type == DistrictType::ResidentialLow
-            || district.type == DistrictType::Slum;
-        if (!serviceDistrict || loopDistricts.count(district.id)) continue;
+        if (loopDistricts.count(district.id)) continue;
         bool found = false;
         Key selected;
-        double best = 1.0e30;
-        for (const auto& entry : index.cells)
+        int selectedSpan = 0;
+        for (int span = (std::max)(1, BlockSpan(district.type) - 1); span >= 1 && !found; --span)
         {
-            const int x = entry.first.first, z = entry.first.second;
-            bool fits = true;
-            for (int dz = 0; dz <= 1; ++dz)
-                for (int dx = 0; dx <= 1; ++dx)
-                {
-                    const auto cell = index.cells.find({ x + dx, z + dz });
-                    fits &= cell != index.cells.end() && cell->second->district == district.id;
-                }
-            const double distance = std::abs(x - district.seedCell.x) + std::abs(z - district.seedCell.z);
-            if (fits && distance < best) { best = distance; selected = entry.first; found = true; }
+            double best = 1.0e30;
+            for (const auto& entry : index.cells)
+            {
+                const int x = entry.first.first, z = entry.first.second;
+                bool fits = true;
+                for (int dz = 0; dz <= span; ++dz)
+                    for (int dx = 0; dx <= span; ++dx)
+                    {
+                        const auto cell = index.cells.find({ x + dx, z + dz });
+                        fits &= cell != index.cells.end() && cell->second->district == district.id;
+                    }
+                const double distance = std::abs(x - district.seedCell.x) + std::abs(z - district.seedCell.z);
+                // Ordered cells and strict comparison give stable tie breaks.
+                if (fits && distance < best)
+                { best = distance; selected = entry.first; selectedSpan = span; found = true; }
+            }
         }
         if (!found) continue; // Never cross water or steal another district's land.
         const int x = selected.first, z = selected.second;
-        connect({ x, z }, { x + 1, z }, UrbanRoadClass::Local);
-        connect({ x + 1, z }, { x + 1, z + 1 }, UrbanRoadClass::Local);
-        connect({ x + 1, z + 1 }, { x, z + 1 }, UrbanRoadClass::Local);
-        connect({ x, z + 1 }, { x, z }, UrbanRoadClass::Local);
+        const auto roadClass = district.type == DistrictType::Slum
+            ? UrbanRoadClass::Alley : UrbanRoadClass::Local;
+        for (int step = 0; step < selectedSpan; ++step)
+        {
+            connect({ x + step, z }, { x + step + 1, z }, roadClass);
+            connect({ x + selectedSpan, z + step }, { x + selectedSpan, z + step + 1 }, roadClass);
+            connect({ x + step, z + selectedSpan }, { x + step + 1, z + selectedSpan }, roadClass);
+            connect({ x, z + step }, { x, z + step + 1 }, roadClass);
+        }
         connectToRoot(selected);
     }
     std::sort(layout.roadNodes.begin(), layout.roadNodes.end(),

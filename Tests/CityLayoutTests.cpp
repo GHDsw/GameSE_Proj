@@ -323,6 +323,75 @@ void TestStreetFaces()
     }
 }
 
+void TestCoarseDistrictFallback()
+{
+    for (const auto type : { world::DistrictType::Logistics, world::DistrictType::Industrial,
+        world::DistrictType::Government })
+        for (const int span : { 1, 2 })
+        {
+            if (type == world::DistrictType::Government && span == 2) continue;
+            auto layout = StreetFixture(type);
+            layout.cells.erase(std::remove_if(layout.cells.begin(), layout.cells.end(),
+                [span](const world::UrbanCell& cell) { return cell.coordinate.x < 0
+                    || cell.coordinate.z < 0 || cell.coordinate.x > span || cell.coordinate.z > span; }),
+                layout.cells.end());
+            Check(world::TryGenerateCityStreets(layout, world::kWorldSeed)
+                && world::AuditCityBlocks(layout).empty() && layout.blocks.size() == 1,
+                "coarse district with a smaller complete patch receives one real block");
+            if (!layout.blocks.empty())
+                Check(layout.blocks.front().areaSquareMeters == static_cast<double>(span * span)
+                    * layout.cellMeters * layout.cellMeters,
+                    "fallback prefers the largest fitting industrial or freight block");
+            const auto hash = Fingerprint(layout);
+            std::reverse(layout.cells.begin(), layout.cells.end());
+            std::reverse(layout.roads.begin(), layout.roads.end());
+            std::reverse(layout.roadNodes.begin(), layout.roadNodes.end());
+            Check(world::TryGenerateCityStreets(layout, world::kWorldSeed),
+                "coarse fallback supports repeated generation with reordered inputs");
+            std::reverse(layout.cells.begin(), layout.cells.end());
+            Check(Fingerprint(layout) == hash, "coarse fallback geometry and IDs are order independent");
+            Check(world::TryGenerateCityLots(layout, world::kWorldSeed)
+                && world::AuditCityLots(layout).empty() && !layout.lots.empty()
+                && world::TryGenerateCityBuildings(layout, world::kWorldSeed)
+                && world::AuditCityBuildings(layout).empty() && !layout.buildings.empty(),
+                "coarse fallback continues through valid parcels to occupied buildings");
+        }
+
+    auto invalid = StreetFixture(world::DistrictType::Corporate);
+    invalid.districts.front().coreSpan = 3;
+    invalid.districts.front().coreCell.x = (std::numeric_limits<std::int64_t>::min)();
+    const auto invalidHash = Fingerprint(invalid);
+    Check(!world::TryGenerateCityStreets(invalid, world::kWorldSeed)
+        && Fingerprint(invalid) == invalidHash,
+        "extreme core origin is rejected before overflowing grid alignment or changing output");
+    invalid = StreetFixture(world::DistrictType::Corporate);
+    invalid.districts.front().coreSpan = 4;
+    const auto invalidSpanHash = Fingerprint(invalid);
+    Check(!world::TryGenerateCityStreets(invalid, world::kWorldSeed)
+        && Fingerprint(invalid) == invalidSpanHash, "unsupported core span fails before street mutation");
+
+    auto narrow = StreetFixture(world::DistrictType::Logistics);
+    narrow.cells.erase(std::remove_if(narrow.cells.begin(), narrow.cells.end(),
+        [](const world::UrbanCell& cell) { return cell.coordinate.z != 0; }), narrow.cells.end());
+    Check(world::TryGenerateCityStreets(narrow, world::kWorldSeed)
+        && narrow.blocks.empty() && world::AuditCityBlocks(narrow).empty(),
+        "freight fallback does not invent land across a narrow corridor");
+
+    auto mixed = StreetFixture(world::DistrictType::Logistics);
+    mixed.cells.erase(std::remove_if(mixed.cells.begin(), mixed.cells.end(),
+        [](const world::UrbanCell& cell) { return cell.coordinate.x < 0 || cell.coordinate.x > 1
+            || cell.coordinate.z < 0 || cell.coordinate.z > 1; }), mixed.cells.end());
+    world::UrbanDistrict neighbor;
+    neighbor.id = 703; neighbor.type = world::DistrictType::Industrial;
+    neighbor.seedCell = { 1, 1 };
+    mixed.districts.push_back(neighbor);
+    for (auto& cell : mixed.cells)
+        if (cell.coordinate.x == 1 && cell.coordinate.z == 1) cell.district = neighbor.id;
+    Check(world::TryGenerateCityStreets(mixed, world::kWorldSeed)
+        && mixed.blocks.empty() && world::AuditCityBlocks(mixed).empty(),
+        "freight fallback never takes a neighboring district's corner to complete a loop");
+}
+
 world::CityLayout ParcelFixture(bool concave, world::UrbanRoadClass roadClass, int width = 256,
     world::WorldPosition origin = { -80000, 50000 })
 {
@@ -712,6 +781,7 @@ int main()
     TestLayout();
     TestSettlementScales();
     TestStreetFaces();
+    TestCoarseDistrictFallback();
     TestParcels();
     TestBuildings();
     TestPublicSpaces();

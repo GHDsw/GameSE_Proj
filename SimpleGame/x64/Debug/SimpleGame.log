@@ -1,5 +1,16 @@
-﻿  stdafx.cpp
-  Renderer.cpp
-  SimpleGame.cpp
+﻿  SimpleGame.cpp
+  CityLayout.cpp
+  CityLayoutAudit.cpp
+  CityStreets.cpp
+E:\github\GameSE_Proj\SimpleGame\World\CityStreets.cpp(316,35): warning C4244: '초기화 중': '__int64'에서 'double'(으)로 변환하면서 데이터가 손실될 수 있습니다.
+E:\github\GameSE_Proj\SimpleGame\World\CityStreets.cpp(316,35): warning C4244: '초기화 중': '__int64'에서 'const double'(으)로 변환하면서 데이터가 손실될 수 있습니다.
+  CityLots.cpp
+  CityBuildings.cpp
+  CityPublicSpaces.cpp
+  CityDistrictCores.cpp
+  CityPublicSpaceActor.cpp
+  CityBuildingActor.cpp
+  CityPrototypeView.cpp
   코드를 생성하고 있습니다...
-  SimpleGame.vcxproj -> E:\github\BaseProject_SE\x64\Debug\SimpleGame.exe
+  CityDiagnostics.cpp
+  SimpleGame.vcxproj -> E:\github\GameSE_Proj\x64\Debug\SimpleGame.exe

@@ -1,0 +1,15 @@
+{
+    "version": 1,
+    "revision": 0,
+    "rules": [
+        {
+            "primary-output": "x64\\Debug\\stdafx.obj",
+            "outputs": [
+                "x64\\Debug\\stdafx.h.obj.dt.module.json",
+                "x64\\Debug\\stdafx.h.obj.dt.d.json",
+                "x64\\Debug\\SimpleGame.pch"
+            ],
+            "requires": []
+        }
+    ]
+}

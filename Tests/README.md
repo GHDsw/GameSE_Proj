@@ -296,4 +296,16 @@ landmark ordering, one minimum-ID retail sample per district, read-only target
 extraction, real lot road-access destinations, reordered inputs, empty/orphan
 data and forward/backward wrap. F4/Shift+F4 UI events, focus arrival, minimum
 zoom and yellow Actor markers require application verification separately.
+The final default-representative integration case additionally requires zero
+observations, complete access coverage, one headquarters, at least three contract
+offices, all six inspection categories, source road-access destinations and a
+matching fingerprint after input-link reordering. It prints representative metrics.
+These new assertions are not yet executed. They are specific to the default
+representative, not a requirement for every terrain-limited settlement.
+
+VerifyPhase5.ps1 preserves per-run city-build/city-tests/movement-build/movement-tests
+logs and summary.json under .build/phase5/<configuration>/verification-*.
+The latest verification-summary.json records running/passed/failed, stage, completed
+checks, timestamps and Git metadata. A passed CPU receipt does not certify the
+application, visual quality or Phase completion. See Doc/PHASE5_ACCEPTANCE.md.
 See `Doc/PHASE5_STATUS.md` for expected colors, limitations and the next milestone.

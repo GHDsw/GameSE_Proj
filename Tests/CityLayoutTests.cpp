@@ -303,12 +303,53 @@ void TestRepresentative()
     if (!city) return;
     world::TransportNetwork network;
     world::CityLayout layout;
-    Check(transport.TryGenerateMacroRegion(world::GridAt(city->position, world::kMacroRegionSize), network)
-        && world::CityLayoutGenerator(terrain).TryGenerate(*city, network, layout),
-        "actual representative uses Phase 4 roads as city input");
+    const bool generated = transport.TryGenerateMacroRegion(world::GridAt(city->position, world::kMacroRegionSize), network)
+        && world::CityLayoutGenerator(terrain).TryGenerate(*city, network, layout);
+    Check(generated, "actual representative uses Phase 4 roads as city input");
+    if (!generated) return;
     const auto issues = world::AuditCityLayout(layout);
     Check(issues.empty(), "actual representative passes footprint and road audits");
     for (const auto& issue : issues) std::cerr << issue << '\n';
+    const auto diagnostics = world::AnalyzeCity(layout);
+    Check(diagnostics.observations.empty(), "default representative has no unresolved facility/land observations");
+    Check(!layout.buildings.empty() && !layout.publicSpaces.empty()
+        && diagnostics.reachableRoadNodes == diagnostics.roadNodes
+        && diagnostics.reachableBuildings == layout.buildings.size()
+        && diagnostics.reachablePublicSpaces == layout.publicSpaces.size(),
+        "all actual representative roads and facility access points reach the root");
+    std::size_t headquarters = 0, contracts = 0;
+    for (const auto& building : layout.buildings)
+    { headquarters += building.headquarters; contracts += building.use == world::BuildingUse::ContractOffice; }
+    Check(headquarters == 1 && contracts >= 3, "representative retains its headquarters and three contract offices");
+    const auto targets = world::CityInspectionTargets(layout);
+    for (const auto kind : { world::CityInspectionKind::Headquarters, world::CityInspectionKind::ContractOffice,
+        world::CityInspectionKind::Clinic, world::CityInspectionKind::Retail,
+        world::CityInspectionKind::Park, world::CityInspectionKind::Plaza })
+        Check(std::any_of(targets.begin(), targets.end(), [kind](const world::CityInspectionTarget& target)
+            { return target.kind == kind; }), "all six facility categories can be inspected in the real city");
+    for (const auto& target : targets)
+    {
+        const auto same = [&](world::WorldPosition p)
+        { return p.x == target.position.x && p.z == target.position.z; };
+        bool actualAccess = false;
+        for (const auto& building : layout.buildings)
+            if (building.id == target.id)
+                for (const auto& lot : layout.lots)
+                    if (lot.id == building.lot) actualAccess |= same(lot.roadAccess);
+        for (const auto& space : layout.publicSpaces)
+            if (space.id == target.id) actualAccess |= same(space.roadAccess);
+        Check(actualAccess, "real inspection itinerary uses source facility road access, not footprint centers");
+    }
+    const auto fingerprint = Fingerprint(layout);
+    std::reverse(network.links.begin(), network.links.end());
+    world::CityLayout repeated;
+    Check(world::CityLayoutGenerator(terrain).TryGenerate(*city, network, repeated)
+        && Fingerprint(repeated) == fingerprint, "actual representative regenerates identically with reordered input links");
+    std::cout << "Representative city " << city->id << " | layout version " << world::kCityLayoutGeneratorVersion
+        << " | structural issues " << issues.size() << " | observations " << diagnostics.observations.size()
+        << " | buildings " << diagnostics.reachableBuildings << '/' << layout.buildings.size()
+        << " | public spaces " << diagnostics.reachablePublicSpaces << '/' << layout.publicSpaces.size()
+        << " | inspection stops " << targets.size() << " | fingerprint " << fingerprint << '\n';
 }
 
 void TestSettlementScales()

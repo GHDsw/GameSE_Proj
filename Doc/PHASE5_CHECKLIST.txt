@@ -67,5 +67,12 @@ CPU 검사 실행(저장소 루트 PowerShell):
   .\Tests\VerifyPhase5.ps1 -Configuration Debug
   .\Tests\VerifyPhase5.ps1 -Configuration Release
 
+각 설정의 최신 요약은 .build/phase5/<설정>/verification-summary.json이다.
+state=passed, stage=complete와 완료 검사 네 항목을 확인한다. running/failed를
+성공으로 보지 않는다. logDirectory에는 실행별 빌드·검사 로그와 당시 요약이 있다.
+대표 도시 ID·접근 수·관찰 수·순회 지점 수·fingerprint는 city-tests.log에 출력된다.
+Git revision·sourceChanges와 실행 시각으로 이전 코드의 결과와 혼동하지 않도록 한다.
+최종 범위는 Doc/PHASE5_ACCEPTANCE.md를 따른다. 같은 설정의 검사를 동시에 돌리지 않는다.
+
 위 검사는 데이터 생성과 구조를 검사한다. 건물·공원 Actor의 OpenGL 렌더링은 포함하지 않는다.
 보고서와 화면 결과를 바탕으로 남은 문제를 수정한 뒤 Phase 5 완료 여부를 결정한다.

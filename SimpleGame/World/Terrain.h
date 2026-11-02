@@ -28,10 +28,24 @@ enum class EnvironmentType : std::uint8_t
     CorporateTerritory
 };
 
+// Continuous shape controls, independent of climate, render tiles and camera.
+struct TerrainShapeFields
+{
+    float continentalness = 0.0f; // [-1,1]: ocean to inland
+    float erosion = 0.0f; // [0,1]: rugged to smooth; not simulated water erosion
+    float peaksAndValleys = 0.0f; // [-1,1]: valley to ridge
+    float largeDetail = 0.0f;
+    float smallDetail = 0.0f;
+};
+
+constexpr std::uint32_t kTerrainGeneratorVersion = 3;
+
 struct TerrainSample
 {
     float elevationMeters = 0.0f;
     float continentalness = 0.0f;
+    float erosion = 0.0f;
+    float peaksAndValleys = 0.0f;
     float temperature = 0.0f;
     float moisture = 0.0f;
     float waterProximity = 0.0f;
@@ -82,6 +96,11 @@ struct TerrainParameters
     float humanVariation = 0.22f;
 };
 
+// Project-specific height curves inspired by continuous terrain controls.
+// This is a surface heightfield, not Minecraft's voxel/density implementation.
+float EvaluateTerrainHeight(const TerrainShapeFields& fields,
+    const TerrainParameters& parameters = {});
+
 constexpr int kTerrainIntervals = 16;
 constexpr int kTerrainSamplesPerSide = kTerrainIntervals + 1;
 constexpr std::int64_t kMacroTerrainSpacing = kMacroRegionSize / kTerrainIntervals;
@@ -104,11 +123,12 @@ class TerrainGenerator
 {
 public:
     explicit TerrainGenerator(std::uint64_t worldSeed = kWorldSeed,
-        std::uint32_t version = kGeneratorVersion,
+        std::uint32_t version = kTerrainGeneratorVersion,
         TerrainParameters parameters = {})
         : worldSeed_(worldSeed), version_(version), parameters_(parameters) {}
 
     TerrainSample Sample(WorldPosition position) const;
+    TerrainShapeFields SampleShapeFields(WorldPosition position) const;
     bool TryGenerateMacroRegion(GridCoordinate coordinate, TerrainBlock& output) const;
     bool TryGenerateRegion(GridCoordinate coordinate, TerrainBlock& output) const;
 

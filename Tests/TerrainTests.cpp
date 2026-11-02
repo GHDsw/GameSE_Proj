@@ -34,7 +34,7 @@ std::uint64_t Fingerprint(const world::TerrainSample& sample)
     const float fields[] = {
         sample.elevationMeters, sample.continentalness, sample.temperature,
         sample.moisture, sample.waterProximity, sample.resources,
-        sample.hazard, sample.humanImpact
+        sample.hazard, sample.humanImpact, sample.erosion, sample.peaksAndValleys
     };
     for (float field : fields)
         hash = world::Mix64(hash ^ FloatBits(field));
@@ -154,6 +154,13 @@ void TestSamples()
     for (std::size_t i = 0; i < sizeof(positions) / sizeof(positions[0]); ++i)
     {
         const world::TerrainSample sample = generator.Sample(positions[i]);
+        const auto shape = generator.SampleShapeFields(positions[i]);
+        Check(sample.elevationMeters == world::EvaluateTerrainHeight(shape),
+            "authoritative height comes from the exposed shape controls");
+        Check(sample.erosion >= 0.0f && sample.erosion <= 1.0f
+            && sample.peaksAndValleys >= -1.0f && sample.peaksAndValleys <= 1.0f,
+            "shape fields stay in their specified ranges");
+        Check(!sample.river, "new terrain never labels unrelated noise contours as rivers");
         fingerprints[i] = Fingerprint(sample);
         Check(sample.temperature >= 0.0f && sample.temperature <= 1.0f,
             "temperature is normalized");
@@ -177,7 +184,7 @@ void TestSamples()
         != Fingerprint(differentSeed.Sample({ 12345, -67890 })),
         "world seed changes terrain");
     const world::TerrainGenerator differentVersion(world::kWorldSeed,
-        world::kGeneratorVersion + 1);
+        world::kTerrainGeneratorVersion + 1);
     Check(Fingerprint(generator.Sample({ 12345, -67890 }))
         != Fingerprint(differentVersion.Sample({ 12345, -67890 })),
         "generator version changes terrain");
@@ -195,12 +202,44 @@ void TestSamples()
     Check(firstFingerprint == secondFingerprint && firstFingerprint != 0,
         "parallel generation is deterministic");
 }
+
+void TestShapeRules()
+{
+    world::TerrainShapeFields shape;
+    shape.continentalness = -0.6f;
+    Check(world::EvaluateTerrainHeight(shape) < 0.0f, "offshore controls produce submerged ground");
+    shape.continentalness = 0.6f;
+    shape.peaksAndValleys = 1.0f;
+    shape.erosion = 0.0f;
+    const float mountain = world::EvaluateTerrainHeight(shape);
+    shape.erosion = 1.0f;
+    const float plain = world::EvaluateTerrainHeight(shape);
+    Check(mountain - plain > 600.0f, "erosion suppresses mountain relief instead of choosing a region label");
+    shape.erosion = 0.0f;
+    shape.peaksAndValleys = -1.0f;
+    Check(world::EvaluateTerrainHeight(shape) < plain, "valley controls lower inland terrain");
+    // Sweep control-space joins directly, not only random world coordinates.
+    for (float continent : { -0.45f, -0.18f, 0.05f, 0.32f, 0.40f })
+    {
+        shape.continentalness = continent - 0.00001f;
+        const float before = world::EvaluateTerrainHeight(shape);
+        shape.continentalness = continent + 0.00001f;
+        Check(std::fabs(world::EvaluateTerrainHeight(shape) - before) < 0.1f,
+            "continental curve and inland transitions have no height steps");
+    }
+    world::TerrainParameters shifted;
+    shifted.seaLevelMeters = 100.0f;
+    Check(std::fabs(world::EvaluateTerrainHeight(shape, shifted)
+        - world::EvaluateTerrainHeight(shape) - 100.0f) < 0.001f,
+        "sea level consistently translates generated height");
+}
 }
 
 int main()
 {
     TestBoundaries();
     TestSamples();
+    TestShapeRules();
     if (failures == 0)
         std::cout << "Terrain tests passed.\n";
     return failures == 0 ? 0 : 1;

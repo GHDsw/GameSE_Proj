@@ -1,0 +1,3 @@
+# Local verification outputs and temporary worktrees.
+.build/
+.worktrees/

@@ -64,6 +64,9 @@ const wchar_t* ViewName(world::TerrainViewMode mode)
     case world::TerrainViewMode::Resources: return L"자원";
     case world::TerrainViewMode::Hazard: return L"위험도";
     case world::TerrainViewMode::HumanEnvironment: return L"인간 환경";
+    case world::TerrainViewMode::Continentalness: return L"대륙성";
+    case world::TerrainViewMode::Erosion: return L"침식 성향";
+    case world::TerrainViewMode::PeaksAndValleys: return L"능선과 계곡";
     }
     return L"알 수 없음";
 }
@@ -82,6 +85,8 @@ void UpdateDebugTitle()
     title << L"지형 " << ViewName(gViewMode)
         << L" | " << BiomeName(terrain.biome)
         << L" | 높이 " << terrain.elevationMeters << L"m"
+        << L" | 침식 " << terrain.erosion
+        << L" | 능선/계곡 " << terrain.peaksAndValleys
         << L" | 습도 " << terrain.moisture
         << L" | 대지역 " << address.macroRegion.x << L"," << address.macroRegion.z
         << L" | 위치 " << position.x << L"," << position.z
@@ -90,7 +95,7 @@ void UpdateDebugTitle()
         << L" | 지역 " << address.region.x << L"," << address.region.z
         << L" | 원점 " << anchor.x << L"," << anchor.z
         << L" | 시드 " << world::kWorldSeed
-        << L" | 생성기 " << world::kGeneratorVersion
+        << L" | 지형 생성기 " << world::kTerrainGeneratorVersion
         << L" | 배율 " << gPixelsPerMeter;
 
     HWND window = WindowFromDC(wglGetCurrentDC());
@@ -138,7 +143,9 @@ void KeyInput(unsigned char key, int, int)
         gPixelsPerMeter = (std::min)(4.0f, gPixelsPerMeter * 2.0f);
     else if (key == '-' || key == '_')
         gPixelsPerMeter = (std::max)(0.0078125f, gPixelsPerMeter * 0.5f);
-    else if (key >= '1' && key <= '7')
+    else if (key == '0')
+        gViewMode = world::TerrainViewMode::PeaksAndValleys;
+    else if (key >= '1' && key <= '9')
         gViewMode = static_cast<world::TerrainViewMode>(key - '1');
     else
     {

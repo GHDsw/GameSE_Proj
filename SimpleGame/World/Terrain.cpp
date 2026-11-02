@@ -28,6 +28,19 @@ float Lerp(float a, float b, float fraction)
     return a + (b - a) * fraction;
 }
 
+struct CurvePoint { float input, output; };
+
+template<std::size_t Count>
+float EvaluateCurve(float input, const CurvePoint (&points)[Count])
+{
+    if (input <= points[0].input) return points[0].output;
+    for (std::size_t i = 1; i < Count; ++i)
+        if (input <= points[i].input)
+            return Lerp(points[i - 1].output, points[i].output,
+                Smooth((input - points[i - 1].input) / (points[i].input - points[i - 1].input)));
+    return points[Count - 1].output;
+}
+
 bool TryScale(std::int64_t value, std::int64_t positiveScale, std::int64_t& result)
 {
     if (value > (std::numeric_limits<std::int64_t>::max)() / positiveScale
@@ -42,6 +55,28 @@ float HashValue(std::uint64_t seed)
     // Use a fixed 24-bit mantissa so the field does not depend on library RNGs.
     return static_cast<float>((seed >> 40) & 0xFFFFFFULL) / 8388607.5f - 1.0f;
 }
+}
+
+float EvaluateTerrainHeight(const TerrainShapeFields& fields, const TerrainParameters& parameters)
+{
+    // Sea floor, shelf, shore, lowland, then inland uplift. All transitions
+    // are continuous; no randomly selected region labels determine height.
+    constexpr CurvePoint continent[] = {
+        { -1.0f, -0.75f }, { -0.45f, -0.30f }, { -0.18f, 0.0f },
+        { 0.05f, 0.06f }, { 0.40f, 0.20f }, { 1.0f, 0.38f }
+    };
+    const float inland = Smooth(Clamp01((fields.continentalness + 0.18f) / 0.50f));
+    const float ruggedness = 1.0f - Smooth(Clamp01((fields.erosion - 0.20f) / 0.65f));
+    const float peak = Clamp01(fields.peaksAndValleys);
+    const float valley = Clamp01(-fields.peaksAndValleys);
+    const float mountain = parameters.ridgeHeightMeters * ruggedness * peak * peak;
+    const float valleyCut = 0.15f * parameters.ridgeHeightMeters * valley * valley
+        * (0.25f + 0.75f * ruggedness);
+    const float detail = (parameters.largeReliefMeters * fields.largeDetail
+        + parameters.smallReliefMeters * fields.smallDetail) * (0.10f + 0.90f * ruggedness);
+    return parameters.seaLevelMeters + parameters.landHeightOffsetMeters
+        + parameters.continentalHeightMeters * EvaluateCurve(fields.continentalness, continent)
+        + inland * (mountain - valleyCut + detail);
 }
 
 float TerrainGenerator::Noise(WorldPosition position, std::int64_t scaleX,
@@ -64,6 +99,26 @@ float TerrainGenerator::Noise(WorldPosition position, std::int64_t scaleX,
     const float south = Lerp(corner(0, 0), corner(1, 0), fractionX);
     const float north = Lerp(corner(0, 1), corner(1, 1), fractionX);
     return Lerp(south, north, fractionZ);
+}
+
+TerrainShapeFields TerrainGenerator::SampleShapeFields(WorldPosition position) const
+{
+    TerrainShapeFields fields;
+    fields.continentalness = parameters_.continentalPrimaryWeight
+        * Noise(position, kContinentalScale, kContinentalScale, SeedCategory::Terrain, 1)
+        + parameters_.continentalSecondaryWeight
+            * Noise(position, 65536, 65536, SeedCategory::Terrain, 2)
+        + parameters_.continentalDetailWeight
+            * Noise(position, 16384, 16384, SeedCategory::Terrain, 3);
+    fields.erosion = Clamp01(0.5f + 0.5f * (
+        0.75f * Noise(position, 65536, 65536, SeedCategory::Terrain, 40)
+        + 0.25f * Noise(position, 16384, 16384, SeedCategory::Terrain, 41)));
+    const float ridgeNoise = 0.75f * Noise(position, 32768, 32768, SeedCategory::Terrain, 42)
+        + 0.25f * Noise(position, 8192, 8192, SeedCategory::Terrain, 43);
+    fields.peaksAndValleys = 1.0f - 2.0f * std::fabs(ridgeNoise);
+    fields.largeDetail = Noise(position, 4096, 4096, SeedCategory::Terrain, 6);
+    fields.smallDetail = Noise(position, 512, 512, SeedCategory::Terrain, 7);
+    return fields;
 }
 
 float TerrainGenerator::Elevation(WorldPosition position, float continentalness,
@@ -89,7 +144,8 @@ float TerrainGenerator::Elevation(WorldPosition position, float continentalness,
 TerrainSample TerrainGenerator::Sample(WorldPosition position) const
 {
     TerrainSample sample;
-    sample.continentalness = parameters_.continentalPrimaryWeight
+    if (version_ < kTerrainGeneratorVersion)
+        sample.continentalness = parameters_.continentalPrimaryWeight
         * Noise(position, kContinentalScale,
         kContinentalScale, SeedCategory::Terrain, 1)
         + parameters_.continentalSecondaryWeight
@@ -98,20 +154,30 @@ TerrainSample TerrainGenerator::Sample(WorldPosition position) const
             * Noise(position, 16384, 16384, SeedCategory::Terrain, 3);
 
     float ridge = 0.0f;
-    sample.elevationMeters = Elevation(position, sample.continentalness, ridge);
+    if (version_ >= kTerrainGeneratorVersion)
+    {
+        const auto fields = SampleShapeFields(position);
+        sample.continentalness = fields.continentalness;
+        sample.erosion = fields.erosion;
+        sample.peaksAndValleys = fields.peaksAndValleys;
+        sample.elevationMeters = EvaluateTerrainHeight(fields, parameters_);
+        ridge = (1.0f - sample.erosion) * Clamp01(sample.peaksAndValleys)
+            * Smooth(Clamp01((sample.continentalness + 0.18f) / 0.50f));
+    }
+    else sample.elevationMeters = Elevation(position, sample.continentalness, ridge);
     sample.ocean = sample.elevationMeters <= parameters_.seaLevelMeters;
 
     // A continuous low-frequency contour supplies the initial drainage network.
     // Downhill flow and a river graph belong to a later hydrology refinement.
     const float drainage = Noise(position, 16384, 16384, SeedCategory::Hydrology, 8)
         + 0.3f * Noise(position, 4096, 4096, SeedCategory::Hydrology, 9);
-    sample.river = !sample.ocean
+    sample.river = version_ < kTerrainGeneratorVersion && !sample.ocean
         && sample.elevationMeters < parameters_.riverMaximumHeightMeters
         && std::fabs(drainage) < parameters_.riverContourWidth;
     const float coastalInfluence = Clamp01(1.0f
         - std::fabs(sample.elevationMeters) / parameters_.coastalInfluenceRangeMeters);
-    const float riverInfluence = Clamp01(1.0f
-        - std::fabs(drainage) / parameters_.riverInfluenceWidth);
+    const float riverInfluence = version_ < kTerrainGeneratorVersion ? Clamp01(1.0f
+        - std::fabs(drainage) / parameters_.riverInfluenceWidth) : 0.0f;
     sample.waterProximity = sample.ocean ? 1.0f
         : (std::max)(coastalInfluence, riverInfluence);
 

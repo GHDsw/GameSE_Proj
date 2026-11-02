@@ -13,7 +13,10 @@ enum class TerrainViewMode
     Temperature,
     Resources,
     Hazard,
-    HumanEnvironment
+    HumanEnvironment,
+    Continentalness,
+    Erosion,
+    PeaksAndValleys
 };
 
 class TerrainDebugView

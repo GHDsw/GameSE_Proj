@@ -175,6 +175,7 @@
     <ClInclude Include="World\PlayerMovement.h" />
     <ClInclude Include="World\Terrain.h" />
     <ClInclude Include="World\TerrainRelief.h" />
+    <ClInclude Include="World\TerrainFeatures.h" />
     <ClInclude Include="World\TerrainDebugView.h" />
     <ClInclude Include="World\CityPlacement.h" />
     <ClInclude Include="World\CityDebugView.h" />

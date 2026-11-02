@@ -8,6 +8,7 @@
 
 #include "ViewProjection.h"
 #include "TerrainRelief.h"
+#include "TerrainFeatures.h"
 #include <array>
 #include <map>
 
@@ -131,8 +132,8 @@ class TerrainPatchActor final : public Actor
 {
 public:
     TerrainPatchActor(WorldPosition position, float meters, std::array<float, 4> heights,
-        ActorColor color, const float* reference)
-        : Actor(position, meters, color), heights_(heights), reference_(reference) {}
+        std::array<float, 4> lights, ActorColor color, const float* reference)
+        : Actor(position, meters, color), heights_(heights), lights_(lights), reference_(reference) {}
     void Render(Renderer& renderer, const FloatingOrigin& origin, WorldPosition camera,
         float scale, int viewport) const override
     {
@@ -141,20 +142,58 @@ public:
         const float xs[] = { x - cx, x - cx + Size(), x - cx + Size(), x - cx };
         const float zs[] = { z - cz, z - cz, z - cz + Size(), z - cz + Size() };
         ScreenPoint corners[4];
+        float depths[4];
+        const float depthRange = 2.0f * viewport / scale + 4.0f * kTerrainReliefLimit;
         for (int i = 0; i < 4; ++i)
-            corners[i] = ProjectElevated(xs[i], zs[i], TerrainReliefHeight(heights_[i], *reference_), scale);
+        {
+            const float height = TerrainReliefHeight(heights_[i], *reference_);
+            corners[i] = ProjectElevated(xs[i], zs[i], height, scale);
+            depths[i] = TerrainProjectionDepth(xs[i], zs[i], height, depthRange);
+        }
+        if (!IntersectsViewport(corners, viewport, viewport)) return;
+        const auto color = Color();
+        renderer.DrawSolidQuad(corners, color.red, color.green, color.blue, color.alpha, depths, lights_.data());
+    }
+private:
+    std::array<float, 4> heights_;
+    std::array<float, 4> lights_;
+    const float* reference_;
+};
+
+class TerrainFeatureLineActor final : public Actor
+{
+public:
+    TerrainFeatureLineActor(TerrainFeaturePoint a, TerrainFeaturePoint b, ActorColor color, const float* reference)
+        : Actor(a.origin, 2.0f, color), a_(a), b_(b), reference_(reference) {}
+    void Render(Renderer& renderer, const FloatingOrigin& origin, WorldPosition camera,
+        float scale, int viewport) const override
+    {
+        const auto project = [&](const TerrainFeaturePoint& p, ScreenPoint& result)
+        {
+            float x, z, cx, cz;
+            if (!origin.TryToLocal(p.origin, x, z) || !origin.TryToLocal(camera, cx, cz)) return false;
+            result = ProjectElevated(x - cx + p.x, z - cz + p.z, TerrainReliefHeight(p.elevation, *reference_), scale);
+            return true;
+        };
+        ScreenPoint a, b;
+        if (!project(a_, a) || !project(b_, b)) return;
+        const float dx = b.x - a.x, dy = b.y - a.y, length = std::hypot(dx, dy);
+        if (length < 0.001f) return;
+        const float nx = -dy / length, ny = dx / length;
+        const ScreenPoint corners[4] = { { a.x + nx, a.y + ny }, { b.x + nx, b.y + ny },
+            { b.x - nx, b.y - ny }, { a.x - nx, a.y - ny } };
         if (!IntersectsViewport(corners, viewport, viewport)) return;
         const auto color = Color();
         renderer.DrawSolidQuad(corners, color.red, color.green, color.blue, color.alpha);
     }
 private:
-    std::array<float, 4> heights_;
+    TerrainFeaturePoint a_, b_;
     const float* reference_;
 };
 
 void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& terrain, WorldPosition focus,
     float pixelsPerMeter, int viewportSize, TerrainViewMode mode, const CityGenerator* cities,
-    bool monochrome, bool showcase) const
+    bool monochrome, bool showcase, bool features) const
 {
     std::int64_t meters = 128;
     while (meters > 32 && meters * pixelsPerMeter > 64.0f) meters /= 2;
@@ -195,7 +234,7 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
         : h0 + v * (h3 - h0) + u * (h2 - h3);
     if (reliefTerrain_ != &terrain || reliefTile_.x != tile.x || reliefTile_.z != tile.z
         || reliefTileMeters_ != meters || reliefRadius_ != radius || reliefMode_ != mode
-        || reliefMonochrome_ != monochrome || reliefShowcase_ != showcase)
+        || reliefMonochrome_ != monochrome || reliefShowcase_ != showcase || reliefFeatures_ != features)
     {
         reliefScene_.Clear();
         for (int depth = 2 * radius; depth >= -2 * radius; --depth)
@@ -215,25 +254,73 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
                     color = site.viable ? Color{ 0.62f * (1.0f - site.total), 0.10f + 0.75f * site.total, 0.12f }
                         : Color{ 0.08f, 0.09f, 0.12f };
                 }
-                const float light = TerrainSlopeLight((heights[1] + heights[2] - heights[0] - heights[3]) / (2 * meters),
-                    (heights[2] + heights[3] - heights[0] - heights[1]) / (2 * meters));
-                reliefScene_.AddRootActor(std::make_unique<TerrainPatchActor>(p, static_cast<float>(meters), heights,
-                    ActorColor{ color.r * light, color.g * light, color.b * light, 1.0f }, &reliefReference_));
+                std::array<float, 4> lights;
+                const WorldPosition vertices[] = { p, a, b, c };
+                for (std::size_t i = 0; i < lights.size(); ++i)
+                {
+                    WorldPosition left, right, back, front;
+                    constexpr std::int64_t probe = kTerrainSurfaceProbeMeters;
+                    if (TryMove(vertices[i], -probe, 0, left) && TryMove(vertices[i], probe, 0, right)
+                        && TryMove(vertices[i], 0, -probe, back) && TryMove(vertices[i], 0, probe, front))
+                        lights[i] = TerrainSlopeLight((height(right) - height(left)) / (2 * probe),
+                            (height(front) - height(back)) / (2 * probe));
+                    else lights[i] = 1.0f;
+                }
+                reliefScene_.AddRootActor(std::make_unique<TerrainPatchActor>(p, static_cast<float>(meters), heights, lights,
+                    ActorColor{ color.r, color.g, color.b, 1.0f }, &reliefReference_));
             }
         reliefTerrain_ = &terrain; reliefTile_ = tile; reliefTileMeters_ = meters;
         reliefRadius_ = radius; reliefMode_ = mode;
         reliefMonochrome_ = monochrome; reliefShowcase_ = showcase;
+        reliefFeatures_ = features;
+        featureScene_.Clear();
+        if (features)
+        {
+            WorldPosition featureBase, minimum, maximum;
+            TerrainFeatures result;
+            const TerrainFeatureSource source = [&](WorldPosition p) { return sample(p); };
+            if (TryMove(focus, -FloorMod(focus.x, 128), -FloorMod(focus.z, 128), featureBase)
+                && TryMove(featureBase, -256, -256, minimum) && TryMove(featureBase, 256, 256, maximum)
+                && TryExtractTerrainFeatures(source, minimum, maximum,
+                    terrain.Seed() ^ (showcase ? Mix64(1001) : 0), terrain.Version(), result))
+            {
+                for (const auto& cliff : result.cliffs)
+                    featureScene_.AddRootActor(std::make_unique<TerrainFeatureLineActor>(cliff.a, cliff.b,
+                        ActorColor{ 0.28f, 0.12f, 0.04f, 1.0f }, &reliefReference_));
+                for (const auto& ramp : result.ramps)
+                    for (std::size_t i = 1; i < ramp.path.size(); ++i)
+                        featureScene_.AddRootActor(std::make_unique<TerrainFeatureLineActor>(ramp.path[i - 1], ramp.path[i],
+                            ActorColor{ 0.1f, 0.95f, 0.45f, 1.0f }, &reliefReference_));
+                std::cout << "Terrain feature candidates | cliffs " << result.cliffs.size()
+                    << " | ramps " << result.ramps.size() << " | grid meters " << kTerrainFeatureCellMeters << '\n';
+            }
+            else std::cerr << "Terrain feature extraction failed; no stale overlay is displayed.\n";
+        }
     }
     FloatingOrigin origin;
     origin.Rebase(focus);
+    const GLboolean oldDepth = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean oldMask;
+    GLint oldFunction;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &oldMask);
+    glGetIntegerv(GL_DEPTH_FUNC, &oldFunction);
+    glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LESS);
     reliefScene_.Render(renderer, origin, focus, pixelsPerMeter, viewportSize);
+    glDepthMask(oldMask); glDepthFunc(oldFunction);
+    if (!oldDepth) glDisable(GL_DEPTH_TEST);
+    if (features)
+    {
+        glDisable(GL_DEPTH_TEST); // Explicit diagnostic overlay, not occluded world geometry.
+        featureScene_.Render(renderer, origin, focus, pixelsPerMeter, viewportSize);
+        if (oldDepth) glEnable(GL_DEPTH_TEST);
+    }
 }
 
 void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrain,
     WorldPosition focus, float pixelsPerMeter, int viewportSize,
-    TerrainViewMode mode, const CityGenerator* cities, bool relief, bool monochrome, bool showcase) const
+    TerrainViewMode mode, const CityGenerator* cities, bool relief, bool monochrome, bool showcase, bool features) const
 {
-    if (relief) { RenderRelief(renderer, terrain, focus, pixelsPerMeter, viewportSize, mode, cities, monochrome, showcase); return; }
+    if (relief) { RenderRelief(renderer, terrain, focus, pixelsPerMeter, viewportSize, mode, cities, monochrome, showcase, features); return; }
     std::int64_t tileSize = 128;
     while (tileSize > 32 && tileSize * pixelsPerMeter > 64.0f)
         tileSize /= 2;

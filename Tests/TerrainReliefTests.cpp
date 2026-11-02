@@ -26,6 +26,11 @@ int main()
     const auto flat = world::ProjectGround(10.0f, 20.0f, 2.0f);
     const auto raised = world::ProjectElevated(10.0f, 20.0f, 30.0f, 2.0f);
     check(flat.x == raised.x && raised.y - flat.y == 60.0f, "height projects vertically at zoom scale");
+    const auto sameRay = world::ProjectElevated(20.0f, 30.0f, -10.0f, 2.0f);
+    check(std::fabs(sameRay.x - flat.x) < 0.0001f && std::fabs(sameRay.y - flat.y) < 0.0001f,
+        "fixed-camera depth follows a constant screen ray");
+    check(world::TerrainProjectionDepth(20.0f, 30.0f, -10.0f, 1000.0f)
+        > world::TerrainProjectionDepth(10.0f, 20.0f, 0.0f, 1000.0f), "farther surfaces lose the depth test on the same ray");
     if (!failures) std::cout << "Terrain relief math tests passed.\n";
     return failures ? 1 : 0;
 }

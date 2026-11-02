@@ -58,6 +58,7 @@ world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
 bool gTerrainRelief = true;
 bool gTerrainMonochrome = false;
 bool gTerrainShowcase = false;
+bool gTerrainFeatures = false;
 int gTerrainShowcaseIndex = -1;
 world::WorldPosition gBeforeShowcase{};
 float gBeforeShowcaseZoom = 4.0f;
@@ -342,7 +343,8 @@ void UpdateDebugTitle()
         << L" | 지형 생성기 " << gTerrain.Version()
         << L" | 배율 " << gPixelsPerMeter
         << (gTerrainRelief ? L" | 지형 높이 켜짐 (H)" : L" | 지형 높이 꺼짐 (H)")
-        << (gTerrainMonochrome ? L" | 단색 (T)" : L" | 환경색 (T)");
+        << (gTerrainMonochrome ? L" | 단색 (T)" : L" | 환경색 (T)")
+        << (gTerrainFeatures ? L" | 지형 후보 켜짐 (F8)" : L" | 지형 후보 꺼짐 (F8)");
     const wchar_t* landforms[] = { L"평야", L"구릉", L"산지", L"고원", L"분지" };
     title << L" | 형태 " << landforms[static_cast<std::size_t>(terrain.landform)]
         << (gTerrainShowcase ? L" | 비교 구역 (F6 다음/F7 월드 복귀)" : L" | F6 형태 비교");
@@ -512,7 +514,7 @@ void RenderScene()
         const Clock::time_point terrainStart = Clock::now();
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize, gViewMode, &gCities, gTerrainRelief && !gVerification.enabled,
-            gTerrainMonochrome, gTerrainShowcase);
+            gTerrainMonochrome, gTerrainShowcase, gTerrainFeatures);
         diagnostics.terrainMilliseconds = ElapsedMilliseconds(terrainStart,
             Clock::now());
         diagnostics.terrainDrawCalls = gRenderer->FrameDrawCallCount();
@@ -602,6 +604,11 @@ void SpecialKeyInput(int key, int, int)
         gOrigin.Rebase(gPlayer->Position()); gMovement = {};
         gPixelsPerMeter = 0.75f; gTerrainRelief = true; gTerrainMonochrome = true;
         gViewMode = world::TerrainViewMode::Biome;
+        UpdateDebugTitle(); glutPostRedisplay(); return;
+    }
+    if (key == GLUT_KEY_F8)
+    {
+        gTerrainFeatures = !gTerrainFeatures;
         UpdateDebugTitle(); glutPostRedisplay(); return;
     }
     if (key == GLUT_KEY_F7 && gTerrainShowcase)

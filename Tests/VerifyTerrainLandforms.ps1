@@ -11,11 +11,11 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 }
 Push-Location $landformRoot
 try {
-    foreach ($landformTest in @('TerrainLandformTests', 'TerrainReliefTests')) {
+    foreach ($landformTest in @('TerrainLandformTests', 'TerrainReliefTests', 'TerrainFeatureTests')) {
         $landformObjects = Join-Path $landformOutput $landformTest
         New-Item -ItemType Directory -Force -Path $landformObjects | Out-Null
         $landformSources = @("Tests/$landformTest.cpp")
-        if ($landformTest -eq 'TerrainLandformTests') { $landformSources += 'SimpleGame/World/Terrain.cpp' }
+        if ($landformTest -ne 'TerrainReliefTests') { $landformSources += 'SimpleGame/World/Terrain.cpp' }
         & cl.exe /nologo /std:c++17 /EHsc /W4 /utf-8 @landformSources "/Fo$landformObjects\" "/Fe$landformOutput/$landformTest.exe"
         if ($LASTEXITCODE -ne 0) { throw "$landformTest compilation failed." }
         & (Join-Path $landformOutput "$landformTest.exe")

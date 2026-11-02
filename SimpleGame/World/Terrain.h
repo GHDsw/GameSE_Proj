@@ -155,6 +155,7 @@ public:
     // Fixed world-space probes, independent of the camera and render LOD.
     bool TryInspectSurface(WorldPosition position, TerrainSurfaceInfo& output) const;
     std::uint32_t Version() const { return version_; }
+    std::uint64_t Seed() const { return worldSeed_; }
     bool TryGenerateMacroRegion(GridCoordinate coordinate, TerrainBlock& output) const;
     bool TryGenerateRegion(GridCoordinate coordinate, TerrainBlock& output) const;
 

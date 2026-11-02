@@ -22,7 +22,7 @@ public:
 	std::uint64_t FrameQuadDrawCallCount() const;
 	void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
 	void DrawSolidQuad(const world::ScreenPoint (&corners)[4],
-		float r, float g, float b, float a);
+		float r, float g, float b, float a, const float* depths = nullptr, const float* lights = nullptr);
 
 private:
 	void Initialize(int windowSizeX, int windowSizeY);

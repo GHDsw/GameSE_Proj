@@ -56,6 +56,7 @@ world::CityDebugView gCityView;
 world::CityPrototypeView gCityPrototype;
 world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
 bool gTerrainRelief = true;
+bool gTerrainTerraces = true;
 float gPixelsPerMeter = 4.0f;
 
 struct Phase4Verification
@@ -334,7 +335,8 @@ void UpdateDebugTitle()
         << L" | 시드 " << world::kWorldSeed
         << L" | 생성기 " << world::kGeneratorVersion
         << L" | 배율 " << gPixelsPerMeter
-        << (gTerrainRelief ? L" | 지형 높이 켜짐 (H)" : L" | 지형 높이 꺼짐 (H)");
+        << (gTerrainRelief ? L" | 지형 높이 켜짐 (H)" : L" | 지형 높이 꺼짐 (H)")
+        << (gTerrainTerraces ? L" | 단차 켜짐 (T)" : L" | 단차 꺼짐 (T)");
 
     if (gWindow)
         SetWindowTextW(gWindow, title.str().c_str());
@@ -500,7 +502,7 @@ void RenderScene()
     {
         const Clock::time_point terrainStart = Clock::now();
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
-            gPixelsPerMeter, kWindowSize, gViewMode, &gCities, gTerrainRelief && !gVerification.enabled);
+            gPixelsPerMeter, kWindowSize, gViewMode, &gCities, gTerrainRelief && !gVerification.enabled, gTerrainTerraces);
         diagnostics.terrainMilliseconds = ElapsedMilliseconds(terrainStart,
             Clock::now());
         diagnostics.terrainDrawCalls = gRenderer->FrameDrawCallCount();
@@ -553,6 +555,8 @@ void KeyInput(unsigned char key, int, int)
 
     if (key == 'h' || key == 'H')
         gTerrainRelief = !gTerrainRelief;
+    else if (key == 't' || key == 'T')
+        gTerrainTerraces = !gTerrainTerraces;
     else if (key == 'c' || key == 'C')
         gCityPrototype.Request(gTerrain, gCities, gTransport);
     else if (key == '+' || key == '=')

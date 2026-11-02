@@ -25,10 +25,12 @@ class TerrainDebugView
 public:
     void Render(Renderer& renderer, const TerrainGenerator& terrain,
         WorldPosition focus, float pixelsPerMeter, int viewportSize,
-        TerrainViewMode mode, const CityGenerator* cities = nullptr, bool relief = false, bool terraces = true) const;
+        TerrainViewMode mode, const CityGenerator* cities = nullptr, bool relief = false,
+        bool monochrome = false, bool showcase = false) const;
 private:
     void RenderRelief(Renderer& renderer, const TerrainGenerator& terrain, WorldPosition focus,
-        float pixelsPerMeter, int viewportSize, TerrainViewMode mode, const CityGenerator* cities, bool terraces) const;
+        float pixelsPerMeter, int viewportSize, TerrainViewMode mode, const CityGenerator* cities,
+        bool monochrome, bool showcase) const;
     mutable SceneGraph reliefScene_;
     mutable const TerrainGenerator* reliefTerrain_ = nullptr;
     mutable GridCoordinate reliefTile_{};
@@ -36,6 +38,6 @@ private:
     mutable int reliefRadius_ = 0;
     mutable TerrainViewMode reliefMode_ = TerrainViewMode::Biome;
     mutable float reliefReference_ = 0.0f;
-    mutable bool reliefTerraces_ = false;
+    mutable bool reliefMonochrome_ = false, reliefShowcase_ = false;
 };
 }

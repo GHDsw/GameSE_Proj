@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstddef>
 
 #include "WorldSeed.h"
 
@@ -28,6 +29,43 @@ enum class EnvironmentType : std::uint8_t
     CorporateTerritory
 };
 
+enum class LandformType : std::uint8_t { Plain, Hills, Mountains, Plateau, Basin };
+constexpr std::size_t kLandformCount = 5;
+constexpr std::uint32_t kProfiledTerrainVersion = 2;
+constexpr std::uint32_t kTerrainGeneratorVersion = kProfiledTerrainVersion;
+constexpr std::int64_t kLandformRegionMeters = 8192;
+constexpr std::int64_t kTerrainShowcaseMeters = 1024;
+constexpr std::int64_t kTerrainShowcaseBlendMeters = 128;
+constexpr std::int64_t kTerrainSurfaceProbeMeters = 16;
+
+struct LandformProfile
+{
+    float baseMeters, reliefMeters;
+    std::int64_t featureMeters;
+    float detailMeters;
+};
+
+inline LandformProfile LandformSettings(LandformType type)
+{
+    switch (type)
+    {
+    case LandformType::Plain: return { 0.0f, 3.0f, 512, 0.4f };
+    case LandformType::Hills: return { 12.0f, 32.0f, 512, 2.0f };
+    case LandformType::Mountains: return { 36.0f, 160.0f, 384, 6.0f };
+    case LandformType::Plateau: return { 16.0f, 96.0f, 768, 1.0f };
+    default: return { 0.0f, 80.0f, 768, 1.0f };
+    }
+}
+
+// The world and controlled comparison use identical shaping rules.
+float EvaluateLandformHeight(LandformType type, float shape, float detail);
+
+struct TerrainSurfaceInfo
+{
+    float elevationMeters = 0.0f, maximumSlope = 0.0f;
+    bool cliff = false, traversableCandidate = false;
+};
+
 struct TerrainSample
 {
     float elevationMeters = 0.0f;
@@ -42,6 +80,8 @@ struct TerrainSample
     EnvironmentType environment = EnvironmentType::Natural;
     bool ocean = false;
     bool river = false;
+    LandformType landform = LandformType::Plain;
+    std::array<float, kLandformCount> landformWeights{};
 };
 
 // Generator tuning lives in one value object so a later data file can replace
@@ -54,6 +94,7 @@ struct TerrainParameters
     float continentalHeightMeters = 700.0f;
     float landHeightOffsetMeters = -25.0f;
     float ridgeHeightMeters = 650.0f;
+    // Legacy v1 relief tuning. Profiled terrain uses LandformSettings instead.
     float largeReliefMeters = 38.0f;
     float smallReliefMeters = 8.0f;
     float seaLevelMeters = 0.0f;
@@ -104,11 +145,16 @@ class TerrainGenerator
 {
 public:
     explicit TerrainGenerator(std::uint64_t worldSeed = kWorldSeed,
-        std::uint32_t version = kGeneratorVersion,
+        std::uint32_t version = kTerrainGeneratorVersion,
         TerrainParameters parameters = {})
         : worldSeed_(worldSeed), version_(version), parameters_(parameters) {}
 
     TerrainSample Sample(WorldPosition position) const;
+    // Isolated comparison strip. Never used by settlement/transport generation.
+    TerrainSample SampleShowcase(WorldPosition position) const;
+    // Fixed world-space probes, independent of the camera and render LOD.
+    bool TryInspectSurface(WorldPosition position, TerrainSurfaceInfo& output) const;
+    std::uint32_t Version() const { return version_; }
     bool TryGenerateMacroRegion(GridCoordinate coordinate, TerrainBlock& output) const;
     bool TryGenerateRegion(GridCoordinate coordinate, TerrainBlock& output) const;
 
@@ -117,6 +163,8 @@ private:
         SeedCategory category, std::uint64_t domain) const;
     float Elevation(WorldPosition position, float continentalness,
         float& ridge) const;
+    float LandformElevation(WorldPosition position, LandformType type) const;
+    std::array<float, kLandformCount> LandformWeights(WorldPosition position) const;
     bool TryGenerateBlock(GridCoordinate coordinate, std::int64_t size,
         std::int64_t spacing, TerrainBlock& output) const;
 

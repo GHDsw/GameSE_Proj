@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <initializer_list>
 
 namespace world
 {
@@ -77,6 +78,9 @@ float TerrainGenerator::Elevation(WorldPosition position, float continentalness,
     ridge = ridgeShape * ridgeShape * ridgeShape
         * mountainBelt * Clamp01((continentalness + 0.1f) * 2.0f);
 
+    if (version_ >= kProfiledTerrainVersion)
+        return parameters_.continentalHeightMeters * continentalness + parameters_.landHeightOffsetMeters
+            + parameters_.ridgeHeightMeters * ridge;
     const float localRelief = parameters_.largeReliefMeters * Noise(position, 4096, 4096,
         SeedCategory::Terrain, 6)
         + parameters_.smallReliefMeters * Noise(position, 512, 512,
@@ -84,6 +88,89 @@ float TerrainGenerator::Elevation(WorldPosition position, float continentalness,
     return parameters_.continentalHeightMeters * continentalness
         + parameters_.landHeightOffsetMeters
         + parameters_.ridgeHeightMeters * ridge + localRelief;
+}
+
+float EvaluateLandformHeight(LandformType type, float shape, float detail)
+{
+    const auto p = LandformSettings(type);
+    float form = shape;
+    switch (type)
+    {
+    case LandformType::Mountains:
+        form = 1.0f - std::fabs(shape); form = form * form * form; break;
+    case LandformType::Plateau: form = Smooth(Clamp01((shape + 0.1f) / 0.2f)); break;
+    case LandformType::Basin: form = -1.0f + Smooth(Clamp01((std::fabs(shape) - 0.1f) / 0.5f)); break;
+    default: break;
+    }
+    return p.baseMeters + p.reliefMeters * form + p.detailMeters * detail;
+}
+
+float TerrainGenerator::LandformElevation(WorldPosition position, LandformType type) const
+{
+    const auto p = LandformSettings(type);
+    return EvaluateLandformHeight(type, Noise(position, p.featureMeters, p.featureMeters, SeedCategory::Terrain, 50),
+        Noise(position, 64, 64, SeedCategory::Terrain, 51));
+}
+
+std::array<float, kLandformCount> TerrainGenerator::LandformWeights(WorldPosition position) const
+{
+    constexpr std::int64_t regionMeters = kLandformRegionMeters;
+    const auto region = GridAt(position, regionMeters);
+    const float u = Smooth(static_cast<float>(FloorMod(position.x, regionMeters)) / regionMeters);
+    const float v = Smooth(static_cast<float>(FloorMod(position.z, regionMeters)) / regionMeters);
+    std::array<float, kLandformCount> result{};
+    for (int z = 0; z < 2; ++z) for (int x = 0; x < 2; ++x)
+    {
+        const auto type = StableId(worldSeed_, SeedCategory::Terrain,
+            { region.x + x, region.z + z }, 52, version_) % kLandformCount;
+        result[type] += (x ? u : 1.0f - u) * (z ? v : 1.0f - v);
+    }
+    return result;
+}
+
+TerrainSample TerrainGenerator::SampleShowcase(WorldPosition position) const
+{
+    // Five 1024m columns with a 128m transition at their right edge. Height
+    // comes from the same profile functions as the world, not a render effect.
+    const auto column = FloorDiv(position.x, kTerrainShowcaseMeters);
+    const auto type = static_cast<std::size_t>(FloorMod(column, static_cast<std::int64_t>(kLandformCount)));
+    const float blend = Smooth(Clamp01((static_cast<float>(FloorMod(position.x, kTerrainShowcaseMeters))
+        - (kTerrainShowcaseMeters - kTerrainShowcaseBlendMeters)) / kTerrainShowcaseBlendMeters));
+    TerrainSample result;
+    result.landformWeights[type] = 1.0f - blend;
+    result.landformWeights[(type + 1) % kLandformCount] = blend;
+    result.landform = static_cast<LandformType>(blend < 0.5f ? type : (type + 1) % kLandformCount);
+    result.elevationMeters = 120.0f;
+    constexpr double tau = 6.283185307179586;
+    const float shape = static_cast<float>(std::sin(tau * FloorMod(position.x, kTerrainShowcaseMeters) / kTerrainShowcaseMeters)
+        * std::cos(tau * FloorMod(position.z, kTerrainShowcaseMeters) / kTerrainShowcaseMeters));
+    const float detail = Noise(position, 64, 64, SeedCategory::Terrain, 51);
+    for (std::size_t i = 0; i < kLandformCount; ++i)
+        if (result.landformWeights[i] > 0.0f)
+            result.elevationMeters += result.landformWeights[i] * EvaluateLandformHeight(static_cast<LandformType>(i), shape, detail);
+    result.moisture = result.temperature = 0.5f;
+    return result;
+}
+
+bool TerrainGenerator::TryInspectSurface(WorldPosition position, TerrainSurfaceInfo& output) const
+{
+    constexpr std::int64_t probeMeters = kTerrainSurfaceProbeMeters;
+    TerrainSurfaceInfo result;
+    const auto center = Sample(position);
+    result.elevationMeters = center.elevationMeters;
+    if (!std::isfinite(result.elevationMeters)) return false;
+    for (const auto direction : { WorldPosition{ -1, 0 }, WorldPosition{ 1, 0 }, WorldPosition{ 0, -1 }, WorldPosition{ 0, 1 } })
+    {
+        WorldPosition next;
+        if (!TryMove(position, direction.x * probeMeters, direction.z * probeMeters, next)) return false;
+        const float elevation = Sample(next).elevationMeters;
+        if (!std::isfinite(elevation)) return false;
+        result.maximumSlope = (std::max)(result.maximumSlope, std::fabs(elevation - result.elevationMeters) / probeMeters);
+    }
+    result.cliff = result.maximumSlope >= 0.65f;
+    result.traversableCandidate = !center.ocean && !center.river && result.maximumSlope <= 0.25f;
+    output = result;
+    return true;
 }
 
 TerrainSample TerrainGenerator::Sample(WorldPosition position) const
@@ -99,6 +186,21 @@ TerrainSample TerrainGenerator::Sample(WorldPosition position) const
 
     float ridge = 0.0f;
     sample.elevationMeters = Elevation(position, sample.continentalness, ridge);
+    if (version_ >= kProfiledTerrainVersion)
+    {
+        sample.landformWeights = LandformWeights(position);
+        float localHeight = 0.0f;
+        for (std::size_t i = 0; i < kLandformCount; ++i)
+        {
+            if (sample.landformWeights[i] > 0.0f)
+                localHeight += sample.landformWeights[i] * LandformElevation(position, static_cast<LandformType>(i));
+            if (sample.landformWeights[i] > sample.landformWeights[static_cast<std::size_t>(sample.landform)])
+                sample.landform = static_cast<LandformType>(i);
+        }
+        const float inland = Smooth(Clamp01((sample.continentalness + 0.05f) / 0.35f));
+        sample.elevationMeters = parameters_.continentalHeightMeters * sample.continentalness
+            + parameters_.landHeightOffsetMeters + inland * (parameters_.ridgeHeightMeters * ridge + localHeight);
+    }
     sample.ocean = sample.elevationMeters <= parameters_.seaLevelMeters;
 
     // A continuous low-frequency contour supplies the initial drainage network.
@@ -149,7 +251,7 @@ TerrainSample TerrainGenerator::Sample(WorldPosition position) const
 
     if (sample.ocean || coastalInfluence > 0.72f)
         sample.biome = BiomeType::Coastal;
-    else if (sample.elevationMeters > 740.0f || ridge > 0.58f)
+    else if (version_ < kProfiledTerrainVersion && (sample.elevationMeters > 740.0f || ridge > 0.58f))
         sample.biome = BiomeType::Mountain;
     else if (sample.moisture > 0.75f && sample.elevationMeters < 90.0f)
         sample.biome = BiomeType::Wetland;

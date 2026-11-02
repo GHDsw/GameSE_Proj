@@ -152,53 +152,9 @@ private:
     const float* reference_;
 };
 
-class TerrainCliffActor final : public Actor
-{
-public:
-    TerrainCliffActor(WorldPosition a, WorldPosition b, std::array<float, 4> heights,
-        ActorColor color, const float* reference)
-        : Actor(a, 1.0f, color), end_(b), heights_(heights), reference_(reference) {}
-    void Render(Renderer& renderer, const FloatingOrigin& origin, WorldPosition camera,
-        float scale, int viewport) const override
-    {
-        float ax, az, bx, bz, cx, cz;
-        if (!origin.TryToLocal(Position(), ax, az) || !origin.TryToLocal(end_, bx, bz)
-            || !origin.TryToLocal(camera, cx, cz)) return;
-        ScreenPoint corners[4], rim[4];
-        std::array<float, 4> displayed;
-        for (std::size_t i = 0; i < displayed.size(); ++i) displayed[i] = TerrainReliefHeight(heights_[i], *reference_);
-        // Interpolate the already projected endpoint heights, exactly like the
-        // top triangles. Compressing an interior raw height would leave seams.
-        const auto span = TerrainVisibleCliff(displayed[0], displayed[1], displayed[3], displayed[2]);
-        if (!span.visible) return;
-        const float t[] = { span.start, span.end, span.end, span.start };
-        for (int i = 0; i < 4; ++i)
-        {
-            const bool top = i < 2;
-            const float a = top ? displayed[0] : displayed[3];
-            const float b = top ? displayed[1] : displayed[2];
-            const float elevation = a + (b - a) * t[i];
-            const float x = ax - cx + (bx - ax) * t[i], z = az - cz + (bz - az) * t[i];
-            corners[i] = ProjectElevated(x, z, elevation, scale);
-            const float upper = displayed[0] + (displayed[1] - displayed[0]) * t[i];
-            const float lower = displayed[3] + (displayed[2] - displayed[3]) * t[i];
-            const float bottom = (std::max)(lower, upper - 0.7f);
-            rim[i] = ProjectElevated(x, z, top ? upper : bottom, scale);
-        }
-        if (!IntersectsViewport(corners, viewport, viewport)) return;
-        const auto color = Color();
-        renderer.DrawSolidQuad(corners, color.red, color.green, color.blue, color.alpha);
-        // A narrow dark lip makes the edge readable without a full shadow pass.
-        if (scale >= 0.25f) renderer.DrawSolidQuad(rim, color.red * 0.55f, color.green * 0.55f, color.blue * 0.55f, 1.0f);
-    }
-private:
-    WorldPosition end_;
-    std::array<float, 4> heights_; // upper A/B, lower B/A
-    const float* reference_;
-};
-
 void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& terrain, WorldPosition focus,
-    float pixelsPerMeter, int viewportSize, TerrainViewMode mode, const CityGenerator* cities, bool terraces) const
+    float pixelsPerMeter, int viewportSize, TerrainViewMode mode, const CityGenerator* cities,
+    bool monochrome, bool showcase) const
 {
     std::int64_t meters = 128;
     while (meters > 32 && meters * pixelsPerMeter > 64.0f) meters /= 2;
@@ -212,30 +168,18 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
     {
         const auto key = std::make_pair(position.x, position.z);
         auto found = samples.find(key);
-        if (found == samples.end()) found = samples.emplace(key, terrain.Sample(position)).first;
+        if (found == samples.end()) found = samples.emplace(key, showcase ? terrain.SampleShowcase(position) : terrain.Sample(position)).first;
         return found->second;
     };
     const auto height = [&](WorldPosition position)
     { const auto value = sample(position); return value.ocean ? 0.0f : value.elevationMeters; };
     const auto surface = [&](WorldPosition p)
     {
-        WorldPosition a, b, c, center;
+        WorldPosition a, b, c;
         std::array<float, 4> result{};
         if (!TryMove(p, meters, 0, a) || !TryMove(p, meters, meters, b)
-            || !TryMove(p, 0, meters, c) || !TryMove(p, meters / 2, meters / 2, center)) return result;
+            || !TryMove(p, 0, meters, c)) return result;
         result = { height(p), height(a), height(b), height(c) };
-        if (terraces)
-        {
-            const auto middle = sample(center);
-            const WorldPosition corners[] = { p, a, b, c };
-            for (std::size_t i = 0; i < result.size(); ++i)
-            {
-                const float blend = TerrainTerraceBlend(static_cast<float>(FloorMod(corners[i].x, kTerrainRampSpacing)),
-                    static_cast<float>(FloorMod(corners[i].z, kTerrainRampSpacing)));
-                const float terrace = TerrainTerraceHeight(result[i], middle.elevationMeters, middle.ocean || middle.river);
-                result[i] += (terrace - result[i]) * blend;
-            }
-        }
         return result;
     };
     WorldPosition base, right, upper, diagonal;
@@ -250,7 +194,8 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
     reliefReference_ = u >= v ? h0 + u * (h1 - h0) + v * (h2 - h1)
         : h0 + v * (h3 - h0) + u * (h2 - h3);
     if (reliefTerrain_ != &terrain || reliefTile_.x != tile.x || reliefTile_.z != tile.z
-        || reliefTileMeters_ != meters || reliefRadius_ != radius || reliefMode_ != mode || reliefTerraces_ != terraces)
+        || reliefTileMeters_ != meters || reliefRadius_ != radius || reliefMode_ != mode
+        || reliefMonochrome_ != monochrome || reliefShowcase_ != showcase)
     {
         reliefScene_.Clear();
         for (int depth = 2 * radius; depth >= -2 * radius; --depth)
@@ -263,8 +208,8 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
                     || !TryMove(p, meters, meters, b) || !TryMove(p, 0, meters, c)
                     || !TryMove(p, meters / 2, meters / 2, center)) continue;
                 const auto heights = surface(p);
-                Color color = SampleColor(sample(center), mode);
-                if (mode == TerrainViewMode::CityScore && cities)
+                Color color = monochrome ? Color{ 0.58f, 0.58f, 0.58f } : SampleColor(sample(center), mode);
+                if (!monochrome && !showcase && mode == TerrainViewMode::CityScore && cities)
                 {
                     const auto site = cities->EvaluateSite(center);
                     color = site.viable ? Color{ 0.62f * (1.0f - site.total), 0.10f + 0.75f * site.total, 0.12f }
@@ -274,32 +219,10 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
                     (heights[2] + heights[3] - heights[0] - heights[1]) / (2 * meters));
                 reliefScene_.AddRootActor(std::make_unique<TerrainPatchActor>(p, static_cast<float>(meters), heights,
                     ActorColor{ color.r * light, color.g * light, color.b * light, 1.0f }, &reliefReference_));
-                if (terraces)
-                {
-                    // Only the two camera-facing sides (-Z and -X). Compare
-                    // both surfaces at the exact same world edge vertices.
-                    WorldPosition neighbor;
-                    if (TryMove(p, 0, -meters, neighbor))
-                    {
-                        const auto lower = surface(neighbor);
-                        const auto span = TerrainVisibleCliff(heights[0], heights[1], lower[3], lower[2]);
-                        if (span.visible) reliefScene_.AddRootActor(std::make_unique<TerrainCliffActor>(p, a,
-                            std::array<float, 4>{ heights[0], heights[1], lower[2], lower[3] },
-                            ActorColor{ 0.27f, 0.23f, 0.20f, 1.0f }, &reliefReference_));
-                    }
-                    if (TryMove(p, -meters, 0, neighbor))
-                    {
-                        const auto lower = surface(neighbor);
-                        const auto span = TerrainVisibleCliff(heights[0], heights[3], lower[1], lower[2]);
-                        if (span.visible) reliefScene_.AddRootActor(std::make_unique<TerrainCliffActor>(p, c,
-                            std::array<float, 4>{ heights[0], heights[3], lower[2], lower[1] },
-                            ActorColor{ 0.20f, 0.18f, 0.16f, 1.0f }, &reliefReference_));
-                    }
-                }
             }
         reliefTerrain_ = &terrain; reliefTile_ = tile; reliefTileMeters_ = meters;
         reliefRadius_ = radius; reliefMode_ = mode;
-        reliefTerraces_ = terraces;
+        reliefMonochrome_ = monochrome; reliefShowcase_ = showcase;
     }
     FloatingOrigin origin;
     origin.Rebase(focus);
@@ -308,9 +231,9 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
 
 void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrain,
     WorldPosition focus, float pixelsPerMeter, int viewportSize,
-    TerrainViewMode mode, const CityGenerator* cities, bool relief, bool terraces) const
+    TerrainViewMode mode, const CityGenerator* cities, bool relief, bool monochrome, bool showcase) const
 {
-    if (relief) { RenderRelief(renderer, terrain, focus, pixelsPerMeter, viewportSize, mode, cities, terraces); return; }
+    if (relief) { RenderRelief(renderer, terrain, focus, pixelsPerMeter, viewportSize, mode, cities, monochrome, showcase); return; }
     std::int64_t tileSize = 128;
     while (tileSize > 32 && tileSize * pixelsPerMeter > 64.0f)
         tileSize /= 2;
@@ -350,7 +273,8 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
                 continue;
 
             Color color;
-            if (mode == TerrainViewMode::CityScore && cities)
+            if (monochrome) color = { 0.58f, 0.58f, 0.58f };
+            else if (mode == TerrainViewMode::CityScore && cities && !showcase)
             {
                 const CityScore site = cities->EvaluateSite(position);
                 color = site.viable
@@ -359,7 +283,7 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
                     : Color{ 0.08f, 0.09f, 0.12f };
             }
             else
-                color = SampleColor(terrain.Sample(position), mode);
+                color = SampleColor(showcase ? terrain.SampleShowcase(position) : terrain.Sample(position), mode);
             renderer.DrawSolidQuad(corners, color.r, color.g, color.b, 1.0f);
         }
     }

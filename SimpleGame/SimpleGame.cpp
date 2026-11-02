@@ -56,7 +56,13 @@ world::CityDebugView gCityView;
 world::CityPrototypeView gCityPrototype;
 world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
 bool gTerrainRelief = true;
-bool gTerrainTerraces = true;
+bool gTerrainMonochrome = false;
+bool gTerrainShowcase = false;
+int gTerrainShowcaseIndex = -1;
+world::WorldPosition gBeforeShowcase{};
+float gBeforeShowcaseZoom = 4.0f;
+bool gBeforeShowcaseRelief = true, gBeforeShowcaseMonochrome = false;
+world::TerrainViewMode gBeforeShowcaseView = world::TerrainViewMode::Biome;
 float gPixelsPerMeter = 4.0f;
 
 struct Phase4Verification
@@ -283,7 +289,7 @@ void UpdateDebugTitle()
     const world::WorldPosition position = gPlayer->Position();
     const world::Address address = world::AddressAt(position);
     const world::WorldPosition anchor = gOrigin.Anchor();
-    const world::TerrainSample terrain = gTerrain.Sample(position);
+    const world::TerrainSample terrain = gTerrainShowcase ? gTerrain.SampleShowcase(position) : gTerrain.Sample(position);
     std::wostringstream title;
     title << std::fixed << std::setprecision(2);
     if (gCityPrototype.IsLoading())
@@ -308,7 +314,7 @@ void UpdateDebugTitle()
             << (audit.hasOpenBoundary ? L", 미조사 경계 있음" : L"")
             << L" | ";
     }
-    if (gViewMode == world::TerrainViewMode::CityScore)
+    if (gViewMode == world::TerrainViewMode::CityScore && !gTerrainShowcase)
     {
         const world::CityScore score = gCities.EvaluateSite(position);
         title << L"도시 입지 " << score.total
@@ -333,10 +339,13 @@ void UpdateDebugTitle()
         << L" | 지역 " << address.region.x << L"," << address.region.z
         << L" | 원점 " << anchor.x << L"," << anchor.z
         << L" | 시드 " << world::kWorldSeed
-        << L" | 생성기 " << world::kGeneratorVersion
+        << L" | 지형 생성기 " << gTerrain.Version()
         << L" | 배율 " << gPixelsPerMeter
         << (gTerrainRelief ? L" | 지형 높이 켜짐 (H)" : L" | 지형 높이 꺼짐 (H)")
-        << (gTerrainTerraces ? L" | 단차 켜짐 (T)" : L" | 단차 꺼짐 (T)");
+        << (gTerrainMonochrome ? L" | 단색 (T)" : L" | 환경색 (T)");
+    const wchar_t* landforms[] = { L"평야", L"구릉", L"산지", L"고원", L"분지" };
+    title << L" | 형태 " << landforms[static_cast<std::size_t>(terrain.landform)]
+        << (gTerrainShowcase ? L" | 비교 구역 (F6 다음/F7 월드 복귀)" : L" | F6 형태 비교");
 
     if (gWindow)
         SetWindowTextW(gWindow, title.str().c_str());
@@ -381,7 +390,7 @@ void UpdateMovement(int)
             gMovement, input, elapsedSeconds, gPixelsPerMeter);
         MovePlayer(step.x, step.z);
     }
-    if (gPlayer)
+    if (gPlayer && !gTerrainShowcase)
     {
         world::WorldPosition arrival;
         const bool cityWasLoading = gCityPrototype.IsLoading();
@@ -502,13 +511,14 @@ void RenderScene()
     {
         const Clock::time_point terrainStart = Clock::now();
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
-            gPixelsPerMeter, kWindowSize, gViewMode, &gCities, gTerrainRelief && !gVerification.enabled, gTerrainTerraces);
+            gPixelsPerMeter, kWindowSize, gViewMode, &gCities, gTerrainRelief && !gVerification.enabled,
+            gTerrainMonochrome, gTerrainShowcase);
         diagnostics.terrainMilliseconds = ElapsedMilliseconds(terrainStart,
             Clock::now());
         diagnostics.terrainDrawCalls = gRenderer->FrameDrawCallCount();
 
         const Clock::time_point transportStart = Clock::now();
-        if (!gTerrainRelief || gVerification.enabled) gTransportView.Render(*gRenderer, gPlayer->Position(),
+        if ((!gTerrainRelief && !gTerrainShowcase) || gVerification.enabled) gTransportView.Render(*gRenderer, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize);
         diagnostics.transportMilliseconds = ElapsedMilliseconds(
             transportStart, Clock::now());
@@ -517,7 +527,7 @@ void RenderScene()
             - diagnostics.terrainDrawCalls;
 
         const Clock::time_point cityStart = Clock::now();
-        if (!gTerrainRelief || gVerification.enabled) gCityView.Render(*gRenderer, gPlayer->Position(),
+        if ((!gTerrainRelief && !gTerrainShowcase) || gVerification.enabled) gCityView.Render(*gRenderer, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize);
         diagnostics.cityMilliseconds = ElapsedMilliseconds(cityStart,
             Clock::now());
@@ -525,7 +535,7 @@ void RenderScene()
         diagnostics.cityDrawCalls = afterCity - afterTransport;
 
         const Clock::time_point actorStart = Clock::now();
-        if (!gTerrainRelief || gVerification.enabled)
+        if ((!gTerrainRelief && !gTerrainShowcase) || gVerification.enabled)
             gCityPrototype.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter, kWindowSize);
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
         diagnostics.actorMilliseconds = ElapsedMilliseconds(actorStart,
@@ -556,8 +566,8 @@ void KeyInput(unsigned char key, int, int)
     if (key == 'h' || key == 'H')
         gTerrainRelief = !gTerrainRelief;
     else if (key == 't' || key == 'T')
-        gTerrainTerraces = !gTerrainTerraces;
-    else if (key == 'c' || key == 'C')
+        gTerrainMonochrome = !gTerrainMonochrome;
+    else if ((key == 'c' || key == 'C') && !gTerrainShowcase)
         gCityPrototype.Request(gTerrain, gCities, gTransport);
     else if (key == '+' || key == '=')
         gPixelsPerMeter = (std::min)(4.0f, gPixelsPerMeter * 2.0f);
@@ -577,6 +587,31 @@ void SpecialKeyInput(int key, int, int)
 {
     if (!gPlayer)
         return;
+    if (key == GLUT_KEY_F6)
+    {
+        // Do not let a pending city teleport the comparison camera on completion.
+        if (gCityPrototype.IsLoading()) return;
+        if (!gTerrainShowcase)
+        {
+            gBeforeShowcase = gPlayer->Position(); gBeforeShowcaseZoom = gPixelsPerMeter; gTerrainShowcaseIndex = -1;
+            gBeforeShowcaseRelief = gTerrainRelief; gBeforeShowcaseMonochrome = gTerrainMonochrome; gBeforeShowcaseView = gViewMode;
+        }
+        gTerrainShowcase = true;
+        gTerrainShowcaseIndex = (gTerrainShowcaseIndex + 1) % static_cast<int>(world::kLandformCount);
+        gPlayer->SetPosition({ world::kTerrainShowcaseMeters / 2 + gTerrainShowcaseIndex * world::kTerrainShowcaseMeters, 0 });
+        gOrigin.Rebase(gPlayer->Position()); gMovement = {};
+        gPixelsPerMeter = 0.75f; gTerrainRelief = true; gTerrainMonochrome = true;
+        gViewMode = world::TerrainViewMode::Biome;
+        UpdateDebugTitle(); glutPostRedisplay(); return;
+    }
+    if (key == GLUT_KEY_F7 && gTerrainShowcase)
+    {
+        gTerrainShowcase = false;
+        gPlayer->SetPosition(gBeforeShowcase); gOrigin.Rebase(gBeforeShowcase);
+        gPixelsPerMeter = gBeforeShowcaseZoom; gMovement = {};
+        gTerrainRelief = gBeforeShowcaseRelief; gTerrainMonochrome = gBeforeShowcaseMonochrome; gViewMode = gBeforeShowcaseView;
+        UpdateDebugTitle(); glutPostRedisplay(); return;
+    }
     if (key == GLUT_KEY_F2)
     {
         gCityPrototype.WriteDiagnostics();
@@ -608,6 +643,9 @@ int main(int argc, char** argv)
     if (argc == 3 && std::string(argv[1]) == "--verify-phase4")
     {
         gVerification.enabled = true;
+        // Preserve the legacy verification route explicitly. It does not
+        // certify the new terrain/profile generation or its visuals.
+        gTerrain = world::TerrainGenerator(world::kWorldSeed, 1);
         gVerification.capturePath = argv[2];
         argc = 1;
     }

@@ -105,6 +105,26 @@ float EvaluateLandformHeight(LandformType type, float shape, float detail)
     return p.baseMeters + p.reliefMeters * form + p.detailMeters * detail;
 }
 
+float TerrainGenerator::ElevationMagnitudeBound(bool showcase) const
+{
+    float profileBound = 0.0f;
+    for (std::size_t i = 0; i < kLandformCount; ++i)
+    {
+        const auto profile = LandformSettings(static_cast<LandformType>(i));
+        profileBound = (std::max)(profileBound, std::fabs(profile.baseMeters)
+            + std::fabs(profile.reliefMeters) + std::fabs(profile.detailMeters));
+    }
+    if (showcase) return 120.0f + profileBound + 1.0f;
+    const float continentalBound = std::fabs(parameters_.continentalPrimaryWeight)
+        + std::fabs(parameters_.continentalSecondaryWeight) + std::fabs(parameters_.continentalDetailWeight);
+    const float localBound = version_ >= kProfiledTerrainVersion ? profileBound
+        : std::fabs(parameters_.largeReliefMeters) + std::fabs(parameters_.smallReliefMeters);
+    // Value noise is in [-1,1], ridge/inland factors and profile weights in [0,1].
+    return std::fabs(parameters_.continentalHeightMeters) * continentalBound
+        + std::fabs(parameters_.landHeightOffsetMeters) + std::fabs(parameters_.ridgeHeightMeters)
+        + localBound + 1.0f;
+}
+
 float TerrainGenerator::LandformElevation(WorldPosition position, LandformType type) const
 {
     const auto p = LandformSettings(type);

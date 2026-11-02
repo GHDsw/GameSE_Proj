@@ -41,6 +41,9 @@ int main()
     {
         const world::WorldPosition p = { x * 8192 - 1, z * 8192 + 31 };
         const auto a = terrain.Sample(p), repeated = terrain.Sample(p);
+        Check(std::fabs(a.elevationMeters) < terrain.ElevationMagnitudeBound()
+            && std::fabs(legacy.Sample(p).elevationMeters) < legacy.ElevationMagnitudeBound(),
+            "render visibility envelope covers current and legacy heights");
         float sum = 0.0f;
         for (const auto weight : a.landformWeights)
         { Check(weight >= 0.0f && weight <= 1.0f, "world profile weights stay normalized"); sum += weight; }
@@ -60,6 +63,8 @@ int main()
     for (int type = 0; type < static_cast<int>(world::kLandformCount); ++type)
     {
         const auto center = terrain.SampleShowcase({ 512 + type * 1024, 0 });
+        Check(std::fabs(center.elevationMeters) < terrain.ElevationMagnitudeBound(true),
+            "comparison heights fit their visibility envelope");
         Check(center.landform == static_cast<world::LandformType>(type) && !center.ocean && !center.river,
             "controlled comparison centers select the requested profile without world water masks");
         const auto left = terrain.SampleShowcase({ type * 1024 - 1, 79 });

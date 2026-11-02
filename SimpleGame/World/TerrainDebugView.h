@@ -36,6 +36,8 @@ private:
     mutable GridCoordinate reliefTile_{};
     mutable std::int64_t reliefTileMeters_ = 0;
     mutable int reliefRadius_ = 0;
+    mutable int reliefViewportSize_ = 0;
+    mutable float reliefPixelsPerMeter_ = 0.0f;
     mutable TerrainViewMode reliefMode_ = TerrainViewMode::Biome;
     mutable float reliefReference_ = 0.0f;
     mutable bool reliefMonochrome_ = false, reliefShowcase_ = false;

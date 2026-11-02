@@ -3,10 +3,16 @@
 
 namespace world
 {
-// Visual-only compression bounds both height displacement and sampling padding.
-constexpr float kTerrainReliefLimit = 180.0f;
+// A camera reference translates the surface without changing its shape or scale.
+constexpr float kTerrainHeightScale = 1.0f;
 inline float TerrainReliefHeight(float elevation, float reference)
-{ return kTerrainReliefLimit * std::tanh((elevation - reference) / kTerrainReliefLimit); }
+{ return (elevation - reference) * kTerrainHeightScale; }
+
+inline int TerrainReliefRadius(float viewportMeters, float maximumDisplacement, float tileMeters)
+{ return static_cast<int>(std::ceil((viewportMeters * 0.8f + maximumDisplacement) / tileMeters)) + 3; }
+
+inline float TerrainReliefDepthRange(int radius, float tileMeters, float maximumDisplacement)
+{ return 4.0f * (radius + 1) * tileMeters + maximumDisplacement + 1.0f; }
 inline float TerrainSlopeLight(float dx, float dz)
 {
     const float light = (0.5f * dx + 0.4f * dz + 0.7681146f) / std::sqrt(dx * dx + dz * dz + 1.0f);

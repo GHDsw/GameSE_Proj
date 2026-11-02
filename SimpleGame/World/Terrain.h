@@ -152,6 +152,8 @@ public:
     TerrainSample Sample(WorldPosition position) const;
     // Isolated comparison strip. Never used by settlement/transport generation.
     TerrainSample SampleShowcase(WorldPosition position) const;
+    // Conservative absolute height envelope for visibility, not a height clamp.
+    float ElevationMagnitudeBound(bool showcase = false) const;
     // Fixed world-space probes, independent of the camera and render LOD.
     bool TryInspectSurface(WorldPosition position, TerrainSurfaceInfo& output) const;
     std::uint32_t Version() const { return version_; }

@@ -132,8 +132,8 @@ class TerrainPatchActor final : public Actor
 {
 public:
     TerrainPatchActor(WorldPosition position, float meters, std::array<float, 4> heights,
-        std::array<float, 4> lights, ActorColor color, const float* reference)
-        : Actor(position, meters, color), heights_(heights), lights_(lights), reference_(reference) {}
+        std::array<float, 4> lights, ActorColor color, const float* reference, float depthRange)
+        : Actor(position, meters, color), heights_(heights), lights_(lights), reference_(reference), depthRange_(depthRange) {}
     void Render(Renderer& renderer, const FloatingOrigin& origin, WorldPosition camera,
         float scale, int viewport) const override
     {
@@ -143,12 +143,11 @@ public:
         const float zs[] = { z - cz, z - cz, z - cz + Size(), z - cz + Size() };
         ScreenPoint corners[4];
         float depths[4];
-        const float depthRange = 2.0f * viewport / scale + 4.0f * kTerrainReliefLimit;
         for (int i = 0; i < 4; ++i)
         {
             const float height = TerrainReliefHeight(heights_[i], *reference_);
             corners[i] = ProjectElevated(xs[i], zs[i], height, scale);
-            depths[i] = TerrainProjectionDepth(xs[i], zs[i], height, depthRange);
+            depths[i] = TerrainProjectionDepth(xs[i], zs[i], height, depthRange_);
         }
         if (!IntersectsViewport(corners, viewport, viewport)) return;
         const auto color = Color();
@@ -158,6 +157,7 @@ private:
     std::array<float, 4> heights_;
     std::array<float, 4> lights_;
     const float* reference_;
+    float depthRange_;
 };
 
 class TerrainFeatureLineActor final : public Actor
@@ -200,8 +200,13 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
     while (meters < 16384 && meters * pixelsPerMeter < 20.0f) meters *= 2;
     if (mode == TerrainViewMode::CityScore) meters = (std::max)(meters, std::int64_t{ 2048 });
     const auto tile = GridAt(focus, meters);
-    const int radius = (std::min)(60, static_cast<int>(viewportSize * 0.8f / (meters * pixelsPerMeter))
-        + 3 + static_cast<int>(std::ceil(kTerrainReliefLimit / meters)));
+    const float maximumDisplacement = 2.0f * terrain.ElevationMagnitudeBound(showcase) * kTerrainHeightScale;
+    const int radius = TerrainReliefRadius(viewportSize / pixelsPerMeter, maximumDisplacement, static_cast<float>(meters));
+    const float depthRange = TerrainReliefDepthRange(radius, static_cast<float>(meters), maximumDisplacement);
+    // Elevation only moves vertices vertically. Keep a narrow diagonal strip
+    // instead of sampling the entire expanded square around the camera.
+    const int horizontalRadius = static_cast<int>(std::ceil(viewportSize
+        / (1.7320508f * pixelsPerMeter * meters))) + 3;
     std::map<std::pair<std::int64_t, std::int64_t>, TerrainSample> samples;
     const auto sample = [&](WorldPosition position)
     {
@@ -234,11 +239,13 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
         : h0 + v * (h3 - h0) + u * (h2 - h3);
     if (reliefTerrain_ != &terrain || reliefTile_.x != tile.x || reliefTile_.z != tile.z
         || reliefTileMeters_ != meters || reliefRadius_ != radius || reliefMode_ != mode
-        || reliefMonochrome_ != monochrome || reliefShowcase_ != showcase || reliefFeatures_ != features)
+        || reliefMonochrome_ != monochrome || reliefShowcase_ != showcase || reliefFeatures_ != features
+        || reliefViewportSize_ != viewportSize || reliefPixelsPerMeter_ != pixelsPerMeter)
     {
         reliefScene_.Clear();
         for (int depth = 2 * radius; depth >= -2 * radius; --depth)
-            for (int dx = -radius; dx <= radius; ++dx)
+            for (int dx = (std::max)(-radius, depth / 2 - horizontalRadius);
+                dx <= (std::min)(radius, depth / 2 + horizontalRadius); ++dx)
             {
                 const int dz = depth - dx;
                 if (dz < -radius || dz > radius) continue;
@@ -247,6 +254,21 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
                     || !TryMove(p, meters, meters, b) || !TryMove(p, 0, meters, c)
                     || !TryMove(p, meters / 2, meters / 2, center)) continue;
                 const auto heights = surface(p);
+                // Cache all patches that may enter the viewport while the camera
+                // stays in this tile. Reject others before shading/actor creation.
+                const float referenceMinimum = *(std::min_element)(cameraSurface.begin(), cameraSurface.end());
+                const float referenceMaximum = *(std::max_element)(cameraSurface.begin(), cameraSurface.end());
+                const float localX = static_cast<float>(dx * meters), localZ = static_cast<float>(dz * meters);
+                const float size = static_cast<float>(meters);
+                const ScreenPoint candidate[4] = {
+                    ProjectElevated(localX, localZ, TerrainReliefHeight(heights[0], referenceMinimum), pixelsPerMeter),
+                    ProjectElevated(localX + size, localZ, TerrainReliefHeight(heights[1], referenceMinimum), pixelsPerMeter),
+                    ProjectElevated(localX + size, localZ + size, TerrainReliefHeight(heights[2], referenceMinimum), pixelsPerMeter),
+                    ProjectElevated(localX, localZ + size, TerrainReliefHeight(heights[3], referenceMinimum), pixelsPerMeter)
+                };
+                const int cacheViewport = viewportSize + static_cast<int>(std::ceil(2.0f * pixelsPerMeter
+                    * (2.0f * size + (referenceMaximum - referenceMinimum) * kTerrainHeightScale)));
+                if (!IntersectsViewport(candidate, cacheViewport, cacheViewport)) continue;
                 Color color = monochrome ? Color{ 0.58f, 0.58f, 0.58f } : SampleColor(sample(center), mode);
                 if (!monochrome && !showcase && mode == TerrainViewMode::CityScore && cities)
                 {
@@ -267,10 +289,11 @@ void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& 
                     else lights[i] = 1.0f;
                 }
                 reliefScene_.AddRootActor(std::make_unique<TerrainPatchActor>(p, static_cast<float>(meters), heights, lights,
-                    ActorColor{ color.r, color.g, color.b, 1.0f }, &reliefReference_));
+                    ActorColor{ color.r, color.g, color.b, 1.0f }, &reliefReference_, depthRange));
             }
         reliefTerrain_ = &terrain; reliefTile_ = tile; reliefTileMeters_ = meters;
         reliefRadius_ = radius; reliefMode_ = mode;
+        reliefViewportSize_ = viewportSize; reliefPixelsPerMeter_ = pixelsPerMeter;
         reliefMonochrome_ = monochrome; reliefShowcase_ = showcase;
         reliefFeatures_ = features;
         featureScene_.Clear();

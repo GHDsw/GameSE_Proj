@@ -25,24 +25,14 @@ public:
     {
         if (actor_)
         {
-            float x = 0.0f;
-            float z = 0.0f;
-            float cameraX = 0.0f;
-            float cameraZ = 0.0f;
-            if (origin.TryToLocal(actor_->Position(), x, z)
-                && origin.TryToLocal(camera, cameraX, cameraZ))
-            {
-                const ActorColor color = actor_->Color();
-                const world::ScreenPoint point = world::ProjectElevated(
-                    x - cameraX, z - cameraZ, actor_->Elevation(), pixelsPerMeter);
-                renderer.DrawSolidRect(point.x, point.y, 0.0f, actor_->Size(),
-                    color.red, color.green, color.blue, color.alpha);
-            }
+            actor_->Render(renderer, origin, camera, pixelsPerMeter);
         }
 
         for (const auto& child : children_)
             child->Render(renderer, origin, camera, pixelsPerMeter);
     }
+
+    void Clear() { children_.clear(); }
 
 private:
     std::unique_ptr<Actor> actor_;
@@ -52,6 +42,7 @@ private:
 class SceneGraph
 {
 public:
+    void Clear() { root_.Clear(); }
     Actor& AddRootActor(std::unique_ptr<Actor> actor)
     {
         return root_.AddChild(std::move(actor));

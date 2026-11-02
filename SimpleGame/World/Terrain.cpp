@@ -113,12 +113,45 @@ TerrainShapeFields TerrainGenerator::SampleShapeFields(WorldPosition position) c
     fields.erosion = Clamp01(0.5f + 0.5f * (
         0.75f * Noise(position, 65536, 65536, SeedCategory::Terrain, 40)
         + 0.25f * Noise(position, 16384, 16384, SeedCategory::Terrain, 41)));
-    const float ridgeNoise = 0.75f * Noise(position, 32768, 32768, SeedCategory::Terrain, 42)
-        + 0.25f * Noise(position, 8192, 8192, SeedCategory::Terrain, 43);
+    const float ridgeNoise = 0.75f * Noise(position, 4096, 4096, SeedCategory::Terrain, 42)
+        + 0.25f * Noise(position, 1024, 1024, SeedCategory::Terrain, 43);
     fields.peaksAndValleys = 1.0f - 2.0f * std::fabs(ridgeNoise);
     fields.largeDetail = Noise(position, 4096, 4096, SeedCategory::Terrain, 6);
     fields.smallDetail = Noise(position, 512, 512, SeedCategory::Terrain, 7);
     return fields;
+}
+
+float TerrainGenerator::ElevationAt(WorldPosition position) const
+{
+    if (version_ >= kTerrainGeneratorVersion)
+        return EvaluateTerrainHeight(SampleShapeFields(position), parameters_);
+    return Sample(position).elevationMeters;
+}
+
+float TerrainGenerator::ElevationMagnitudeBound() const
+{
+    const float continental = std::fabs(parameters_.continentalPrimaryWeight)
+        + std::fabs(parameters_.continentalSecondaryWeight) + std::fabs(parameters_.continentalDetailWeight);
+    return std::fabs(parameters_.seaLevelMeters) + std::fabs(parameters_.landHeightOffsetMeters)
+        + std::fabs(parameters_.continentalHeightMeters) * (std::max)(1.0f, continental)
+        + 1.15f * std::fabs(parameters_.ridgeHeightMeters)
+        + std::fabs(parameters_.largeReliefMeters) + std::fabs(parameters_.smallReliefMeters) + 1.0f;
+}
+
+bool TerrainGenerator::TrySurface(WorldPosition position, TerrainSurface& output) const
+{
+    constexpr std::int64_t probe = 16;
+    WorldPosition left, right, back, front;
+    if (!TryMove(position, -probe, 0, left) || !TryMove(position, probe, 0, right)
+        || !TryMove(position, 0, -probe, back) || !TryMove(position, 0, probe, front)) return false;
+    TerrainSurface surface;
+    surface.elevationMeters = ElevationAt(position);
+    surface.slopeX = (ElevationAt(right) - ElevationAt(left)) / (2 * probe);
+    surface.slopeZ = (ElevationAt(front) - ElevationAt(back)) / (2 * probe);
+    surface.underwater = surface.elevationMeters <= WaterLevel();
+    if (!std::isfinite(surface.elevationMeters) || !std::isfinite(surface.slopeX) || !std::isfinite(surface.slopeZ)) return false;
+    output = surface;
+    return true;
 }
 
 float TerrainGenerator::Elevation(WorldPosition position, float continentalness,

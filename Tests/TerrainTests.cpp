@@ -7,6 +7,8 @@
 #include <limits>
 
 #include "../SimpleGame/World/Terrain.h"
+#include "../SimpleGame/World/TerrainRenderMath.h"
+#include "../SimpleGame/World/TerrainSurvey.h"
 
 namespace
 {
@@ -157,6 +159,9 @@ void TestSamples()
         const auto shape = generator.SampleShapeFields(positions[i]);
         Check(sample.elevationMeters == world::EvaluateTerrainHeight(shape),
             "authoritative height comes from the exposed shape controls");
+        Check(sample.elevationMeters == generator.ElevationAt(positions[i])
+            && std::fabs(sample.elevationMeters) < generator.ElevationMagnitudeBound(),
+            "lightweight elevation query matches the full sample and visibility envelope");
         Check(sample.erosion >= 0.0f && sample.erosion <= 1.0f
             && sample.peaksAndValleys >= -1.0f && sample.peaksAndValleys <= 1.0f,
             "shape fields stay in their specified ranges");
@@ -233,6 +238,39 @@ void TestShapeRules()
         - world::EvaluateTerrainHeight(shape) - 100.0f) < 0.001f,
         "sea level consistently translates generated height");
 }
+
+void TestSurfaceAndRendering()
+{
+    const world::TerrainGenerator terrain;
+    world::TerrainSurface surface;
+    Check(terrain.TrySurface({ -1, 1 }, surface)
+        && surface.elevationMeters == terrain.ElevationAt({ -1, 1 })
+        && std::isfinite(surface.slopeX) && std::isfinite(surface.slopeZ),
+        "surface query exposes finite slopes and authoritative height");
+    surface.elevationMeters = 123;
+    Check(!terrain.TrySurface({ (std::numeric_limits<std::int64_t>::max)(), 0 }, surface)
+        && surface.elevationMeters == 123, "overflowing probes never publish partial surface data");
+    Check(world::TerrainHeight(5000, 1000) == 4000, "rendered height has no compression");
+    Check(world::TerrainHeight(5000, 1000) - world::TerrainHeight(1200, 1000)
+        == world::TerrainHeight(5000, 1500) - world::TerrainHeight(1200, 1500),
+        "camera reference cannot distort terrain shape");
+    const world::ScreenPoint visible[] = { { -10, -10 }, { 10, -10 }, { 10, 10 }, { -10, 10 } };
+    const world::ScreenPoint hidden[] = { { 500, 500 }, { 520, 500 }, { 520, 520 }, { 500, 520 } };
+    Check(world::TerrainQuadVisible(visible, 800) && !world::TerrainQuadVisible(hidden, 800),
+        "batch upload excludes offscreen quads");
+    Check(world::TerrainDepth(20, 30, -10, 1000) > world::TerrainDepth(10, 20, 0, 1000),
+        "farther surface on the same screen ray has greater depth");
+    const auto landmarks = world::SurveyTerrain(terrain);
+    const auto repeated = world::SurveyTerrain(terrain);
+    for (std::size_t i = 0; i < landmarks.size(); ++i)
+    {
+        Check(landmarks[i].found, "default seed contains every survey category");
+        Check(landmarks[i].position.x == repeated[i].position.x && landmarks[i].position.z == repeated[i].position.z,
+            "landmark survey is deterministic");
+        std::cout << "Landmark " << i << " | " << landmarks[i].position.x << ',' << landmarks[i].position.z
+            << " | elevation " << terrain.ElevationAt(landmarks[i].position) << '\n';
+    }
+}
 }
 
 int main()
@@ -240,6 +278,7 @@ int main()
     TestBoundaries();
     TestSamples();
     TestShapeRules();
+    TestSurfaceAndRendering();
     if (failures == 0)
         std::cout << "Terrain tests passed.\n";
     return failures == 0 ? 0 : 1;

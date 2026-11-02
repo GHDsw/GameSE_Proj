@@ -101,6 +101,13 @@ struct TerrainParameters
 float EvaluateTerrainHeight(const TerrainShapeFields& fields,
     const TerrainParameters& parameters = {});
 
+struct TerrainSurface
+{
+    float elevationMeters = 0.0f;
+    float slopeX = 0.0f, slopeZ = 0.0f;
+    bool underwater = false;
+};
+
 constexpr int kTerrainIntervals = 16;
 constexpr int kTerrainSamplesPerSide = kTerrainIntervals + 1;
 constexpr std::int64_t kMacroTerrainSpacing = kMacroRegionSize / kTerrainIntervals;
@@ -129,6 +136,10 @@ public:
 
     TerrainSample Sample(WorldPosition position) const;
     TerrainShapeFields SampleShapeFields(WorldPosition position) const;
+    float ElevationAt(WorldPosition position) const;
+    float WaterLevel() const { return parameters_.seaLevelMeters; }
+    float ElevationMagnitudeBound() const;
+    bool TrySurface(WorldPosition position, TerrainSurface& output) const;
     bool TryGenerateMacroRegion(GridCoordinate coordinate, TerrainBlock& output) const;
     bool TryGenerateRegion(GridCoordinate coordinate, TerrainBlock& output) const;
 

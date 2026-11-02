@@ -4,8 +4,12 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <array>
+#include <map>
+#include <chrono>
 
 #include "ViewProjection.h"
+#include "TerrainRenderMath.h"
 
 namespace world
 {
@@ -94,76 +98,138 @@ Color SampleColor(const TerrainSample& sample, TerrainViewMode mode)
     return BiomeColor(sample);
 }
 
-void DrawGroundQuad(Renderer& renderer, float x0, float z0, float x1, float z1,
-    float pixelsPerMeter, Color color)
-{
-    const ScreenPoint corners[4] = {
-        ProjectGround(x0, z0, pixelsPerMeter),
-        ProjectGround(x1, z0, pixelsPerMeter),
-        ProjectGround(x1, z1, pixelsPerMeter),
-        ProjectGround(x0, z1, pixelsPerMeter)
-    };
-    renderer.DrawSolidQuad(corners, color.r, color.g, color.b, 1.0f);
-}
+struct SurfaceVertex { float x, z, height, light; };
+struct SurfacePatch { std::array<SurfaceVertex, 4> vertices; Color color; };
 
-void DrawMacroBoundary(Renderer& renderer, WorldPosition focus,
-    float pixelsPerMeter)
+class TerrainMeshActor final : public Actor
 {
-    if (pixelsPerMeter > 0.1f)
-        return;
+public:
+    TerrainMeshActor(WorldPosition base, const TerrainGenerator& terrain, int viewport, float range,
+        bool relief, std::vector<SurfacePatch> patches)
+        : Actor(base, 0, {}), terrain_(terrain), viewport_(viewport), range_(range), relief_(relief), patches_(std::move(patches)) {}
 
-    const float originX = static_cast<float>(FloorMod(focus.x, kMacroRegionSize));
-    const float originZ = static_cast<float>(FloorMod(focus.z, kMacroRegionSize));
-    const float size = static_cast<float>(kMacroRegionSize);
-    const float width = 2.0f / pixelsPerMeter;
-    const Color line = { 0.58f, 0.78f, 0.87f };
-    for (int i = -1; i <= 2; ++i)
+    void Render(Renderer& renderer, const FloatingOrigin&, WorldPosition camera, float scale) const override
     {
-        const float x = i * size - originX;
-        const float z = i * size - originZ;
-        DrawGroundQuad(renderer, x, -size - originZ, x + width,
-            2.0f * size - originZ, pixelsPerMeter, line);
-        DrawGroundQuad(renderer, -size - originX, z,
-            2.0f * size - originX, z + width, pixelsPerMeter, line);
+        FloatingOrigin cameraOrigin;
+        cameraOrigin.Rebase(camera);
+        float x, z, cx, cz;
+        if (!cameraOrigin.TryToLocal(Position(), x, z) || !cameraOrigin.TryToLocal(camera, cx, cz)) return;
+        const float reference = relief_ ? (std::max)(terrain_.WaterLevel(), terrain_.ElevationAt(camera)) : 0.0f;
+        triangles_.clear();
+        constexpr int indices[] = { 0, 1, 2, 0, 2, 3 };
+        for (const auto& patch : patches_)
+        {
+            ScreenPoint points[4];
+            float depths[4];
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto& vertex = patch.vertices[i];
+                const float height = relief_ ? TerrainHeight(vertex.height, reference) : 0.0f;
+                points[i] = ProjectElevated(x - cx + vertex.x, z - cz + vertex.z, height, scale);
+                depths[i] = TerrainDepth(x - cx + vertex.x, z - cz + vertex.z, height, range_);
+            }
+            if (!TerrainQuadVisible(points, static_cast<float>(viewport_))) continue;
+            for (const auto i : indices)
+            {
+                const float light = relief_ ? patch.vertices[i].light : 1.0f;
+                triangles_.push_back({ points[i].x * 2 / viewport_, points[i].y * 2 / viewport_, depths[i],
+                    patch.color.r * light, patch.color.g * light, patch.color.b * light });
+            }
+        }
+        renderer.DrawColoredTriangles(triangles_);
     }
-}
+private:
+    const TerrainGenerator& terrain_;
+    int viewport_;
+    float range_;
+    bool relief_;
+    std::vector<SurfacePatch> patches_;
+    mutable std::vector<ColoredVertex> triangles_;
+};
 }
 
 void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrain,
     WorldPosition focus, float pixelsPerMeter, int viewportSize,
-    TerrainViewMode mode) const
+    TerrainViewMode mode, bool relief, bool monochrome) const
 {
+    if (!(pixelsPerMeter > 0) || viewportSize <= 0) return;
     std::int64_t tileSize = 128;
-    while (tileSize > 32 && tileSize * pixelsPerMeter > 64.0f)
+    while (tileSize > 16 && tileSize * pixelsPerMeter > 48.0f)
         tileSize /= 2;
     while (tileSize < 16384 && tileSize * pixelsPerMeter < 20.0f)
         tileSize *= 2;
 
-    const GridCoordinate tile = GridAt(focus, tileSize);
-    const std::int64_t offsetX = FloorMod(focus.x, tileSize);
-    const std::int64_t offsetZ = FloorMod(focus.z, tileSize);
-    const int radius = (std::min)(60, static_cast<int>(
-        viewportSize * 0.80f / (tileSize * pixelsPerMeter)) + 2);
-
-    for (int dz = -radius; dz <= radius; ++dz)
+    // Reuse a padded mesh while moving inside one cache cell. The height
+    // envelope covers every surface that can project into the viewport.
+    const auto cacheMeters = (std::max)(tileSize, std::int64_t{ 128 });
+    const auto tile = GridAt(focus, cacheMeters);
+    const float displacement = relief ? 2 * terrain.ElevationMagnitudeBound() : 0;
+    const int radius = static_cast<int>(std::ceil((viewportSize * 0.8f / pixelsPerMeter
+        + displacement + cacheMeters) / tileSize)) + 3;
+    const int horizontal = static_cast<int>(std::ceil((viewportSize / (1.7320508f * pixelsPerMeter)
+        + 2 * cacheMeters) / tileSize)) + 3;
+    if (cachedTerrain_ != &terrain || cachedTile_.x != tile.x || cachedTile_.z != tile.z
+        || cachedMeters_ != tileSize || cachedScale_ != pixelsPerMeter || cachedMode_ != mode
+        || cachedRelief_ != relief || cachedMonochrome_ != monochrome || cachedViewport_ != viewportSize)
     {
-        for (int dx = -radius; dx <= radius; ++dx)
+        const auto start = std::chrono::steady_clock::now();
+        WorldPosition base;
+        if (!TryMove(focus, -FloorMod(focus.x, cacheMeters), -FloorMod(focus.z, cacheMeters), base)) return;
+        std::map<std::pair<std::int64_t, std::int64_t>, float> heights;
+        const auto height = [&](int x, int z)
         {
-            const std::int64_t localX = dx * tileSize - offsetX;
-            const std::int64_t localZ = dz * tileSize - offsetZ;
-            WorldPosition position;
-            if (!TryAdd(focus.x, localX + tileSize / 2, position.x)
-                || !TryAdd(focus.z, localZ + tileSize / 2, position.z))
-                continue;
-
-            const TerrainSample sample = terrain.Sample(position);
-            DrawGroundQuad(renderer, static_cast<float>(localX),
-                static_cast<float>(localZ),
-                static_cast<float>(localX + tileSize),
-                static_cast<float>(localZ + tileSize),
-                pixelsPerMeter, SampleColor(sample, mode));
+            const auto key = std::make_pair(x * tileSize, z * tileSize);
+            auto found = heights.find(key);
+            if (found == heights.end())
+            {
+                WorldPosition p;
+                const float value = TryMove(base, key.first, key.second, p)
+                    ? (std::max)(terrain.WaterLevel(), terrain.ElevationAt(p)) : terrain.WaterLevel();
+                found = heights.emplace(key, value).first;
+            }
+            return found->second;
+        };
+        std::vector<SurfacePatch> patches;
+        for (int depth = -2 * radius; depth <= 2 * radius; ++depth)
+        for (int dx = (std::max)(-radius, depth / 2 - horizontal);
+            dx <= (std::min)(radius, depth / 2 + horizontal); ++dx)
+        {
+            const int dz = depth - dx;
+            if (dz < -radius || dz > radius) continue;
+            WorldPosition p, edge;
+            if (!TryMove(base, dx * tileSize + tileSize / 2, dz * tileSize + tileSize / 2, p)
+                || !TryMove(base, (dx + 1) * tileSize, (dz + 1) * tileSize, edge)
+                || !TryMove(base, dx * tileSize, dz * tileSize, edge)) continue;
+            SurfacePatch patch;
+            patch.color = monochrome ? Color{ 0.65f, 0.65f, 0.65f } : SampleColor(terrain.Sample(p), mode);
+            constexpr int xs[] = { 0, 1, 1, 0 }, zs[] = { 0, 0, 1, 1 };
+            for (int i = 0; i < 4; ++i)
+            {
+                const int x = dx + xs[i], z = dz + zs[i];
+                patch.vertices[i] = { static_cast<float>(x * tileSize), static_cast<float>(z * tileSize), height(x, z),
+                    TerrainLight((height(x + 1, z) - height(x - 1, z)) / (2 * tileSize),
+                        (height(x, z + 1) - height(x, z - 1)) / (2 * tileSize)) };
+            }
+            patches.push_back(patch);
         }
+        const auto count = patches.size();
+        const float range = 4 * (radius + 1) * static_cast<float>(tileSize) + displacement + 1;
+        scene_.Clear();
+        scene_.AddRootActor(std::make_unique<TerrainMeshActor>(base, terrain, viewportSize, range, relief, std::move(patches)));
+        cachedTerrain_ = &terrain; cachedTile_ = tile; cachedMeters_ = tileSize;
+        cachedScale_ = pixelsPerMeter; cachedMode_ = mode; cachedRelief_ = relief;
+        cachedMonochrome_ = monochrome; cachedViewport_ = viewportSize;
+        std::cout << "Terrain mesh | patches " << count << " | spacing " << tileSize << "m | build ms "
+            << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << '\n';
     }
-    DrawMacroBoundary(renderer, focus, pixelsPerMeter);
+    FloatingOrigin origin;
+    origin.Rebase(focus);
+    const GLboolean oldDepth = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean oldMask; GLint oldFunction;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &oldMask); glGetIntegerv(GL_DEPTH_FUNC, &oldFunction);
+    glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LESS);
+    scene_.Render(renderer, origin, focus, pixelsPerMeter);
+    glDepthMask(oldMask); glDepthFunc(oldFunction);
+    if (!oldDepth) glDisable(GL_DEPTH_TEST);
 }
 }

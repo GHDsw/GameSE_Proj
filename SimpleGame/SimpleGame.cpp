@@ -24,6 +24,7 @@ but WITHOUT ANY WARRANTY.
 #include "Scene/SceneGraph.h"
 #include "World/WorldSeed.h"
 #include "World/TerrainDebugView.h"
+#include "World/TerrainSurvey.h"
 
 namespace
 {
@@ -36,7 +37,10 @@ world::FloatingOrigin gOrigin;
 world::TerrainGenerator gTerrain;
 world::TerrainDebugView gTerrainView;
 world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
-float gPixelsPerMeter = 4.0f;
+float gPixelsPerMeter = 0.5f;
+bool gRelief = true, gMonochrome = false;
+std::array<world::TerrainLandmark, 5> gLandmarks;
+int gLandmarkIndex = -1;
 
 const wchar_t* BiomeName(world::BiomeType biome)
 {
@@ -122,8 +126,11 @@ void RenderScene()
     if (gRenderer && gRenderer->IsInitialized() && gPlayer)
     {
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
-            gPixelsPerMeter, kWindowSize, gViewMode);
+            gPixelsPerMeter, kWindowSize, gViewMode, gRelief, gMonochrome);
+        const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
+        glDisable(GL_DEPTH_TEST);
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
+        if (depth) glEnable(GL_DEPTH_TEST);
     }
     glutSwapBuffers();
 }
@@ -139,7 +146,9 @@ void KeyInput(unsigned char key, int, int)
     if (!gPlayer)
         return;
 
-    if (key == '+' || key == '=')
+    if (key == 'h' || key == 'H') gRelief = !gRelief;
+    else if (key == 't' || key == 'T') gMonochrome = !gMonochrome;
+    else if (key == '+' || key == '=')
         gPixelsPerMeter = (std::min)(4.0f, gPixelsPerMeter * 2.0f);
     else if (key == '-' || key == '_')
         gPixelsPerMeter = (std::max)(0.0078125f, gPixelsPerMeter * 0.5f);
@@ -175,6 +184,19 @@ void SpecialKeyInput(int key, int, int)
 {
     if (!gPlayer)
         return;
+    if (key == GLUT_KEY_F6)
+    {
+        for (int attempts = 0; attempts < 5; ++attempts)
+        {
+            gLandmarkIndex = (gLandmarkIndex + 1) % 5;
+            if (!gLandmarks[gLandmarkIndex].found) continue;
+            gPlayer->SetPosition(gLandmarks[gLandmarkIndex].position);
+            gOrigin.Rebase(gPlayer->Position());
+            gPixelsPerMeter = 0.5f;
+            UpdateDebugTitle(); glutPostRedisplay();
+            return;
+        }
+    }
     if (key == GLUT_KEY_PAGE_UP)
         MovePlayer(world::kMacroRegionSize, world::kMacroRegionSize);
     else if (key == GLUT_KEY_PAGE_DOWN)
@@ -204,8 +226,10 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    gLandmarks = world::SurveyTerrain(gTerrain);
+    const auto spawn = gLandmarks[0].found ? gLandmarks[0].position : world::WorldPosition{ 0, 0 };
     gPlayer = &gScene.AddRootActor(std::unique_ptr<Actor>(new Actor(
-        { 0, 0 }, 16.0f, { 0.1f, 0.9f, 0.95f, 1.0f })));
+        spawn, 16.0f, { 0.1f, 0.9f, 0.95f, 1.0f })));
     gOrigin.Rebase(gPlayer->Position());
     UpdateDebugTitle();
 

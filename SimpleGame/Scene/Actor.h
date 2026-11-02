@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../World/WorldCoordinates.h"
+#include "../Renderer.h"
 
 struct ActorColor
 {
@@ -24,6 +25,14 @@ public:
     ActorColor Color() const { return color_; }
     float Elevation() const { return elevation_; }
     void SetElevation(float elevation) { elevation_ = elevation; }
+    virtual void Render(Renderer& renderer, const world::FloatingOrigin& origin,
+        world::WorldPosition camera, float scale) const
+    {
+        float x, z, cx, cz;
+        if (!origin.TryToLocal(position_, x, z) || !origin.TryToLocal(camera, cx, cz)) return;
+        const auto point = world::ProjectElevated(x - cx, z - cz, elevation_, scale);
+        renderer.DrawSolidRect(point.x, point.y, 0, size_, color_.red, color_.green, color_.blue, color_.alpha);
+    }
 
 private:
     world::WorldPosition position_;

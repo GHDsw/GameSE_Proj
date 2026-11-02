@@ -4,9 +4,16 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <vector>
 
 #include "Dependencies\glew.h"
 #include "World/ViewProjection.h"
+
+struct ColoredVertex
+{
+    float x, y, z;
+    float r, g, b;
+};
 
 class Renderer
 {
@@ -18,6 +25,7 @@ public:
 	void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
 	void DrawSolidQuad(const world::ScreenPoint (&corners)[4],
 		float r, float g, float b, float a);
+    void DrawColoredTriangles(const std::vector<ColoredVertex>& vertices);
 
 private:
 	void Initialize(int windowSizeX, int windowSizeY);

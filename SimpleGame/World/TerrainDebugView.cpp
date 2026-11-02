@@ -104,9 +104,9 @@ struct SurfacePatch { std::array<SurfaceVertex, 4> vertices; Color color; };
 class TerrainMeshActor final : public Actor
 {
 public:
-    TerrainMeshActor(WorldPosition base, const TerrainGenerator& terrain, int viewport, float range,
+    TerrainMeshActor(WorldPosition base, const TerrainGenerator& terrain, int viewport, float range, std::int64_t meters,
         bool relief, std::vector<SurfacePatch> patches)
-        : Actor(base, 0, {}), terrain_(terrain), viewport_(viewport), range_(range), relief_(relief), patches_(std::move(patches)) {}
+        : Actor(base, 0, {}), terrain_(terrain), viewport_(viewport), range_(range), meters_(meters), relief_(relief), patches_(std::move(patches)) {}
 
     void Render(Renderer& renderer, const FloatingOrigin&, WorldPosition camera, float scale) const override
     {
@@ -114,7 +114,17 @@ public:
         cameraOrigin.Rebase(camera);
         float x, z, cx, cz;
         if (!cameraOrigin.TryToLocal(Position(), x, z) || !cameraOrigin.TryToLocal(camera, cx, cz)) return;
-        const float reference = relief_ ? (std::max)(terrain_.WaterLevel(), terrain_.ElevationAt(camera)) : 0.0f;
+        float reference = 0;
+        if (relief_)
+        {
+            WorldPosition base, right, diagonal, upper;
+            if (!TryMove(camera, -FloorMod(camera.x, meters_), -FloorMod(camera.z, meters_), base)
+                || !TryMove(base, meters_, 0, right) || !TryMove(base, meters_, meters_, diagonal)
+                || !TryMove(base, 0, meters_, upper)) return;
+            const auto h = [&](WorldPosition p) { return (std::max)(terrain_.WaterLevel(), terrain_.ElevationAt(p)); };
+            reference = TerrainQuadHeight(h(base), h(right), h(diagonal), h(upper),
+                static_cast<float>(FloorMod(camera.x, meters_)) / meters_, static_cast<float>(FloorMod(camera.z, meters_)) / meters_);
+        }
         triangles_.clear();
         constexpr int indices[] = { 0, 1, 2, 0, 2, 3 };
         for (const auto& patch : patches_)
@@ -142,6 +152,7 @@ private:
     const TerrainGenerator& terrain_;
     int viewport_;
     float range_;
+    std::int64_t meters_;
     bool relief_;
     std::vector<SurfacePatch> patches_;
     mutable std::vector<ColoredVertex> triangles_;
@@ -178,6 +189,7 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
         std::map<std::pair<std::int64_t, std::int64_t>, float> heights;
         const auto height = [&](int x, int z)
         {
+            if (!relief) return 0.0f;
             const auto key = std::make_pair(x * tileSize, z * tileSize);
             auto found = heights.find(key);
             if (found == heights.end())
@@ -186,6 +198,30 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
                 const float value = TryMove(base, key.first, key.second, p)
                     ? (std::max)(terrain.WaterLevel(), terrain.ElevationAt(p)) : terrain.WaterLevel();
                 found = heights.emplace(key, value).first;
+            }
+            return found->second;
+        };
+        float referenceMin = height(0, 0), referenceMax = referenceMin;
+        for (int z = 0; z <= cacheMeters / tileSize; ++z)
+        for (int x = 0; x <= cacheMeters / tileSize; ++x)
+        {
+            referenceMin = (std::min)(referenceMin, height(x, z));
+            referenceMax = (std::max)(referenceMax, height(x, z));
+        }
+        const float paddedViewport = viewportSize + 2 * pixelsPerMeter
+            * (2 * cacheMeters + referenceMax - referenceMin);
+        std::map<std::pair<int, int>, float> lights;
+        const auto light = [&](int x, int z)
+        {
+            const auto key = std::make_pair(x, z);
+            auto found = lights.find(key);
+            if (found == lights.end())
+            {
+                WorldPosition p;
+                TerrainSurface surface;
+                const bool valid = TryMove(base, x * tileSize, z * tileSize, p) && terrain.TrySurface(p, surface);
+                const float value = valid && !surface.underwater ? TerrainLight(surface.slopeX, surface.slopeZ) : TerrainLight(0, 0);
+                found = lights.emplace(key, value).first;
             }
             return found->second;
         };
@@ -201,26 +237,29 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
                 || !TryMove(base, (dx + 1) * tileSize, (dz + 1) * tileSize, edge)
                 || !TryMove(base, dx * tileSize, dz * tileSize, edge)) continue;
             SurfacePatch patch;
-            patch.color = monochrome ? Color{ 0.65f, 0.65f, 0.65f } : SampleColor(terrain.Sample(p), mode);
             constexpr int xs[] = { 0, 1, 1, 0 }, zs[] = { 0, 0, 1, 1 };
+            ScreenPoint candidate[4];
             for (int i = 0; i < 4; ++i)
             {
                 const int x = dx + xs[i], z = dz + zs[i];
-                patch.vertices[i] = { static_cast<float>(x * tileSize), static_cast<float>(z * tileSize), height(x, z),
-                    TerrainLight((height(x + 1, z) - height(x - 1, z)) / (2 * tileSize),
-                        (height(x, z + 1) - height(x, z - 1)) / (2 * tileSize)) };
+                patch.vertices[i] = { static_cast<float>(x * tileSize), static_cast<float>(z * tileSize), height(x, z), 1 };
+                candidate[i] = ProjectElevated(patch.vertices[i].x, patch.vertices[i].z,
+                    relief ? height(x, z) - referenceMin : 0, pixelsPerMeter);
             }
+            if (!TerrainQuadVisible(candidate, paddedViewport)) continue;
+            patch.color = monochrome ? Color{ 0.65f, 0.65f, 0.65f } : SampleColor(terrain.Sample(p), mode);
+            if (relief) for (int i = 0; i < 4; ++i) patch.vertices[i].light = light(dx + xs[i], dz + zs[i]);
             patches.push_back(patch);
         }
         const auto count = patches.size();
         const float range = 4 * (radius + 1) * static_cast<float>(tileSize) + displacement + 1;
         scene_.Clear();
-        scene_.AddRootActor(std::make_unique<TerrainMeshActor>(base, terrain, viewportSize, range, relief, std::move(patches)));
+        scene_.AddRootActor(std::make_unique<TerrainMeshActor>(base, terrain, viewportSize, range, tileSize, relief, std::move(patches)));
         cachedTerrain_ = &terrain; cachedTile_ = tile; cachedMeters_ = tileSize;
         cachedScale_ = pixelsPerMeter; cachedMode_ = mode; cachedRelief_ = relief;
         cachedMonochrome_ = monochrome; cachedViewport_ = viewportSize;
         std::cout << "Terrain mesh | patches " << count << " | spacing " << tileSize << "m | build ms "
-            << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << '\n';
+            << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << std::endl;
     }
     FloatingOrigin origin;
     origin.Rebase(focus);

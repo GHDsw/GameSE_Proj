@@ -6,6 +6,11 @@
 namespace world
 {
 inline float TerrainHeight(float elevation, float reference) { return elevation - reference; }
+inline float TerrainQuadHeight(float a, float b, float c, float d, float u, float v)
+{
+    return u >= v ? a + u * (b - a) + v * (c - b)
+        : a + v * (d - a) + u * (c - d);
+}
 inline float TerrainLight(float dx, float dz)
 {
     const float diffuse = (0.5f * dx + 0.4f * dz + 0.7681146f) / std::sqrt(dx * dx + dz * dz + 1.0f);

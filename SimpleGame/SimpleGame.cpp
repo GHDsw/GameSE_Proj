@@ -17,6 +17,7 @@ but WITHOUT ANY WARRANTY.
 #include <iostream>
 #include <memory>
 #include <sstream>
+#include <chrono>
 
 #include "Dependencies/glew.h"
 #include "Dependencies/freeglut.h"
@@ -89,6 +90,7 @@ void UpdateDebugTitle()
     title << L"지형 " << ViewName(gViewMode)
         << L" | " << BiomeName(terrain.biome)
         << L" | 높이 " << terrain.elevationMeters << L"m"
+        << (gRelief ? L" | 높이 표시" : L" | 평면 표시")
         << L" | 침식 " << terrain.erosion
         << L" | 능선/계곡 " << terrain.peaksAndValleys
         << L" | 습도 " << terrain.moisture
@@ -121,6 +123,8 @@ void MovePlayer(std::int64_t dx, std::int64_t dz)
 
 void RenderScene()
 {
+    const auto start = std::chrono::steady_clock::now();
+    if (gRenderer) gRenderer->BeginFrame();
     glClearColor(0.015f, 0.019f, 0.035f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (gRenderer && gRenderer->IsInitialized() && gPlayer)
@@ -133,6 +137,8 @@ void RenderScene()
         if (depth) glEnable(GL_DEPTH_TEST);
     }
     glutSwapBuffers();
+    if (gRenderer) std::cout << "Terrain frame | draw calls " << gRenderer->DrawCalls()
+        << " | render ms " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << std::endl;
 }
 
 void KeyInput(unsigned char key, int, int)
@@ -192,10 +198,15 @@ void SpecialKeyInput(int key, int, int)
             if (!gLandmarks[gLandmarkIndex].found) continue;
             gPlayer->SetPosition(gLandmarks[gLandmarkIndex].position);
             gOrigin.Rebase(gPlayer->Position());
-            gPixelsPerMeter = 0.5f;
+            gPixelsPerMeter = gLandmarkIndex == 2 ? 0.125f : gLandmarkIndex >= 3 ? 0.03125f : 0.25f;
             UpdateDebugTitle(); glutPostRedisplay();
             return;
         }
+    }
+    if (key == GLUT_KEY_F7 || key == GLUT_KEY_F8)
+    {
+        gPixelsPerMeter = key == GLUT_KEY_F7 ? 0.0078125f : 4.0f;
+        UpdateDebugTitle(); glutPostRedisplay(); return;
     }
     if (key == GLUT_KEY_PAGE_UP)
         MovePlayer(world::kMacroRegionSize, world::kMacroRegionSize);

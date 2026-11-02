@@ -208,7 +208,7 @@ TerrainSample TerrainGenerator::Sample(WorldPosition position) const
         && sample.elevationMeters < parameters_.riverMaximumHeightMeters
         && std::fabs(drainage) < parameters_.riverContourWidth;
     const float coastalInfluence = Clamp01(1.0f
-        - std::fabs(sample.elevationMeters) / parameters_.coastalInfluenceRangeMeters);
+        - std::fabs(sample.elevationMeters - parameters_.seaLevelMeters) / parameters_.coastalInfluenceRangeMeters);
     const float riverInfluence = version_ < kTerrainGeneratorVersion ? Clamp01(1.0f
         - std::fabs(drainage) / parameters_.riverInfluenceWidth) : 0.0f;
     sample.waterProximity = sample.ocean ? 1.0f

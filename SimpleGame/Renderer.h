@@ -26,6 +26,8 @@ public:
 	void DrawSolidQuad(const world::ScreenPoint (&corners)[4],
 		float r, float g, float b, float a);
     void DrawColoredTriangles(const std::vector<ColoredVertex>& vertices);
+    void BeginFrame() { m_DrawCalls = 0; }
+    unsigned int DrawCalls() const { return m_DrawCalls; }
 
 private:
 	void Initialize(int windowSizeX, int windowSizeY);
@@ -36,6 +38,7 @@ private:
 	void GetGLPosition(float x, float y, float *newX, float *newY);
 
 	bool m_Initialized = false;
+    unsigned int m_DrawCalls = 0;
 	
 	unsigned int m_WindowSizeX = 0;
 	unsigned int m_WindowSizeY = 0;

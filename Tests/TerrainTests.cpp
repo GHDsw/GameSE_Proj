@@ -260,6 +260,25 @@ void TestSurfaceAndRendering()
         "batch upload excludes offscreen quads");
     Check(world::TerrainDepth(20, 30, -10, 1000) > world::TerrainDepth(10, 20, 0, 1000),
         "farther surface on the same screen ray has greater depth");
+    Check(world::TerrainQuadHeight(0, 100, 200, 40, 0.8f, 0.2f) == 100.0f
+        && world::TerrainQuadHeight(0, 100, 200, 40, 0.2f, 0.8f) == 64.0f,
+        "camera follows the same two triangles as the rendered mesh");
+    // A cached patch rejected by the padded view must never enter the actual
+    // view while the camera/reference move within the cache cell bounds.
+    for (float height : { -1600.0f, -100.0f, 0.0f, 800.0f, 1600.0f })
+    for (int x = -40; x <= 40; ++x) for (int z = -40; z <= 40; ++z)
+    {
+        world::ScreenPoint candidate[4], moved[4];
+        constexpr int xs[] = { 0, 1, 1, 0 }, zs[] = { 0, 0, 1, 1 };
+        for (int i = 0; i < 4; ++i)
+        {
+            candidate[i] = world::ProjectElevated((x + xs[i]) * 64.0f, (z + zs[i]) * 64.0f, height, 0.5f);
+            moved[i] = world::ProjectElevated((x + xs[i]) * 64.0f - 127, (z + zs[i]) * 64.0f - 127,
+                height - 80, 0.5f);
+        }
+        Check(!world::TerrainQuadVisible(moved, 800) || world::TerrainQuadVisible(candidate, 800 + 256 + 80),
+            "cache padding retains elevated quads for the full camera cell");
+    }
     const auto landmarks = world::SurveyTerrain(terrain);
     const auto repeated = world::SurveyTerrain(terrain);
     for (std::size_t i = 0; i < landmarks.size(); ++i)

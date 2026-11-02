@@ -29,6 +29,7 @@ void Renderer::DrawSolidQuad(const world::ScreenPoint (&corners)[4],
     glEnableVertexAttribArray(position);
     glVertexAttribPointer(position, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
     glDrawArrays(GL_TRIANGLES, 0, 6);
+    ++m_DrawCalls;
     glDisableVertexAttribArray(position);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
@@ -48,6 +49,7 @@ void Renderer::DrawColoredTriangles(const std::vector<ColoredVertex>& vertices)
     glVertexAttribPointer(position, 3, GL_FLOAT, GL_FALSE, sizeof(ColoredVertex), nullptr);
     glVertexAttribPointer(color, 3, GL_FLOAT, GL_FALSE, sizeof(ColoredVertex), reinterpret_cast<void*>(3 * sizeof(float)));
     glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
+    ++m_DrawCalls;
     glDisableVertexAttribArray(position); glDisableVertexAttribArray(color);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUniform1i(glGetUniformLocation(m_SolidRectShader, "u_VertexColor"), 0);

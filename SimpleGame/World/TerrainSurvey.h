@@ -1,5 +1,7 @@
 #pragma once
 #include <array>
+#include <algorithm>
+#include <initializer_list>
 #include <cmath>
 #include <limits>
 #include "Terrain.h"
@@ -23,9 +25,17 @@ inline std::array<TerrainLandmark, 5> SurveyTerrain(const TerrainGenerator& terr
         const WorldPosition p = { x * 16384LL + 233, z * 16384LL + 547 };
         const auto fields = terrain.SampleShapeFields(p);
         const float height = terrain.ElevationAt(p) - terrain.WaterLevel();
+        float valleyRise = 0;
+        if (height > 5 && fields.peaksAndValleys < -0.1f)
+            for (const auto direction : { WorldPosition{ -1024, 0 }, WorldPosition{ 1024, 0 },
+                WorldPosition{ 0, -1024 }, WorldPosition{ 0, 1024 } })
+            {
+                const WorldPosition neighbour = { p.x + direction.x, p.z + direction.z };
+                valleyRise = (std::max)(valleyRise, terrain.ElevationAt(neighbour) - terrain.WaterLevel() - height);
+            }
         const bool eligible[] = { height > 5 && fields.erosion > 0.7f, height > 180,
-            height > 5 && fields.peaksAndValleys < -0.25f, std::fabs(height) < 30, height < -40 };
-        const float scores[] = { fields.erosion, height, -fields.peaksAndValleys, -std::fabs(height), -height };
+            height > 5 && fields.peaksAndValleys < -0.1f && valleyRise > 40, std::fabs(height) < 30, height < -40 };
+        const float scores[] = { fields.erosion, height, valleyRise, -std::fabs(height), -height };
         for (std::size_t i = 0; i < result.size(); ++i)
             if (eligible[i] && scores[i] > result[i].score) result[i] = { p, true, scores[i] };
     }

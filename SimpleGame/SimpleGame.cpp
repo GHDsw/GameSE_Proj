@@ -55,6 +55,7 @@ world::TransportDebugView gTransportView;
 world::CityDebugView gCityView;
 world::CityPrototypeView gCityPrototype;
 world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
+bool gTerrainRelief = true;
 float gPixelsPerMeter = 4.0f;
 
 struct Phase4Verification
@@ -332,7 +333,8 @@ void UpdateDebugTitle()
         << L" | 원점 " << anchor.x << L"," << anchor.z
         << L" | 시드 " << world::kWorldSeed
         << L" | 생성기 " << world::kGeneratorVersion
-        << L" | 배율 " << gPixelsPerMeter;
+        << L" | 배율 " << gPixelsPerMeter
+        << (gTerrainRelief ? L" | 지형 높이 켜짐 (H)" : L" | 지형 높이 꺼짐 (H)");
 
     if (gWindow)
         SetWindowTextW(gWindow, title.str().c_str());
@@ -498,13 +500,13 @@ void RenderScene()
     {
         const Clock::time_point terrainStart = Clock::now();
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
-            gPixelsPerMeter, kWindowSize, gViewMode, &gCities);
+            gPixelsPerMeter, kWindowSize, gViewMode, &gCities, gTerrainRelief && !gVerification.enabled);
         diagnostics.terrainMilliseconds = ElapsedMilliseconds(terrainStart,
             Clock::now());
         diagnostics.terrainDrawCalls = gRenderer->FrameDrawCallCount();
 
         const Clock::time_point transportStart = Clock::now();
-        gTransportView.Render(*gRenderer, gPlayer->Position(),
+        if (!gTerrainRelief || gVerification.enabled) gTransportView.Render(*gRenderer, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize);
         diagnostics.transportMilliseconds = ElapsedMilliseconds(
             transportStart, Clock::now());
@@ -513,7 +515,7 @@ void RenderScene()
             - diagnostics.terrainDrawCalls;
 
         const Clock::time_point cityStart = Clock::now();
-        gCityView.Render(*gRenderer, gPlayer->Position(),
+        if (!gTerrainRelief || gVerification.enabled) gCityView.Render(*gRenderer, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize);
         diagnostics.cityMilliseconds = ElapsedMilliseconds(cityStart,
             Clock::now());
@@ -521,7 +523,8 @@ void RenderScene()
         diagnostics.cityDrawCalls = afterCity - afterTransport;
 
         const Clock::time_point actorStart = Clock::now();
-        gCityPrototype.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter, kWindowSize);
+        if (!gTerrainRelief || gVerification.enabled)
+            gCityPrototype.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter, kWindowSize);
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
         diagnostics.actorMilliseconds = ElapsedMilliseconds(actorStart,
             Clock::now());
@@ -548,7 +551,9 @@ void KeyInput(unsigned char key, int, int)
     if (!gPlayer)
         return;
 
-    if (key == 'c' || key == 'C')
+    if (key == 'h' || key == 'H')
+        gTerrainRelief = !gTerrainRelief;
+    else if (key == 'c' || key == 'C')
         gCityPrototype.Request(gTerrain, gCities, gTransport);
     else if (key == '+' || key == '=')
         gPixelsPerMeter = (std::min)(4.0f, gPixelsPerMeter * 2.0f);

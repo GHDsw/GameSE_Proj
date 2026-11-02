@@ -7,6 +7,9 @@
 #include <cstdint>
 
 #include "ViewProjection.h"
+#include "TerrainRelief.h"
+#include <array>
+#include <map>
 
 namespace world
 {
@@ -124,10 +127,100 @@ void DrawMacroBoundary(Renderer& renderer, WorldPosition focus,
 }
 }
 
+class TerrainPatchActor final : public Actor
+{
+public:
+    TerrainPatchActor(WorldPosition position, float meters, std::array<float, 4> heights,
+        ActorColor color, const float* reference)
+        : Actor(position, meters, color), heights_(heights), reference_(reference) {}
+    void Render(Renderer& renderer, const FloatingOrigin& origin, WorldPosition camera,
+        float scale, int viewport) const override
+    {
+        float x, z, cx, cz;
+        if (!origin.TryToLocal(Position(), x, z) || !origin.TryToLocal(camera, cx, cz)) return;
+        const float xs[] = { x - cx, x - cx + Size(), x - cx + Size(), x - cx };
+        const float zs[] = { z - cz, z - cz, z - cz + Size(), z - cz + Size() };
+        ScreenPoint corners[4];
+        for (int i = 0; i < 4; ++i)
+            corners[i] = ProjectElevated(xs[i], zs[i], TerrainReliefHeight(heights_[i], *reference_), scale);
+        if (!IntersectsViewport(corners, viewport, viewport)) return;
+        const auto color = Color();
+        renderer.DrawSolidQuad(corners, color.red, color.green, color.blue, color.alpha);
+    }
+private:
+    std::array<float, 4> heights_;
+    const float* reference_;
+};
+
+void TerrainDebugView::RenderRelief(Renderer& renderer, const TerrainGenerator& terrain, WorldPosition focus,
+    float pixelsPerMeter, int viewportSize, TerrainViewMode mode, const CityGenerator* cities) const
+{
+    std::int64_t meters = 128;
+    while (meters > 32 && meters * pixelsPerMeter > 64.0f) meters /= 2;
+    while (meters < 16384 && meters * pixelsPerMeter < 20.0f) meters *= 2;
+    if (mode == TerrainViewMode::CityScore) meters = (std::max)(meters, std::int64_t{ 2048 });
+    const auto tile = GridAt(focus, meters);
+    const int radius = (std::min)(60, static_cast<int>(viewportSize * 0.8f / (meters * pixelsPerMeter))
+        + 3 + static_cast<int>(std::ceil(kTerrainReliefLimit / meters)));
+    std::map<std::pair<std::int64_t, std::int64_t>, TerrainSample> samples;
+    const auto sample = [&](WorldPosition position)
+    {
+        const auto key = std::make_pair(position.x, position.z);
+        auto found = samples.find(key);
+        if (found == samples.end()) found = samples.emplace(key, terrain.Sample(position)).first;
+        return found->second;
+    };
+    const auto height = [&](WorldPosition position)
+    { const auto value = sample(position); return value.ocean ? 0.0f : value.elevationMeters; };
+    WorldPosition base, right, upper, diagonal;
+    if (!TryMove(focus, -FloorMod(focus.x, meters), -FloorMod(focus.z, meters), base)
+        || !TryMove(base, meters, 0, right) || !TryMove(base, 0, meters, upper)
+        || !TryMove(base, meters, meters, diagonal)) return;
+    const float u = static_cast<float>(FloorMod(focus.x, meters)) / meters;
+    const float v = static_cast<float>(FloorMod(focus.z, meters)) / meters;
+    const float h0 = height(base), h1 = height(right), h2 = height(diagonal), h3 = height(upper);
+    // Same diagonal as DrawSolidQuad (0,1,2 / 0,2,3).
+    reliefReference_ = u >= v ? h0 + u * (h1 - h0) + v * (h2 - h1)
+        : h0 + v * (h3 - h0) + u * (h2 - h3);
+    if (reliefTerrain_ != &terrain || reliefTile_.x != tile.x || reliefTile_.z != tile.z
+        || reliefTileMeters_ != meters || reliefRadius_ != radius || reliefMode_ != mode)
+    {
+        reliefScene_.Clear();
+        for (int depth = 2 * radius; depth >= -2 * radius; --depth)
+            for (int dx = -radius; dx <= radius; ++dx)
+            {
+                const int dz = depth - dx;
+                if (dz < -radius || dz > radius) continue;
+                WorldPosition p, a, b, c, center;
+                if (!TryMove(base, dx * meters, dz * meters, p) || !TryMove(p, meters, 0, a)
+                    || !TryMove(p, meters, meters, b) || !TryMove(p, 0, meters, c)
+                    || !TryMove(p, meters / 2, meters / 2, center)) continue;
+                const std::array<float, 4> heights = { height(p), height(a), height(b), height(c) };
+                Color color = SampleColor(sample(center), mode);
+                if (mode == TerrainViewMode::CityScore && cities)
+                {
+                    const auto site = cities->EvaluateSite(center);
+                    color = site.viable ? Color{ 0.62f * (1.0f - site.total), 0.10f + 0.75f * site.total, 0.12f }
+                        : Color{ 0.08f, 0.09f, 0.12f };
+                }
+                const float light = TerrainSlopeLight((heights[1] + heights[2] - heights[0] - heights[3]) / (2 * meters),
+                    (heights[2] + heights[3] - heights[0] - heights[1]) / (2 * meters));
+                reliefScene_.AddRootActor(std::make_unique<TerrainPatchActor>(p, static_cast<float>(meters), heights,
+                    ActorColor{ color.r * light, color.g * light, color.b * light, 1.0f }, &reliefReference_));
+            }
+        reliefTerrain_ = &terrain; reliefTile_ = tile; reliefTileMeters_ = meters;
+        reliefRadius_ = radius; reliefMode_ = mode;
+    }
+    FloatingOrigin origin;
+    origin.Rebase(focus);
+    reliefScene_.Render(renderer, origin, focus, pixelsPerMeter, viewportSize);
+}
+
 void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrain,
     WorldPosition focus, float pixelsPerMeter, int viewportSize,
-    TerrainViewMode mode, const CityGenerator* cities) const
+    TerrainViewMode mode, const CityGenerator* cities, bool relief) const
 {
+    if (relief) { RenderRelief(renderer, terrain, focus, pixelsPerMeter, viewportSize, mode, cities); return; }
     std::int64_t tileSize = 128;
     while (tileSize > 32 && tileSize * pixelsPerMeter > 64.0f)
         tileSize /= 2;

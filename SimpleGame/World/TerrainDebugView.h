@@ -2,6 +2,7 @@
 
 #include "Terrain.h"
 #include "../Renderer.h"
+#include "../Scene/SceneGraph.h"
 
 namespace world
 {
@@ -24,6 +25,16 @@ class TerrainDebugView
 public:
     void Render(Renderer& renderer, const TerrainGenerator& terrain,
         WorldPosition focus, float pixelsPerMeter, int viewportSize,
-        TerrainViewMode mode, const CityGenerator* cities = nullptr) const;
+        TerrainViewMode mode, const CityGenerator* cities = nullptr, bool relief = false) const;
+private:
+    void RenderRelief(Renderer& renderer, const TerrainGenerator& terrain, WorldPosition focus,
+        float pixelsPerMeter, int viewportSize, TerrainViewMode mode, const CityGenerator* cities) const;
+    mutable SceneGraph reliefScene_;
+    mutable const TerrainGenerator* reliefTerrain_ = nullptr;
+    mutable GridCoordinate reliefTile_{};
+    mutable std::int64_t reliefTileMeters_ = 0;
+    mutable int reliefRadius_ = 0;
+    mutable TerrainViewMode reliefMode_ = TerrainViewMode::Biome;
+    mutable float reliefReference_ = 0.0f;
 };
 }

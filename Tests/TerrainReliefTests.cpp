@@ -1,0 +1,31 @@
+#include <cmath>
+#include <iostream>
+#include "../SimpleGame/World/TerrainRelief.h"
+#include "../SimpleGame/World/ViewProjection.h"
+
+int main()
+{
+    int failures = 0;
+    const auto check = [&](bool condition, const char* message)
+    { if (!condition) { ++failures; std::cerr << message << '\n'; } };
+    check(world::TerrainReliefHeight(400.0f, 400.0f) == 0.0f, "camera-relative zero");
+    check(std::fabs(world::TerrainReliefHeight(401.0f, 400.0f) - 1.0f) < 0.001f, "nearby height retains meter scale");
+    float previous = -world::kTerrainReliefLimit;
+    for (int height = -5000; height <= 5000; ++height)
+    {
+        const float result = world::TerrainReliefHeight(static_cast<float>(height), 0.0f);
+        check(std::isfinite(result) && std::fabs(result) <= world::kTerrainReliefLimit, "bounded finite displacement");
+        check(result >= previous, "height order is preserved"); previous = result;
+    }
+    check(world::TerrainReliefHeight(500.0f, 400.0f) == world::TerrainReliefHeight(100.0f, 0.0f), "height reference invariance");
+    for (int x = -10; x <= 10; ++x) for (int z = -10; z <= 10; ++z)
+    {
+        const float light = world::TerrainSlopeLight(static_cast<float>(x), static_cast<float>(z));
+        check(std::isfinite(light) && light >= 0.45f && light <= 1.00001f, "slope light stays in range");
+    }
+    const auto flat = world::ProjectGround(10.0f, 20.0f, 2.0f);
+    const auto raised = world::ProjectElevated(10.0f, 20.0f, 30.0f, 2.0f);
+    check(flat.x == raised.x && raised.y - flat.y == 60.0f, "height projects vertically at zoom scale");
+    if (!failures) std::cout << "Terrain relief math tests passed.\n";
+    return failures ? 1 : 0;
+}

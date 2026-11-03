@@ -156,9 +156,9 @@ void TestSamples()
     for (std::size_t i = 0; i < sizeof(positions) / sizeof(positions[0]); ++i)
     {
         const world::TerrainSample sample = generator.Sample(positions[i]);
-        const auto shape = generator.SampleShapeFields(positions[i]);
-        Check(sample.elevationMeters == world::EvaluateTerrainHeight(shape),
-            "authoritative height comes from the exposed shape controls");
+        const auto shape = generator.SampleShapeFields(world::TerrainCellCenter(positions[i]));
+        Check(sample.elevationMeters == world::TerraceTerrainHeight(world::EvaluateTerrainHeight(shape), generator.WaterLevel()),
+            "authoritative height uses the fixed cell's terraced shape controls");
         Check(sample.elevationMeters == generator.ElevationAt(positions[i])
             && std::fabs(sample.elevationMeters) < generator.ElevationMagnitudeBound(),
             "lightweight elevation query matches the full sample and visibility envelope");
@@ -290,6 +290,43 @@ void TestSurfaceAndRendering()
             << " | elevation " << terrain.ElevationAt(landmarks[i].position) << '\n';
     }
 }
+
+void TestTerraces()
+{
+    const world::TerrainGenerator stepped;
+    const world::TerrainGenerator smooth(world::kWorldSeed, world::kShapedTerrainVersion);
+    Check(world::TerraceTerrainHeight(23.99f, 0) == 0 && world::TerraceTerrainHeight(24, 0) == 24
+        && world::TerraceTerrainHeight(-0.01f, 0) == -24,
+        "terrace thresholds floor correctly above and below sea level");
+    const auto landmark = world::SurveyTerrain(stepped)[1];
+    const auto base = world::TerrainCellCenter(landmark.position);
+    int walls = 0;
+    for (int z = -16; z <= 16; ++z) for (int x = -16; x <= 16; ++x)
+    {
+        const world::WorldPosition p = { base.x + x * world::kTerrainCellMeters, base.z + z * world::kTerrainCellMeters };
+        const float height = stepped.ElevationAt(p);
+        Check(height == world::TerraceTerrainHeight(smooth.ElevationAt(p), stepped.WaterLevel()),
+            "version 4 retains version 3 source shape before terracing");
+        Check(stepped.ElevationAt({ p.x - 15, p.z - 15 }) == height
+            && stepped.ElevationAt({ p.x + 15, p.z + 15 }) == height,
+            "every point inside a world cell shares one flat top");
+        const float neighbour = stepped.ElevationAt({ p.x + world::kTerrainCellMeters, p.z });
+        Check(std::fmod(std::fabs(neighbour - height), world::kTerrainStepMeters) == 0,
+            "neighbour height differences are whole terrace steps");
+        if (neighbour != height)
+        {
+            ++walls;
+            const auto wall = world::TerrainStepWall(32, 0, 32, 32, height, neighbour);
+            Check(wall[0].x == wall[3].x && wall[0].z == wall[3].z && wall[1].x == wall[2].x
+                && wall[1].z == wall[2].z && wall[2].height - wall[0].height == std::fabs(height - neighbour),
+                "shared boundary wall is vertical and spans the full height difference");
+        }
+    }
+    Check(walls > 0, "actual mountain terrain contains vertical terrace boundaries");
+    Check(world::TerrainCellCenter({ -1, -1 }).x == -16 && world::TerrainCellCenter({ 0, 0 }).x == 16,
+        "fixed terrain cells join correctly across negative coordinates");
+    std::cout << "Terrace test wall edges: " << walls << '\n';
+}
 }
 
 int main()
@@ -298,6 +335,7 @@ int main()
     TestSamples();
     TestShapeRules();
     TestSurfaceAndRendering();
+    TestTerraces();
     if (failures == 0)
         std::cout << "Terrain tests passed.\n";
     return failures == 0 ? 0 : 1;

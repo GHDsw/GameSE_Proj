@@ -57,6 +57,11 @@ float HashValue(std::uint64_t seed)
 }
 }
 
+float TerraceTerrainHeight(float height, float seaLevel)
+{
+    return seaLevel + std::floor((height - seaLevel) / kTerrainStepMeters) * kTerrainStepMeters;
+}
+
 float EvaluateTerrainHeight(const TerrainShapeFields& fields, const TerrainParameters& parameters)
 {
     // Sea floor, shelf, shore, lowland, then inland uplift. All transitions
@@ -93,7 +98,7 @@ float TerrainGenerator::Noise(WorldPosition position, std::int64_t scaleX,
     {
         const GridCoordinate coordinate = { gridX + dx, gridZ + dz };
         return HashValue(StableId(worldSeed_, category,
-            coordinate, domain, version_));
+            coordinate, domain, version_ == kTerracedTerrainVersion ? kShapedTerrainVersion : version_));
     };
 
     const float south = Lerp(corner(0, 0), corner(1, 0), fractionX);
@@ -123,7 +128,9 @@ TerrainShapeFields TerrainGenerator::SampleShapeFields(WorldPosition position) c
 
 float TerrainGenerator::ElevationAt(WorldPosition position) const
 {
-    if (version_ >= kTerrainGeneratorVersion)
+    if (Terraced())
+        return TerraceTerrainHeight(EvaluateTerrainHeight(SampleShapeFields(TerrainCellCenter(position)), parameters_), WaterLevel());
+    if (version_ >= kShapedTerrainVersion)
         return EvaluateTerrainHeight(SampleShapeFields(position), parameters_);
     return Sample(position).elevationMeters;
 }
@@ -135,7 +142,7 @@ float TerrainGenerator::ElevationMagnitudeBound() const
     return std::fabs(parameters_.seaLevelMeters) + std::fabs(parameters_.landHeightOffsetMeters)
         + std::fabs(parameters_.continentalHeightMeters) * (std::max)(1.0f, continental)
         + 1.15f * std::fabs(parameters_.ridgeHeightMeters)
-        + std::fabs(parameters_.largeReliefMeters) + std::fabs(parameters_.smallReliefMeters) + 1.0f;
+        + std::fabs(parameters_.largeReliefMeters) + std::fabs(parameters_.smallReliefMeters) + kTerrainStepMeters + 1.0f;
 }
 
 bool TerrainGenerator::TrySurface(WorldPosition position, TerrainSurface& output) const
@@ -149,6 +156,9 @@ bool TerrainGenerator::TrySurface(WorldPosition position, TerrainSurface& output
     surface.slopeX = (ElevationAt(right) - ElevationAt(left)) / (2 * probe);
     surface.slopeZ = (ElevationAt(front) - ElevationAt(back)) / (2 * probe);
     surface.underwater = surface.elevationMeters <= WaterLevel();
+    if (Terraced()) surface.cliffNearby = ElevationAt(left) != surface.elevationMeters
+        || ElevationAt(right) != surface.elevationMeters || ElevationAt(back) != surface.elevationMeters
+        || ElevationAt(front) != surface.elevationMeters;
     if (!std::isfinite(surface.elevationMeters) || !std::isfinite(surface.slopeX) || !std::isfinite(surface.slopeZ)) return false;
     output = surface;
     return true;
@@ -177,7 +187,7 @@ float TerrainGenerator::Elevation(WorldPosition position, float continentalness,
 TerrainSample TerrainGenerator::Sample(WorldPosition position) const
 {
     TerrainSample sample;
-    if (version_ < kTerrainGeneratorVersion)
+    if (version_ < kShapedTerrainVersion)
         sample.continentalness = parameters_.continentalPrimaryWeight
         * Noise(position, kContinentalScale,
         kContinentalScale, SeedCategory::Terrain, 1)
@@ -187,13 +197,13 @@ TerrainSample TerrainGenerator::Sample(WorldPosition position) const
             * Noise(position, 16384, 16384, SeedCategory::Terrain, 3);
 
     float ridge = 0.0f;
-    if (version_ >= kTerrainGeneratorVersion)
+    if (version_ >= kShapedTerrainVersion)
     {
         const auto fields = SampleShapeFields(position);
         sample.continentalness = fields.continentalness;
         sample.erosion = fields.erosion;
         sample.peaksAndValleys = fields.peaksAndValleys;
-        sample.elevationMeters = EvaluateTerrainHeight(fields, parameters_);
+        sample.elevationMeters = Terraced() ? ElevationAt(position) : EvaluateTerrainHeight(fields, parameters_);
         ridge = (1.0f - sample.erosion) * Clamp01(sample.peaksAndValleys)
             * Smooth(Clamp01((sample.continentalness + 0.18f) / 0.50f));
     }
@@ -204,12 +214,12 @@ TerrainSample TerrainGenerator::Sample(WorldPosition position) const
     // Downhill flow and a river graph belong to a later hydrology refinement.
     const float drainage = Noise(position, 16384, 16384, SeedCategory::Hydrology, 8)
         + 0.3f * Noise(position, 4096, 4096, SeedCategory::Hydrology, 9);
-    sample.river = version_ < kTerrainGeneratorVersion && !sample.ocean
+    sample.river = version_ < kShapedTerrainVersion && !sample.ocean
         && sample.elevationMeters < parameters_.riverMaximumHeightMeters
         && std::fabs(drainage) < parameters_.riverContourWidth;
     const float coastalInfluence = Clamp01(1.0f
         - std::fabs(sample.elevationMeters - parameters_.seaLevelMeters) / parameters_.coastalInfluenceRangeMeters);
-    const float riverInfluence = version_ < kTerrainGeneratorVersion ? Clamp01(1.0f
+    const float riverInfluence = version_ < kShapedTerrainVersion ? Clamp01(1.0f
         - std::fabs(drainage) / parameters_.riverInfluenceWidth) : 0.0f;
     sample.waterProximity = sample.ocean ? 1.0f
         : (std::max)(coastalInfluence, riverInfluence);

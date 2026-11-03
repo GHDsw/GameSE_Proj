@@ -115,7 +115,9 @@ public:
         float x, z, cx, cz;
         if (!cameraOrigin.TryToLocal(Position(), x, z) || !cameraOrigin.TryToLocal(camera, cx, cz)) return;
         float reference = 0;
-        if (relief_)
+        if (relief_ && terrain_.Terraced())
+            reference = (std::max)(terrain_.WaterLevel(), terrain_.ElevationAt(camera));
+        else if (relief_)
         {
             WorldPosition base, right, diagonal, upper;
             if (!TryMove(camera, -FloorMod(camera.x, meters_), -FloorMod(camera.z, meters_), base)
@@ -169,6 +171,15 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
         tileSize /= 2;
     while (tileSize < 16384 && tileSize * pixelsPerMeter < 20.0f)
         tileSize *= 2;
+    const bool stepped = relief && terrain.Terraced();
+    if (stepped)
+    {
+        tileSize = kTerrainCellMeters;
+        // Fine terraces have fixed world-space boundaries. At map scales only,
+        // aggregate cells to keep the overview bounded; world data stays exact.
+        if (pixelsPerMeter < 0.125f)
+            while (tileSize < 16384 && tileSize * pixelsPerMeter < 20.0f) tileSize *= 2;
+    }
 
     // Reuse a padded mesh while moving inside one cache cell. The height
     // envelope covers every surface that can project into the viewport.
@@ -195,7 +206,8 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
             if (found == heights.end())
             {
                 WorldPosition p;
-                const float value = TryMove(base, key.first, key.second, p)
+                const auto offset = stepped ? tileSize / 2 : 0;
+                const float value = TryMove(base, key.first + offset, key.second + offset, p)
                     ? (std::max)(terrain.WaterLevel(), terrain.ElevationAt(p)) : terrain.WaterLevel();
                 found = heights.emplace(key, value).first;
             }
@@ -207,6 +219,12 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
         {
             referenceMin = (std::min)(referenceMin, height(x, z));
             referenceMax = (std::max)(referenceMax, height(x, z));
+        }
+        if (stepped && tileSize > kTerrainCellMeters)
+        {
+            // A coarse cell's center does not bound every fine terrace below it.
+            referenceMin = -terrain.ElevationMagnitudeBound();
+            referenceMax = terrain.ElevationMagnitudeBound();
         }
         const float paddedViewport = viewportSize + 2 * pixelsPerMeter
             * (2 * cacheMeters + referenceMax - referenceMin);
@@ -226,6 +244,21 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
             return found->second;
         };
         std::vector<SurfacePatch> patches;
+        const auto appendWall = [&](float x0, float z0, float x1, float z1, float a, float b, float light)
+        {
+            if (a == b) return;
+            SurfacePatch wall;
+            const auto vertices = TerrainStepWall(x0, z0, x1, z1, a, b);
+            ScreenPoint candidate[4];
+            for (int i = 0; i < 4; ++i)
+            {
+                wall.vertices[i] = { vertices[i].x, vertices[i].z, vertices[i].height, light };
+                candidate[i] = ProjectElevated(vertices[i].x, vertices[i].z, vertices[i].height - referenceMin, pixelsPerMeter);
+            }
+            if (!TerrainQuadVisible(candidate, paddedViewport)) return;
+            wall.color = monochrome ? Color{ 0.65f, 0.65f, 0.65f } : Color{ 0.40f, 0.32f, 0.26f };
+            patches.push_back(wall);
+        };
         for (int depth = -2 * radius; depth <= 2 * radius; ++depth)
         for (int dx = (std::max)(-radius, depth / 2 - horizontal);
             dx <= (std::min)(radius, depth / 2 + horizontal); ++dx)
@@ -237,18 +270,29 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
                 || !TryMove(base, (dx + 1) * tileSize, (dz + 1) * tileSize, edge)
                 || !TryMove(base, dx * tileSize, dz * tileSize, edge)) continue;
             SurfacePatch patch;
+            const float terraceHeight = height(dx, dz);
+            if (stepped)
+            {
+                const float x = static_cast<float>(dx * tileSize), z = static_cast<float>(dz * tileSize);
+                const float size = static_cast<float>(tileSize);
+                // Own only the +X/+Z boundary: each shared edge emits one wall.
+                // Cull walls independently, even when their upper face is offscreen.
+                appendWall(x + size, z, x + size, z + size, terraceHeight, height(dx + 1, dz), 0.62f);
+                appendWall(x, z + size, x + size, z + size, terraceHeight, height(dx, dz + 1), 0.43f);
+            }
             constexpr int xs[] = { 0, 1, 1, 0 }, zs[] = { 0, 0, 1, 1 };
             ScreenPoint candidate[4];
             for (int i = 0; i < 4; ++i)
             {
                 const int x = dx + xs[i], z = dz + zs[i];
-                patch.vertices[i] = { static_cast<float>(x * tileSize), static_cast<float>(z * tileSize), height(x, z), 1 };
+                const float vertexHeight = stepped ? terraceHeight : height(x, z);
+                patch.vertices[i] = { static_cast<float>(x * tileSize), static_cast<float>(z * tileSize), vertexHeight, TerrainLight(0, 0) };
                 candidate[i] = ProjectElevated(patch.vertices[i].x, patch.vertices[i].z,
-                    relief ? height(x, z) - referenceMin : 0, pixelsPerMeter);
+                    relief ? vertexHeight - referenceMin : 0, pixelsPerMeter);
             }
             if (!TerrainQuadVisible(candidate, paddedViewport)) continue;
             patch.color = monochrome ? Color{ 0.65f, 0.65f, 0.65f } : SampleColor(terrain.Sample(p), mode);
-            if (relief) for (int i = 0; i < 4; ++i) patch.vertices[i].light = light(dx + xs[i], dz + zs[i]);
+            if (relief && !stepped) for (int i = 0; i < 4; ++i) patch.vertices[i].light = light(dx + xs[i], dz + zs[i]);
             patches.push_back(patch);
         }
         const auto count = patches.size();

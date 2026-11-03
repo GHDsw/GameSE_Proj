@@ -1,10 +1,18 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include "ViewProjection.h"
 
 namespace world
 {
+struct TerrainWallVertex { float x, z, height; };
+inline std::array<TerrainWallVertex, 4> TerrainStepWall(float x0, float z0, float x1, float z1,
+    float heightA, float heightB)
+{
+    const float bottom = (std::min)(heightA, heightB), top = (std::max)(heightA, heightB);
+    return { TerrainWallVertex{ x0, z0, bottom }, { x1, z1, bottom }, { x1, z1, top }, { x0, z0, top } };
+}
 inline float TerrainHeight(float elevation, float reference) { return elevation - reference; }
 inline float TerrainQuadHeight(float a, float b, float c, float d, float u, float v)
 {

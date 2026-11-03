@@ -38,7 +38,22 @@ struct TerrainShapeFields
     float smallDetail = 0.0f;
 };
 
-constexpr std::uint32_t kTerrainGeneratorVersion = 3;
+constexpr std::uint32_t kShapedTerrainVersion = 3;
+constexpr std::uint32_t kTerracedTerrainVersion = 4;
+constexpr std::uint32_t kTerrainGeneratorVersion = kTerracedTerrainVersion;
+constexpr std::int64_t kTerrainCellMeters = 32;
+constexpr float kTerrainStepMeters = 24.0f;
+
+inline WorldPosition TerrainCellCenter(WorldPosition position)
+{
+    WorldPosition center = position;
+    // Power-of-two cells partition the entire int64 domain, including its ends.
+    TryMove(position, kTerrainCellMeters / 2 - FloorMod(position.x, kTerrainCellMeters),
+        kTerrainCellMeters / 2 - FloorMod(position.z, kTerrainCellMeters), center);
+    return center;
+}
+
+float TerraceTerrainHeight(float height, float seaLevel);
 
 struct TerrainSample
 {
@@ -106,6 +121,7 @@ struct TerrainSurface
     float elevationMeters = 0.0f;
     float slopeX = 0.0f, slopeZ = 0.0f;
     bool underwater = false;
+    bool cliffNearby = false; // A height step within the 16m probe radius.
 };
 
 constexpr int kTerrainIntervals = 16;
@@ -138,6 +154,7 @@ public:
     TerrainShapeFields SampleShapeFields(WorldPosition position) const;
     float ElevationAt(WorldPosition position) const;
     float WaterLevel() const { return parameters_.seaLevelMeters; }
+    bool Terraced() const { return version_ >= kTerracedTerrainVersion; }
     float ElevationMagnitudeBound() const;
     bool TrySurface(WorldPosition position, TerrainSurface& output) const;
     bool TryGenerateMacroRegion(GridCoordinate coordinate, TerrainBlock& output) const;

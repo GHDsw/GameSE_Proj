@@ -466,6 +466,8 @@ void TestRepresentative()
     Check(issues.empty(), "actual representative passes footprint and road audits");
     for (const auto& issue : issues) std::cerr << issue << '\n';
     const auto diagnostics = world::AnalyzeCity(layout);
+    for (const auto& observation : diagnostics.observations)
+        std::cerr << "City observation " << static_cast<int>(observation.kind) << ": " << observation.message << '\n';
     Check(diagnostics.observations.empty(), "default representative has no unresolved facility/land observations");
     Check(!layout.buildings.empty() && !layout.publicSpaces.empty()
         && diagnostics.reachableRoadNodes == diagnostics.roadNodes

@@ -31,6 +31,8 @@ but WITHOUT ANY WARRANTY.
 #include "World/PlayerMovement.h"
 #include "World/WorldSeed.h"
 #include "World/TerrainDebugView.h"
+#include "World/TerrainReliefView.h"
+#include "World/TerrainSurvey.h"
 #include "World/TransportDebugView.h"
 
 namespace
@@ -51,13 +53,18 @@ world::TerrainGenerator gTerrain;
 world::CityGenerator gCities(gTerrain);
 world::TransportGenerator gTransport(gTerrain, gCities);
 world::TerrainDebugView gTerrainView;
+world::TerrainReliefView gTerrainReliefView;
+bool gTerrainRelief = true, gTerrainMonochrome = false;
+float gTerrainVelocityX = 0, gTerrainVelocityZ = 0;
+std::array<world::TerrainLandmark, 5> gTerrainLandmarks;
+int gTerrainLandmark = -1;
 world::TransportDebugView gTransportView;
 world::CityDebugView gCityView;
 world::CityPrototypeView gCityPrototype;
 world::TerrainViewMode gViewMode = world::TerrainViewMode::Biome;
 constexpr float kMinimumPixelsPerMeter = 0.0078125f;
 constexpr float kMaximumPixelsPerMeter = 16.0f;
-float gPixelsPerMeter = 4.0f;
+float gPixelsPerMeter = 0.03125f;
 
 struct Phase4Verification
 {
@@ -271,6 +278,10 @@ const wchar_t* ViewName(world::TerrainViewMode mode)
     case world::TerrainViewMode::Hazard: return L"위험도";
     case world::TerrainViewMode::HumanEnvironment: return L"인간 환경";
     case world::TerrainViewMode::CityScore: return L"도시 입지";
+    case world::TerrainViewMode::Continentalness: return L"대륙성";
+    case world::TerrainViewMode::Erosion: return L"침식 성향";
+    case world::TerrainViewMode::PeaksAndValleys: return L"능선과 계곡";
+    case world::TerrainViewMode::MountainZone: return L"산악 지대";
     }
     return L"알 수 없음";
 }
@@ -357,9 +368,12 @@ void UpdateDebugTitle()
         title << L"지형 " << ViewName(gViewMode)
             << L" | " << BiomeName(terrain.biome)
             << L" | 높이 " << terrain.elevationMeters << L"m"
+            << L" | 산악 지대 " << terrain.mountainZone
             << L" | 습도 " << terrain.moisture;
     }
-    title << L" | 대지역 " << address.macroRegion.x << L"," << address.macroRegion.z
+    title << L" | 지형 v" << gTerrain.Version()
+        << (gTerrainRelief ? L" | 단차 보기" : L" | 도시/교통 평면 보기")
+        << L" | 대지역 " << address.macroRegion.x << L"," << address.macroRegion.z
         << L" | 위치 " << position.x << L"," << position.z
         << L" | 청크 " << address.chunk.x << L"," << address.chunk.z
         << L" | 섹터 " << address.sector.x << L"," << address.sector.z
@@ -396,6 +410,7 @@ bool IsKeyHeld(int key)
 
 void UpdateMovement(int)
 {
+    gTerrainVelocityX = gTerrainVelocityZ = 0;
     const int now = glutGet(GLUT_ELAPSED_TIME);
     const double elapsedSeconds = now >= gLastMovementTick
         ? static_cast<double>(now - gLastMovementTick) / 1000.0 : 0.0;
@@ -416,6 +431,12 @@ void UpdateMovement(int)
         else if (previousMovement.remainderX != gMovement.remainderX
             || previousMovement.remainderZ != gMovement.remainderZ)
             glutPostRedisplay(); // Sub-meter-only motion must also produce a frame.
+        if (elapsedSeconds > 0)
+        {
+            const double dt = (std::min)(0.05, elapsedSeconds);
+            gTerrainVelocityX = static_cast<float>((step.x + gMovement.remainderX - previousMovement.remainderX) / dt);
+            gTerrainVelocityZ = static_cast<float>((step.z + gMovement.remainderZ - previousMovement.remainderZ) / dt);
+        }
     }
     if (gPlayer)
     {
@@ -427,6 +448,7 @@ void UpdateMovement(int)
             gOrigin.Rebase(arrival);
             gMovement = {};
             gPixelsPerMeter = 0.125f;
+            gTerrainRelief = false;
             gTitleDirty = true;
             glutPostRedisplay();
         }
@@ -435,10 +457,14 @@ void UpdateMovement(int)
             gTitleDirty = true;
             glutPostRedisplay();
         }
-        bool cacheChanged = gCityView.Update(gCities, gPlayer->Position(),
+        bool cacheChanged = false;
+        if (!gTerrainRelief || gViewMode == world::TerrainViewMode::CityScore || gVerification.enabled)
+        {
+        cacheChanged = gCityView.Update(gCities, gPlayer->Position(),
             gPixelsPerMeter);
         cacheChanged = gTransportView.Update(gTransport, gPlayer->Position(),
             gPixelsPerMeter) || cacheChanged;
+        }
         if (cacheChanged)
         {
             gTitleDirty = true;
@@ -453,6 +479,7 @@ void UpdateMovement(int)
     }
     if (gVerification.enabled)
         RenderScene();
+    else if (gTerrainRelief) glutPostRedisplay();
     glutTimerFunc(kMovementTickMilliseconds, UpdateMovement, 0);
 }
 
@@ -495,15 +522,17 @@ void PrintFrameDiagnostics(const Renderer* renderer,
         fpsWindowFrames = 0;
         fpsWindowStart = now;
     }
+    else return; // Continuous terrain redraw must not flush the console every frame.
 
     const std::uint64_t rectCalls = renderer
         ? renderer->FrameRectDrawCallCount() : 0;
     const std::uint64_t quadCalls = renderer
         ? renderer->FrameQuadDrawCallCount() : 0;
+    const std::uint64_t meshCalls = renderer ? renderer->FrameTerrainDrawCallCount() : 0;
     std::cout << std::fixed << std::setprecision(1)
         << "Frame " << frameNumber << " | draw calls "
         << (renderer ? renderer->FrameDrawCallCount() : 0)
-        << " (rect " << rectCalls << ", quad " << quadCalls << ")"
+        << " (rect " << rectCalls << ", quad " << quadCalls << ", mesh " << meshCalls << ")"
         << " [terrain " << diagnostics.terrainDrawCalls
         << ", transport " << diagnostics.transportDrawCalls
         << ", city " << diagnostics.cityDrawCalls
@@ -542,14 +571,18 @@ void RenderScene()
         viewOrigin.SetCameraOffset(cameraOffset.x, cameraOffset.z);
         gPlayer->SetRenderOffset(cameraOffset.x, cameraOffset.z);
         const Clock::time_point terrainStart = Clock::now();
-        gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
+        const bool relief = gTerrainRelief && !gVerification.enabled && gViewMode != world::TerrainViewMode::CityScore;
+        if (relief)
+            gTerrainReliefView.Render(*gRenderer, gTerrain, gPlayer->Position(), gPixelsPerMeter, kWindowSize,
+                gViewMode, true, gTerrainMonochrome, cameraOffset.x, cameraOffset.z, gTerrainVelocityX, gTerrainVelocityZ);
+        else gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize, gViewMode, &gCities, cameraOffset);
         diagnostics.terrainMilliseconds = ElapsedMilliseconds(terrainStart,
             Clock::now());
         diagnostics.terrainDrawCalls = gRenderer->FrameDrawCallCount();
 
         const Clock::time_point transportStart = Clock::now();
-        gTransportView.Render(*gRenderer, gPlayer->Position(),
+        if (!relief) gTransportView.Render(*gRenderer, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize, cameraOffset);
         diagnostics.transportMilliseconds = ElapsedMilliseconds(
             transportStart, Clock::now());
@@ -558,7 +591,7 @@ void RenderScene()
             - diagnostics.terrainDrawCalls;
 
         const Clock::time_point cityStart = Clock::now();
-        gCityView.Render(*gRenderer, gPlayer->Position(),
+        if (!relief) gCityView.Render(*gRenderer, gPlayer->Position(),
             gPixelsPerMeter, kWindowSize, cameraOffset);
         diagnostics.cityMilliseconds = ElapsedMilliseconds(cityStart,
             Clock::now());
@@ -566,7 +599,7 @@ void RenderScene()
         diagnostics.cityDrawCalls = afterCity - afterTransport;
 
         const Clock::time_point actorStart = Clock::now();
-        gCityPrototype.Render(*gRenderer, viewOrigin, gPlayer->Position(), gPixelsPerMeter, kWindowSize);
+        if (!relief) gCityPrototype.Render(*gRenderer, viewOrigin, gPlayer->Position(), gPixelsPerMeter, kWindowSize);
         gScene.Render(*gRenderer, viewOrigin, gPlayer->Position(), gPixelsPerMeter);
         diagnostics.actorMilliseconds = ElapsedMilliseconds(actorStart,
             Clock::now());
@@ -586,6 +619,7 @@ void KeyInput(unsigned char key, int, int)
 {
     if (key == 27)
     {
+        gTerrainReliefView.Shutdown();
         glutLeaveMainLoop();
         return;
     }
@@ -593,8 +627,15 @@ void KeyInput(unsigned char key, int, int)
     if (!gPlayer)
         return;
 
-    if (key == 'c' || key == 'C')
+    if (key == 'h' || key == 'H') gTerrainRelief = !gTerrainRelief;
+    else if (key == 't' || key == 'T') gTerrainMonochrome = !gTerrainMonochrome;
+    else if (key == '9') gViewMode = world::TerrainViewMode::Continentalness;
+    else if (key == '0') gViewMode = world::TerrainViewMode::MountainZone;
+    else if (key == 'c' || key == 'C')
+    {
+        gTerrainRelief = false;
         gCityPrototype.Request(gTerrain, gCities, gTransport);
+    }
     else if (key == '+' || key == '=')
         gPixelsPerMeter = (std::min)(kMaximumPixelsPerMeter, gPixelsPerMeter * 2.0f);
     else if (key == '-' || key == '_')
@@ -642,11 +683,27 @@ void SpecialKeyInput(int key, int, int)
     }
     if (key == GLUT_KEY_F5)
     {
+        gTerrainRelief = false;
         gCityPrototype.RequestNextSample(gTerrain, gCities, gTransport);
         UpdateDebugTitle();
         gTitleDirty = false;
         glutPostRedisplay();
         return;
+    }
+    if (key == GLUT_KEY_F6)
+    {
+        gTerrainLandmark = (gTerrainLandmark + 1) % 5;
+        if (!gTerrainLandmarks[gTerrainLandmark].found) return;
+        gPlayer->SetPosition(gTerrainLandmarks[gTerrainLandmark].position);
+        gOrigin.Rebase(gPlayer->Position()); gMovement = {};
+        gTerrainRelief = true;
+        gPixelsPerMeter = gTerrainLandmark >= 3 ? 0.015625f : gTerrainLandmark == 0 ? 0.03125f : 0.125f;
+        gTitleDirty = true; glutPostRedisplay(); return;
+    }
+    if (key == GLUT_KEY_F7 || key == GLUT_KEY_F8)
+    {
+        gPixelsPerMeter = key == GLUT_KEY_F7 ? kMinimumPixelsPerMeter : 4.0f;
+        gTitleDirty = true; glutPostRedisplay(); return;
     }
     if (key == GLUT_KEY_PAGE_UP)
     {
@@ -674,6 +731,9 @@ int main(int argc, char** argv)
     if (argc == 3 && std::string(argv[1]) == "--verify-phase4")
     {
         gVerification.enabled = true;
+        // The historical Phase 4 acceptance path explicitly uses its original world.
+        gTerrain = world::TerrainGenerator(world::kWorldSeed, 1);
+        gTerrainRelief = false;
         gVerification.capturePath = argv[2];
         argc = 1;
     }
@@ -704,6 +764,7 @@ int main(int argc, char** argv)
     gPlayer = &gScene.AddRootActor(std::unique_ptr<Actor>(new Actor(
         { 0, 0 }, 16.0f, { 0.1f, 0.9f, 0.95f, 1.0f })));
     gOrigin.Rebase(gPlayer->Position());
+    if (!gVerification.enabled) gTerrainLandmarks = world::SurveyTerrain(gTerrain);
     if (gVerification.enabled)
     {
         if (!ConfigureVerificationStages())
@@ -725,6 +786,7 @@ int main(int argc, char** argv)
     glutTimerFunc(kMovementTickMilliseconds, UpdateMovement, 0);
     glutMainLoop();
 
+    gTerrainReliefView.Shutdown();
     gPlayer = nullptr;
     gWindow = nullptr;
     gRenderer.reset();

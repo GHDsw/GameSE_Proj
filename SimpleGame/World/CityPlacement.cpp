@@ -48,6 +48,11 @@ CityScore CityGenerator::EvaluateSite(WorldPosition position) const
     const TerrainSample center = terrain_.Sample(position);
     if (center.ocean)
         return score;
+    if (center.terraced)
+    {
+        TerrainSurface local;
+        if (!terrain_.TrySurface(position, local) || local.underwater || local.cliffNearby) return score;
+    }
 
     constexpr std::int64_t offsets[4][2] = {
         { kSiteSlopeProbeMeters, 0 }, { -kSiteSlopeProbeMeters, 0 },

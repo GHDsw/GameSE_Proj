@@ -1130,7 +1130,8 @@ bool TransportGenerator::TryRouteWindow(WorldPosition a, WorldPosition b,
                 + (terrain.ocean || terrain.river
                     ? parameters_.waterPenalty : 0.0)
                 + (terrain.biome == BiomeType::Mountain
-                    ? parameters_.mountainPenalty : 0.0));
+                    ? parameters_.mountainPenalty : 0.0)
+                + parameters_.mountainPenalty * terrain.mountainZone);
             const double distance = offset[0] != 0 && offset[1] != 0
                 ? 1.4142135623730951 : 1.0;
             const double nextCost = costs[index] + distance * penalty;

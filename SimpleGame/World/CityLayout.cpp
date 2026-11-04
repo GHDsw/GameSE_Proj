@@ -305,6 +305,20 @@ bool CityLayoutGenerator::TryGenerate(const CityAnchor& city,
         if (!std::isfinite(sample.elevationMeters) || !std::isfinite(sample.hazard)
             || !std::isfinite(sample.waterProximity)) return;
         if (sample.ocean || sample.river) return;
+        if (sample.terraced)
+        {
+            // Urban cells must not average a cliff away across a 256m probe.
+            // Boundary/midpoint samples are an admission check, not navigation.
+            const auto half = p.cellMeters / 2;
+            for (int z = -1; z <= 1; ++z) for (int x = -1; x <= 1; ++x)
+            {
+                if (x == 0 && z == 0) continue;
+                WorldPosition probe;
+                if (!TryMove(center, x * half, z * half, probe)) return;
+                const auto boundary = terrain_(probe);
+                if (boundary.ocean || boundary.river || boundary.elevationMeters != sample.elevationMeters) return;
+            }
+        }
         float slope = 0.0f;
         for (const auto& d : kDirections)
         {

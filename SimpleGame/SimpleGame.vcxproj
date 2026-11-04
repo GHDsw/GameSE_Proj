@@ -73,7 +73,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/utf-8 /FS %(AdditionalOptions)</AdditionalOptions>
       <ProgramDataBaseFileName>$(IntDir)$(ProjectName).compile.pdb</ProgramDataBaseFileName>
     </ClCompile>
   </ItemDefinitionGroup>
@@ -177,6 +177,9 @@
     <ClInclude Include="World\PlayerMovement.h" />
     <ClInclude Include="World\Terrain.h" />
     <ClInclude Include="World\TerrainDebugView.h" />
+    <ClInclude Include="World\TerrainReliefView.h" />
+    <ClInclude Include="World\TerrainRenderMath.h" />
+    <ClInclude Include="World\TerrainSurvey.h" />
     <ClInclude Include="World\CityPlacement.h" />
     <ClInclude Include="World\CityDebugView.h" />
     <ClInclude Include="World\CityLayout.h" />
@@ -247,6 +250,7 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="World\TerrainDebugView.cpp" />
+    <ClCompile Include="World\TerrainReliefView.cpp" />
     <ClCompile Include="World\CityPlacement.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

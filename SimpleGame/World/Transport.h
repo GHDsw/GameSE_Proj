@@ -18,7 +18,7 @@
 namespace world
 {
 // v15 connects city plans to a globally connected, lazily routed backbone.
-constexpr std::uint32_t kTransportGeneratorVersion = 15;
+constexpr std::uint32_t kTransportGeneratorVersion = 16;
 
 enum class RoadClass : std::uint8_t
 {

@@ -38,11 +38,12 @@ void Renderer::BeginFrame()
 {
 	m_FrameRectDrawCalls = 0;
 	m_FrameQuadDrawCalls = 0;
+    m_FrameTerrainDrawCalls = 0;
 }
 
 std::uint64_t Renderer::FrameDrawCallCount() const
 {
-	return m_FrameRectDrawCalls + m_FrameQuadDrawCalls;
+	return m_FrameRectDrawCalls + m_FrameQuadDrawCalls + m_FrameTerrainDrawCalls;
 }
 
 std::uint64_t Renderer::FrameRectDrawCallCount() const
@@ -188,6 +189,9 @@ GLuint Renderer::CompileShaders(char* filenameVS, char* filenameFS)
 
 void Renderer::DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a)
 {
+    glUseProgram(m_SolidRectShader);
+    glUniform1i(glGetUniformLocation(m_SolidRectShader, "u_VertexColor"), 0);
+    glUniform2f(glGetUniformLocation(m_SolidRectShader, "u_DepthTransform"), 1, 0);
 	float newX, newY;
 
 	GetGLPosition(x, y, &newX, &newY);

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <array>
 #include <cstdint>
@@ -28,10 +28,42 @@ enum class EnvironmentType : std::uint8_t
     CorporateTerritory
 };
 
+// Continuous shape controls, independent of climate, render tiles and camera.
+struct TerrainShapeFields
+{
+    float continentalness = 0.0f; // [-1,1]: ocean to inland
+    float erosion = 0.0f; // [0,1]: rugged to smooth; not simulated water erosion
+    float peaksAndValleys = 0.0f; // [-1,1]: valley to ridge
+    float largeDetail = 0.0f;
+    float smallDetail = 0.0f;
+    float mountainZone = 0.0f;
+};
+
+constexpr std::uint32_t kShapedTerrainVersion = 3;
+constexpr std::uint32_t kTerracedTerrainVersion = 4;
+constexpr std::uint32_t kContinentalTerrainVersion = 5;
+constexpr std::uint32_t kTerrainGeneratorVersion = kContinentalTerrainVersion;
+constexpr std::int64_t kTerrainCellMeters = 32;
+constexpr float kTerrainStepMeters = 24.0f;
+
+inline WorldPosition TerrainCellCenter(WorldPosition position)
+{
+    WorldPosition center = position;
+    // Power-of-two cells partition the entire int64 domain, including its ends.
+    TryMove(position, kTerrainCellMeters / 2 - FloorMod(position.x, kTerrainCellMeters),
+        kTerrainCellMeters / 2 - FloorMod(position.z, kTerrainCellMeters), center);
+    return center;
+}
+
+float TerraceTerrainHeight(float height, float seaLevel);
+
 struct TerrainSample
 {
     float elevationMeters = 0.0f;
     float continentalness = 0.0f;
+    float erosion = 0.0f;
+    float peaksAndValleys = 0.0f;
+    float mountainZone = 0.0f;
     float temperature = 0.0f;
     float moisture = 0.0f;
     float waterProximity = 0.0f;
@@ -42,6 +74,7 @@ struct TerrainSample
     EnvironmentType environment = EnvironmentType::Natural;
     bool ocean = false;
     bool river = false;
+    bool terraced = false;
 };
 
 // Generator tuning lives in one value object so a later data file can replace
@@ -57,6 +90,8 @@ struct TerrainParameters
     float largeReliefMeters = 38.0f;
     float smallReliefMeters = 8.0f;
     float seaLevelMeters = 0.0f;
+    float mountainZoneThreshold = 0.20f;
+    float mountainZoneTransition = 0.35f;
     float riverContourWidth = 0.035f;
     float riverMaximumHeightMeters = 900.0f;
     float coastalInfluenceRangeMeters = 220.0f;
@@ -82,6 +117,21 @@ struct TerrainParameters
     float humanVariation = 0.22f;
 };
 
+// Project-specific height curves inspired by continuous terrain controls.
+// This is a surface heightfield, not Minecraft's voxel/density implementation.
+float EvaluateTerrainHeight(const TerrainShapeFields& fields,
+    const TerrainParameters& parameters = {});
+float EvaluateContinentalHeight(const TerrainShapeFields& fields,
+    const TerrainParameters& parameters = {});
+
+struct TerrainSurface
+{
+    float elevationMeters = 0.0f;
+    float slopeX = 0.0f, slopeZ = 0.0f;
+    bool underwater = false;
+    bool cliffNearby = false; // A height step within the 16m probe radius.
+};
+
 constexpr int kTerrainIntervals = 16;
 constexpr int kTerrainSamplesPerSide = kTerrainIntervals + 1;
 constexpr std::int64_t kMacroTerrainSpacing = kMacroRegionSize / kTerrainIntervals;
@@ -104,11 +154,19 @@ class TerrainGenerator
 {
 public:
     explicit TerrainGenerator(std::uint64_t worldSeed = kWorldSeed,
-        std::uint32_t version = kGeneratorVersion,
+        std::uint32_t version = kTerrainGeneratorVersion,
         TerrainParameters parameters = {})
         : worldSeed_(worldSeed), version_(version), parameters_(parameters) {}
 
     TerrainSample Sample(WorldPosition position) const;
+    TerrainShapeFields SampleShapeFields(WorldPosition position) const;
+    float ElevationAt(WorldPosition position) const;
+    float WaterLevel() const { return parameters_.seaLevelMeters; }
+    bool Terraced() const { return version_ >= kTerracedTerrainVersion; }
+    std::uint64_t Seed() const { return worldSeed_; }
+    std::uint32_t Version() const { return version_; }
+    float ElevationMagnitudeBound() const;
+    bool TrySurface(WorldPosition position, TerrainSurface& output) const;
     bool TryGenerateMacroRegion(GridCoordinate coordinate, TerrainBlock& output) const;
     bool TryGenerateRegion(GridCoordinate coordinate, TerrainBlock& output) const;
 

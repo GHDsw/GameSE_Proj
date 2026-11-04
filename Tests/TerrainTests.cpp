@@ -177,7 +177,7 @@ void TestSamples()
         != Fingerprint(differentSeed.Sample({ 12345, -67890 })),
         "world seed changes terrain");
     const world::TerrainGenerator differentVersion(world::kWorldSeed,
-        world::kGeneratorVersion + 1);
+        world::kTerrainGeneratorVersion + 1);
     Check(Fingerprint(generator.Sample({ 12345, -67890 }))
         != Fingerprint(differentVersion.Sample({ 12345, -67890 })),
         "generator version changes terrain");

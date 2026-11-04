@@ -16,7 +16,11 @@ enum class TerrainViewMode
     Resources,
     Hazard,
     HumanEnvironment,
-    CityScore
+    CityScore,
+    Continentalness,
+    Erosion,
+    PeaksAndValleys,
+    MountainZone
 };
 
 class TerrainDebugView

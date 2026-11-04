@@ -84,8 +84,8 @@ void TestCandidateCache()
     for (std::size_t trial = 0; trial < 4; ++trial)
     {
         const auto seed = seeds[trial];
-        const world::TerrainGenerator terrain(seed);
-        const world::CityGenerator generator(terrain, seed);
+        const world::TerrainGenerator terrain(seed, 1);
+        const world::CityGenerator generator(terrain, seed, 1);
         std::uint64_t hash = 0;
         for (int z = -8; z < 8; ++z)
         {

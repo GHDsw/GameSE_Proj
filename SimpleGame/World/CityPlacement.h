@@ -73,6 +73,7 @@ struct CityAnchor
 
 constexpr std::int64_t kCityCandidateCellSize = 32768;
 constexpr std::int64_t kCityCandidateMargin = 4096;
+constexpr std::uint32_t kCityPlacementGeneratorVersion = 2;
 
 struct CityPlacementParameters
 {
@@ -93,7 +94,7 @@ class CityGenerator
 public:
     explicit CityGenerator(const TerrainGenerator& terrain,
         std::uint64_t worldSeed = kWorldSeed,
-        std::uint32_t version = kGeneratorVersion,
+        std::uint32_t version = kCityPlacementGeneratorVersion,
         CityPlacementParameters parameters = {})
         : terrain_(terrain), worldSeed_(worldSeed), version_(version),
           parameters_(parameters) {}

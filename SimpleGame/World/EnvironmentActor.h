@@ -19,12 +19,12 @@ public:
     ~EnvironmentActor();
     void SetView(EnvironmentView view) { view_ = view; }
     void SetSeed(std::uint64_t seed);
-    void SetMoving(bool moving) { moving_ = moving; }
     void SetTerraced(bool terraced) { terraced_ = terraced; referenceReady_ = false; }
     void SetMonochrome(bool monochrome) { monochrome_ = monochrome; }
     std::size_t WallCount() const { return frameWalls_; }
     std::uint64_t Seed() const { return seed_; }
     bool Preparing() const { return pending_.valid(); }
+    bool PreparationBlocked() const { return preparationBlocked_; }
     std::size_t PatchCount() const;
     float CameraHeight() const { return cameraHeight_; }
     double PreparationMilliseconds() const;
@@ -53,7 +53,7 @@ private:
     mutable float cameraHeight_ = 0;
     mutable float terraceCameraHeight_ = 0;
     mutable std::array<float, 4> cameraCorners_{};
-    bool moving_ = false;
+    mutable bool preparationBlocked_ = false;
     bool terraced_ = true, monochrome_ = false;
     mutable bool referenceReady_ = false;
     mutable std::size_t frameWalls_ = 0;

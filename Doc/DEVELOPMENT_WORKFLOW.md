@@ -2,7 +2,7 @@
 
 2026-11-04 사용자 지시. 이전 Phase 운영 지침보다 우선한다.
 
-- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/terrain-height-presentation`이며 환경 확인 기반 75437ac에서 분기했다. 이전 작업은 각 브랜치에 보존한다.
+- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/terrain-full-detail`이며 높이 표현 기반 761abde에서 분기했다. 이전 작업은 각 브랜치에 보존한다.
 - 첫 기준은 `c08cd8c`다. 지형 생성 최초 커밋 `50d1711` 직전이며 쿼터뷰·월드 좌표·Actor/Scene Graph를 보존한다.
 - `codex/phase6`, `codex/terrain-rebuild`, `codex/terrain-elevation`은 과거 결과 비교용으로 남긴다.
 - 코드·테스트·문서를 작은 단위로 커밋한다. IDE 상태·빌드 산출물은 커밋하지 않는다.

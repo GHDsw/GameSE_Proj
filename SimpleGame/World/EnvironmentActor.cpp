@@ -165,8 +165,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
 {
     frameWalls_ = 0;
     const EnvironmentParameters parameters;
-    std::int64_t tileSize = 64;
-    while (tileSize * camera.pixelsPerMeter < 192) tileSize *= 2;
+    constexpr std::int64_t tileSize = 256;
     Request request;
     request.terraced = terraced_;
     request.step = kTerraceCellMeters;
@@ -177,15 +176,18 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     const double heightMargin = 2 * (std::fabs(parameters.baseHeight) + 1.4 * (parameters.continentalRelief
         + parameters.hillRelief + parameters.detailRelief) + parameters.channelDepth);
     const double radius = groundRadius + heightMargin + tileSize;
-    while (request.step * camera.pixelsPerMeter < 8 || radius / request.step > 112) request.step *= 2;
-    const auto desiredStep = request.step;
-    // Prepare a bounded overview first, and keep panning responsive before refining at rest.
-    if (!active_) request.step = (std::max)(request.step * 4, std::int64_t{ 64 });
-    else if (moving_) request.step = (std::max)(request.step * 2, std::int64_t{ 64 });
+    // Keep the original cell spacing at every zoom, including startup and movement.
     // Align both mesh and object lattices globally, including when crossing negative coordinates.
     request.center.x -= FloorMod(request.center.x, request.step);
     request.center.z -= FloorMod(request.center.z, request.step);
     request.radius = static_cast<int>(std::ceil(radius / request.step));
+    constexpr std::uint64_t maximumPreparedCells = 1048576;
+    const auto side = static_cast<std::uint64_t>(request.radius) * 2;
+    const bool blocked = side * side > maximumPreparedCells;
+    if (blocked && !preparationBlocked_)
+        std::cerr << "Full-detail terrain preparation exceeds " << maximumPreparedCells
+            << " cells; zoom in to resume. Existing geometry is retained without resampling.\n";
+    preparationBlocked_ = blocked;
     const auto same = [](const Request& a, const Request& b)
     { return a.seed == b.seed && a.terraced == b.terraced && a.step == b.step && a.radius == b.radius && a.tile.x == b.tile.x && a.tile.z == b.tile.z; };
     if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
@@ -193,15 +195,12 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
         try
         {
             auto completed = pending_.get();
-            if (completed && completed->request.seed == request.seed
-                && completed->request.terraced == request.terraced
-                && completed->request.tile.x == request.tile.x && completed->request.tile.z == request.tile.z
-                && completed->request.step >= desiredStep) active_ = std::move(completed);
+            if (completed && !blocked && same(completed->request, request)) active_ = std::move(completed);
         }
         catch (const std::exception& error) { std::cerr << "Environment preparation failed: " << error.what() << '\n'; }
     }
-    if (pending_.valid()) { if (!same(pendingRequest_, request)) cancel_->store(true); }
-    else if (!active_ || !same(active_->request, request))
+    if (pending_.valid()) { if (blocked || !same(pendingRequest_, request)) cancel_->store(true); }
+    else if (!blocked && (!active_ || !same(active_->request, request)))
     {
         pendingRequest_ = request; cancel_ = std::make_shared<std::atomic_bool>(false);
         pending_ = std::async(std::launch::async, Build, request, cancel_);

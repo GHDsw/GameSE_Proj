@@ -130,6 +130,7 @@ void UpdateTitle(double fps)
         << (gTerraced ? L" | 단차" : L" | 연속면")
         << L" | 수분 " << sample.moisture << L" | 암반 " << sample.rock
         << (gEnvironment->Preparing() ? L" | 환경 준비 중" : L"")
+        << (gEnvironment->PreparationBlocked() ? L" | 원본 셀 준비 범위 한도: 확대 필요" : L"")
         << ((gInspectionQueued || gInspectionJob.valid()) ? L" | 환경 조사 중" : L"")
         << L" | 시드 " << gEnvironment->Seed() << L" | 위치 " << position.x << L"," << position.z
         << L" | 청크 " << address.chunk.x << L"," << address.chunk.z
@@ -167,11 +168,9 @@ void Update(int)
     const auto now = Clock::now();
     const double seconds = std::chrono::duration<double>(now - gLastUpdate).count();
     gLastUpdate = now;
-    bool moving = false;
     if (gPlayer && GetForegroundWindow() == gWindow)
     {
         const world::MovementInput input{ IsHeld('W'), IsHeld('S'), IsHeld('A'), IsHeld('D'), IsHeld(VK_SHIFT) };
-        moving = (input.forward != input.backward) || (input.left != input.right);
         const auto previous = gMovement;
         const auto step = world::AdvanceMovement(gMovement, input, seconds, gCamera.pixelsPerMeter);
         world::WorldPosition moved;
@@ -183,7 +182,6 @@ void Update(int)
         gCamera.offset = { static_cast<float>(gMovement.remainderX), static_cast<float>(gMovement.remainderZ) };
         gPlayer->SetOffset(gCamera.offset);
     }
-    if (gEnvironment) gEnvironment->SetMoving(moving);
     PollInspection();
     glutPostRedisplay();
     glutTimerFunc(16, Update, 0);

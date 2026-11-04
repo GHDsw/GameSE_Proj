@@ -435,6 +435,26 @@ void TestLayout()
     Check(!generator.TryGenerate(city, {}, repeated), "unrepresentable boundary is rejected");
 }
 
+void TestTerracedFootprint()
+{
+    world::CityAnchor city;
+    city.id = 9001;
+    city.type = world::SettlementType::Town;
+    const world::CityLayoutGenerator generator([](world::WorldPosition p)
+    {
+        world::TerrainSample sample;
+        sample.terraced = true;
+        sample.elevationMeters = p.x > 200 ? 48.0f : 24.0f;
+        return sample;
+    });
+    world::CityLayout layout;
+    Check(generator.TryGenerate(city, {}, layout) && !layout.cells.empty(),
+        "terraced city grows on the available plateau");
+    for (const auto& cell : layout.cells)
+        Check(cell.position.x + layout.cellMeters / 2 <= 200,
+            "urban footprint cannot straddle a step hidden by a coarse slope average");
+}
+
 void TestRepresentative()
 {
     const world::TerrainGenerator terrain;
@@ -1281,6 +1301,7 @@ int main()
     TestCityComparison();
     TestDiagnostics();
     TestDistrictCores();
+    TestTerracedFootprint();
     TestRepresentative();
     if (failures == 0) std::cout << "City layout tests passed.\n";
     return failures == 0 ? 0 : 1;

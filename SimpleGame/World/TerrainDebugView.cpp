@@ -43,6 +43,16 @@ Color BiomeColor(const TerrainSample& sample)
 
 Color SampleColor(const TerrainSample& sample, TerrainViewMode mode)
 {
+    if (mode == TerrainViewMode::MountainZone)
+        return { sample.mountainZone, sample.mountainZone, sample.mountainZone };
+    if (mode == TerrainViewMode::Continentalness || mode == TerrainViewMode::Erosion
+        || mode == TerrainViewMode::PeaksAndValleys)
+    {
+        const float value = mode == TerrainViewMode::Continentalness ? 0.5f + 0.5f * sample.continentalness
+            : mode == TerrainViewMode::Erosion ? sample.erosion : 0.5f + 0.5f * sample.peaksAndValleys;
+        const float gray = Clamp01(value);
+        return { gray, gray, gray };
+    }
     if (mode == TerrainViewMode::Elevation)
     {
         if (sample.ocean)

@@ -931,8 +931,11 @@ void TestRegionalPlanningParallel()
             "concurrent child and parent caches produce identical world data");
         world::TransportNetwork warmed;
         world::TransportGenerationStats stats;
-        Check(generator.TryGenerateRegionalPlan(coordinate, warmed, &stats)
-            && Fingerprint(warmed) == a.second && stats.planningCacheHits > 0,
+        const bool warmSuccess = generator.TryGenerateRegionalPlan(coordinate, warmed, &stats);
+        // A region without settlements returns before requesting any plan.
+        // New terrain can make the former occupied fixture (0,0) empty.
+        Check(warmSuccess && Fingerprint(warmed) == a.second
+            && (warmed.settlements.empty() ? stats.planningCacheHits == 0 : stats.planningCacheHits > 0),
             "warm child and parent caches preserve topology and route fingerprints");
     }
 }

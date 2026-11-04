@@ -31,3 +31,6 @@ Minecraft 전체 밀도장/동굴 생성의 복제가 목적은 아니다. 같�
 
 도시 지면 높이·건물 기초·도로 경사로·절벽 충돌은 입지 데이터 변경만으로 완성되지 않는다.
 실제로 연결한 부분과 이후 구현할 부분을 구분해서 기록한다.
+
+2026-11-04 구현과 파일별 영향, 검증 결과 및 후속 작업은
+[CONTINENTAL_WORLD_VERIFICATION.md](CONTINENTAL_WORLD_VERIFICATION.md)에 기록했다.

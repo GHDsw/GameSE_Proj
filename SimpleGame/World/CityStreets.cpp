@@ -487,6 +487,43 @@ bool TryGenerateCityStreets(CityLayout& layout, std::uint64_t seed)
         }
         connectToRoot(selected);
     }
+    // A geometrically closed large loop can still contain a rooted road spur.
+    // Face extraction deliberately rejects those self-touching walks. Confirm
+    // actual faces before considering a district served; a unit loop contains
+    // no interior grid vertices, so it cannot enclose an unaccounted spur.
+    std::set<std::uint64_t> faceDistricts;
+    const auto completedIndex = Index(layout);
+    for (const auto& face : ExtractFaces(completedIndex))
+        faceDistricts.insert(DominantDistrict(face, completedIndex));
+    for (const auto& district : layout.districts)
+    {
+        if (faceDistricts.count(district.id)) continue;
+        bool found = false;
+        Key selected{};
+        std::int64_t best = 1000;
+        for (const auto& entry : index.cells)
+        {
+            const auto key = entry.first;
+            bool fits = true;
+            for (int z = 0; z <= 1; ++z) for (int x = 0; x <= 1; ++x)
+            {
+                const auto cell = index.cells.find({ key.first + x, key.second + z });
+                fits &= cell != index.cells.end() && cell->second->district == district.id;
+            }
+            const auto distance = std::abs(key.first - district.seedCell.x)
+                + std::abs(key.second - district.seedCell.z);
+            if (fits && distance < best) { found = true; best = distance; selected = key; }
+        }
+        if (!found) continue;
+        const int x = selected.first, z = selected.second;
+        const auto roadClass = district.type == DistrictType::Slum
+            ? UrbanRoadClass::Alley : UrbanRoadClass::Local;
+        connect({ x, z }, { x + 1, z }, roadClass);
+        connect({ x + 1, z }, { x + 1, z + 1 }, roadClass);
+        connect({ x + 1, z + 1 }, { x, z + 1 }, roadClass);
+        connect({ x, z + 1 }, { x, z }, roadClass);
+        connectToRoot(selected);
+    }
     VaryBlockShapes(layout, seed);
     std::sort(layout.roadNodes.begin(), layout.roadNodes.end(),
         [](const UrbanRoadNode& a, const UrbanRoadNode& b) { return a.id < b.id; });

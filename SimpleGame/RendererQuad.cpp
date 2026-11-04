@@ -1,34 +1,18 @@
 #include "stdafx.h"
-
 #include "Renderer.h"
 
-void Renderer::DrawSolidQuad(const world::ScreenPoint (&corners)[4],
-    float r, float g, float b, float a)
+void Renderer::DrawSolidQuad(const world::ScreenPoint (&corners)[4], float r, float g, float b, float a)
 {
-    const unsigned int indices[] = { 0, 1, 2, 0, 2, 3 };
-    float vertices[18] = {};
-    for (int vertex = 0; vertex < 6; ++vertex)
-    {
-        const world::ScreenPoint point = corners[indices[vertex]];
-        vertices[vertex * 3] = point.x * 2.0f / m_WindowSizeX;
-        vertices[vertex * 3 + 1] = point.y * 2.0f / m_WindowSizeY;
-    }
-
-    GLuint buffer = 0;
-    glGenBuffers(1, &buffer);
-    glBindBuffer(GL_ARRAY_BUFFER, buffer);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STREAM_DRAW);
-
-    glUseProgram(m_SolidRectShader);
-    glUniform4f(glGetUniformLocation(m_SolidRectShader, "u_Trans"),
-        0.0f, 0.0f, 0.0f, 1.0f);
-    glUniform4f(glGetUniformLocation(m_SolidRectShader, "u_Color"), r, g, b, a);
-
-    const GLint position = glGetAttribLocation(m_SolidRectShader, "a_Position");
-    glEnableVertexAttribArray(position);
-    glVertexAttribPointer(position, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
-    glDrawArrays(GL_TRIANGLES, 0, 6);
-    glDisableVertexAttribArray(position);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glDeleteBuffers(1, &buffer);
+    constexpr int indices[] = { 0, 1, 2, 0, 2, 3 };
+    for (const int index : indices)
+        vertices_.push_back({ corners[index].x * 2.0f / width_, corners[index].y * 2.0f / height_,
+            0.0f, r, g, b, a });
+}
+void Renderer::DrawSolidRect(float x, float y, float, float size, float r, float g, float b, float a)
+{
+    const float half = size * 0.5f;
+    const world::ScreenPoint corners[4] = {
+        { x - half, y - half }, { x + half, y - half }, { x + half, y + half }, { x - half, y + half }
+    };
+    DrawSolidQuad(corners, r, g, b, a);
 }

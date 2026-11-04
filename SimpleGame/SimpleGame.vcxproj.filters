@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="소스 파일">
@@ -68,4 +68,4 @@
       <Filter>소스 파일\Shaders</Filter>
     </None>
   </ItemGroup>
-</Project>
+<ItemGroup><ClInclude Include="World\PlayerMovement.h" /><ClInclude Include="World\GridView.h" /><ClInclude Include="World\CoordinateGridActor.h" /></ItemGroup></Project>

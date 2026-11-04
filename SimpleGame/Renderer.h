@@ -1,38 +1,31 @@
 #pragma once
 
-#include <string>
-#include <cstdlib>
-#include <fstream>
-#include <iostream>
-
-#include "Dependencies\glew.h"
+#include <cstdint>
+#include <vector>
+#include "Dependencies/glew.h"
 #include "World/ViewProjection.h"
 
 class Renderer
 {
 public:
-	Renderer(int windowSizeX, int windowSizeY);
-	~Renderer();
-
-	bool IsInitialized();
-	void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
-	void DrawSolidQuad(const world::ScreenPoint (&corners)[4],
-		float r, float g, float b, float a);
+    Renderer(int width, int height);
+    ~Renderer();
+    bool IsInitialized() const { return initialized_; }
+    void Resize(int width, int height);
+    void BeginFrame();
+    void EndFrame();
+    std::uint64_t FrameDrawCallCount() const { return drawCalls_; }
+    std::size_t FrameQuadCount() const { return vertices_.size() / 6; }
+    void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
+    void DrawSolidQuad(const world::ScreenPoint (&corners)[4], float r, float g, float b, float a);
 
 private:
-	void Initialize(int windowSizeX, int windowSizeY);
-	bool ReadFile(char* filename, std::string *target);
-	void AddShader(GLuint ShaderProgram, const char* pShaderText, GLenum ShaderType);
-	GLuint CompileShaders(char* filenameVS, char* filenameFS);
-	void CreateVertexBufferObjects();
-	void GetGLPosition(float x, float y, float *newX, float *newY);
-
-	bool m_Initialized = false;
-	
-	unsigned int m_WindowSizeX = 0;
-	unsigned int m_WindowSizeY = 0;
-
-	GLuint m_VBORect = 0;
-	GLuint m_SolidRectShader = 0;
+    struct Vertex { float x, y, z, r, g, b, a; };
+    static GLuint CompileShader(const char* source, GLenum type);
+    static GLuint CreateProgram();
+    std::vector<Vertex> vertices_;
+    GLuint buffer_ = 0, program_ = 0;
+    int width_ = 800, height_ = 800;
+    std::uint64_t drawCalls_ = 0;
+    bool initialized_ = false;
 };
-

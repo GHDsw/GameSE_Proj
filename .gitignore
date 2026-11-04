@@ -1,0 +1,8 @@
+/.build/
+/.vs/
+**/x64/
+**/Win32/
+*.obj
+*.pdb
+*.ilk
+*.exe

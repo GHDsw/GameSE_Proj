@@ -1,175 +1,133 @@
 /*
 Copyright 2022 Lee Taek Hee (Tech University of Korea)
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the What The Hell License. Do it plz.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY.
+Licensed under the What The Hell License.
 */
-
 #include "stdafx.h"
-
 #include <Windows.h>
-#include <cstdint>
+#include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <memory>
 #include <sstream>
-
 #include "Dependencies/glew.h"
 #include "Dependencies/freeglut.h"
 #include "Renderer.h"
 #include "Scene/SceneGraph.h"
-#include "World/WorldSeed.h"
+#include "World/CoordinateGridActor.h"
+#include "World/PlayerMovement.h"
 
 namespace
 {
 constexpr int kWindowSize = 800;
-constexpr float kPixelsPerMeter = 4.0f;
-
+constexpr float kMinimumPixelsPerMeter = 0.0078125f, kMaximumPixelsPerMeter = 16.0f;
+using Clock = std::chrono::steady_clock;
 std::unique_ptr<Renderer> gRenderer;
 SceneGraph gScene;
 Actor* gPlayer = nullptr;
 world::FloatingOrigin gOrigin;
+world::CameraView gCamera;
+world::MovementState gMovement;
+Clock::time_point gLastUpdate = Clock::now(), gLastDiagnostics = Clock::now();
+std::uint64_t gFrames = 0;
+HWND gWindow = nullptr;
 
-void UpdateDebugTitle()
+bool IsHeld(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
+
+void UpdateTitle(double fps)
 {
-    if (!gPlayer)
-        return;
-
-    const world::WorldPosition position = gPlayer->Position();
-    const world::Address address = world::AddressAt(position);
-    const world::WorldPosition anchor = gOrigin.Anchor();
+    const auto position = gPlayer->Position();
+    const auto address = world::AddressAt(position);
     std::wostringstream title;
-    title << L"쿼터뷰 월드 좌표 실험 | 위치 " << position.x << L"," << position.z
+    title << L"v3 렌더링·이동 확인 | 위치 " << position.x << L"," << position.z
         << L" | 청크 " << address.chunk.x << L"," << address.chunk.z
-        << L" | 섹터 " << address.sector.x << L"," << address.sector.z
-        << L" | 지역 " << address.region.x << L"," << address.region.z
-        << L" | 대지역 " << address.macroRegion.x << L"," << address.macroRegion.z
-        << L" | 원점 " << anchor.x << L"," << anchor.z
-        << L" | 시드 " << world::kWorldSeed
-        << L" | 생성기 " << world::kGeneratorVersion;
-
-    HWND window = WindowFromDC(wglGetCurrentDC());
-    if (window)
-        SetWindowTextW(window, title.str().c_str());
+        << L" | 배율 " << gCamera.pixelsPerMeter << L" | FPS " << static_cast<int>(fps)
+        << L" | draw " << gRenderer->FrameDrawCallCount();
+    if (gWindow) SetWindowTextW(gWindow, title.str().c_str());
 }
-
-void DrawCoordinateGrid()
-{
-    const world::WorldPosition player = gPlayer->Position();
-    const world::GridCoordinate center = world::GridAt(player, world::kChunkSize);
-    const float offsetX = static_cast<float>(world::FloorMod(player.x, world::kChunkSize));
-    const float offsetZ = static_cast<float>(world::FloorMod(player.z, world::kChunkSize));
-    // The diamond grid is a coordinate diagnostic, not generated terrain.
-    for (std::int64_t dz = -2; dz <= 2; ++dz)
-    {
-        for (std::int64_t dx = -2; dx <= 2; ++dx)
-        {
-            world::GridCoordinate coordinate;
-            if (!world::TryAdd(center.x, dx, coordinate.x)
-                || !world::TryAdd(center.z, dz, coordinate.z))
-                continue;
-
-            const std::uint64_t key = world::DeriveSeed(world::kWorldSeed,
-                world::SeedCategory::Debug, coordinate);
-            const float tint = static_cast<float>(key % 5) * 0.012f;
-            const float x0 = static_cast<float>(dx * world::kChunkSize)
-                - offsetX + 0.25f;
-            const float z0 = static_cast<float>(dz * world::kChunkSize)
-                - offsetZ + 0.25f;
-            const float x1 = x0 + static_cast<float>(world::kChunkSize) - 0.5f;
-            const float z1 = z0 + static_cast<float>(world::kChunkSize) - 0.5f;
-            const world::ScreenPoint corners[4] = {
-                world::ProjectGround(x0, z0, kPixelsPerMeter),
-                world::ProjectGround(x1, z0, kPixelsPerMeter),
-                world::ProjectGround(x1, z1, kPixelsPerMeter),
-                world::ProjectGround(x0, z1, kPixelsPerMeter)
-            };
-            gRenderer->DrawSolidQuad(corners,
-                0.055f + tint, 0.065f + tint, 0.095f + tint, 1.0f);
-        }
-    }
-}
-
 void RenderScene()
 {
     glClearColor(0.015f, 0.019f, 0.035f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (gRenderer && gRenderer->IsInitialized() && gPlayer)
+    if (gRenderer && gPlayer)
     {
-        DrawCoordinateGrid();
-        gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), kPixelsPerMeter);
+        gRenderer->BeginFrame();
+        gScene.Render(*gRenderer, gOrigin, gCamera);
+        gRenderer->EndFrame();
+        ++gFrames;
+        const auto now = Clock::now();
+        const double seconds = std::chrono::duration<double>(now - gLastDiagnostics).count();
+        if (seconds >= 1.0)
+        {
+            const double fps = gFrames / seconds;
+            std::cout << "FPS " << fps << " | draw calls " << gRenderer->FrameDrawCallCount()
+                << " | quads " << gRenderer->FrameQuadCount() << '\n';
+            UpdateTitle(fps); gFrames = 0; gLastDiagnostics = now;
+        }
     }
     glutSwapBuffers();
 }
-
+void Update(int)
+{
+    const auto now = Clock::now();
+    const double seconds = std::chrono::duration<double>(now - gLastUpdate).count();
+    gLastUpdate = now;
+    if (gPlayer && GetForegroundWindow() == gWindow)
+    {
+        const world::MovementInput input{ IsHeld('W'), IsHeld('S'), IsHeld('A'), IsHeld('D'), IsHeld(VK_SHIFT) };
+        const auto previous = gMovement;
+        const auto step = world::AdvanceMovement(gMovement, input, seconds, gCamera.pixelsPerMeter);
+        world::WorldPosition moved;
+        if (world::TryMove(gPlayer->Position(), step.x, step.z, moved))
+        {
+            gPlayer->SetPosition(moved); gCamera.position = moved; gOrigin.Rebase(moved);
+        }
+        else gMovement = previous;
+        gCamera.offset = { static_cast<float>(gMovement.remainderX), static_cast<float>(gMovement.remainderZ) };
+        gPlayer->SetOffset(gCamera.offset);
+    }
+    glutPostRedisplay();
+    glutTimerFunc(16, Update, 0);
+}
 void KeyInput(unsigned char key, int, int)
 {
-    if (key == 27)
-    {
-        glutLeaveMainLoop();
-        return;
-    }
-
-    if (!gPlayer)
-        return;
-
-    const std::int64_t step = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) ? 8 : 1;
-    std::int64_t dx = 0;
-    std::int64_t dz = 0;
-    switch (key)
-    {
-    case 'a': case 'A': dx = -step; dz = step; break;
-    case 'd': case 'D': dx = step; dz = -step; break;
-    case 'w': case 'W': dx = step; dz = step; break;
-    case 's': case 'S': dx = -step; dz = -step; break;
-    default: return;
-    }
-
-    world::WorldPosition moved;
-    if (world::TryMove(gPlayer->Position(), dx, dz, moved))
-    {
-        gPlayer->SetPosition(moved);
-        gOrigin.Rebase(moved);
-        UpdateDebugTitle();
-        glutPostRedisplay();
-    }
+    if (key == 27) { glutLeaveMainLoop(); return; }
+    if (key == '+' || key == '=') gCamera.pixelsPerMeter = (std::min)(kMaximumPixelsPerMeter, gCamera.pixelsPerMeter * 2);
+    if (key == '-' || key == '_') gCamera.pixelsPerMeter = (std::max)(kMinimumPixelsPerMeter, gCamera.pixelsPerMeter * 0.5f);
 }
+void Resize(int width, int height)
+{
+    gCamera.width = (std::max)(1, width); gCamera.height = (std::max)(1, height);
+    if (gRenderer) gRenderer->Resize(gCamera.width, gCamera.height);
+    glutPostRedisplay();
 }
-
+void Close() { gRenderer.reset(); }
+}
 int main(int argc, char** argv)
 {
+    SetConsoleOutputCP(CP_UTF8);
     glutInit(&argc, argv);
     glutInitContextVersion(3, 3);
     glutInitContextProfile(GLUT_COMPATIBILITY_PROFILE);
     glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowSize(kWindowSize, kWindowSize);
-    glutCreateWindow("Quarter-view World Coordinates");
-
-    if (glewInit() != GLEW_OK)
-    {
-        std::cerr << "GLEW initialization failed.\n";
-        return 1;
-    }
-
-    gRenderer.reset(new Renderer(kWindowSize, kWindowSize));
-    if (!gRenderer->IsInitialized())
-    {
-        std::cerr << "Renderer initialization failed.\n";
-        return 1;
-    }
-
-    gPlayer = &gScene.AddRootActor(std::unique_ptr<Actor>(new Actor(
-        { 0, 0 }, 16.0f, { 0.1f, 0.9f, 0.95f, 1.0f })));
+    glutSetOption(GLUT_ACTION_ON_WINDOW_CLOSE, GLUT_ACTION_GLUTMAINLOOP_RETURNS);
+    glutCreateWindow("v3 Render and Movement");
+    if (glewInit() != GLEW_OK) { std::cerr << "OpenGL 초기화 실패\n"; return 1; }
+    gWindow = WindowFromDC(wglGetCurrentDC());
+    gRenderer = std::make_unique<Renderer>(kWindowSize, kWindowSize);
+    if (!gRenderer->IsInitialized()) { std::cerr << "렌더러 초기화 실패\n"; return 1; }
+    gScene.AddRootActor(std::make_unique<CoordinateGridActor>());
+    // Fixed landmarks make fractional camera motion and axis alignment visible.
+    for (const auto position : { world::WorldPosition{ 32, 0 }, world::WorldPosition{ 0, 32 }, world::WorldPosition{ -32, 0 } })
+        gScene.AddRootActor(std::make_unique<Actor>(position, 12, ActorColor{ 0.9f, 0.55f, 0.2f, 1 }));
+    gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16, ActorColor{ 0.1f, 0.9f, 0.95f, 1 }));
     gOrigin.Rebase(gPlayer->Position());
-    UpdateDebugTitle();
-
-    glutDisplayFunc(RenderScene);
-    glutKeyboardFunc(KeyInput);
+    gLastUpdate = gLastDiagnostics = Clock::now();
+    UpdateTitle(0);
+    glutIgnoreKeyRepeat(1);
+    glutDisplayFunc(RenderScene); glutReshapeFunc(Resize); glutKeyboardFunc(KeyInput); glutCloseFunc(Close);
+    glutTimerFunc(16, Update, 0);
     glutMainLoop();
-
-    gPlayer = nullptr;
-    gRenderer.reset();
+    gPlayer = nullptr; gRenderer.reset();
     return 0;
 }

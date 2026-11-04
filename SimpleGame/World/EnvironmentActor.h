@@ -19,6 +19,9 @@ public:
     void SetView(EnvironmentView view) { view_ = view; }
     void SetSeed(std::uint64_t seed);
     void SetMoving(bool moving) { moving_ = moving; }
+    void SetTerraced(bool terraced) { terraced_ = terraced; referenceReady_ = false; }
+    void SetMonochrome(bool monochrome) { monochrome_ = monochrome; }
+    std::size_t WallCount() const { return frameWalls_; }
     std::uint64_t Seed() const { return seed_; }
     bool Preparing() const { return pending_.valid(); }
     std::size_t PatchCount() const;
@@ -35,6 +38,7 @@ private:
         std::int64_t step = 8;
         int radius = 0;
         std::uint64_t seed = kWorldSeed;
+        bool terraced = true;
     };
     static std::shared_ptr<Mesh> Build(Request request, std::shared_ptr<std::atomic_bool> cancel);
     EnvironmentView view_ = EnvironmentView::Surface;
@@ -46,7 +50,12 @@ private:
     mutable EnvironmentGenerator cameraSampler_;
     mutable WorldPosition lastCamera_{ (std::numeric_limits<std::int64_t>::max)(), 0 };
     mutable float cameraHeight_ = 0;
+    mutable float terraceCameraHeight_ = 0;
     mutable std::array<float, 4> cameraCorners_{};
     bool moving_ = false;
+    bool terraced_ = true, monochrome_ = false;
+    mutable bool referenceReady_ = false;
+    mutable std::size_t frameWalls_ = 0;
+    mutable std::chrono::steady_clock::time_point lastFrame_ = std::chrono::steady_clock::now();
 };
 }

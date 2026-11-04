@@ -29,6 +29,7 @@ Actor* gPlayer = nullptr;
 world::EnvironmentActor* gEnvironment = nullptr;
 Actor* gGrid = nullptr;
 bool gShowGrid = false;
+bool gTerraced = true, gMonochrome = false;
 int gEnvironmentMode = 0;
 world::EnvironmentGenerator gInspector;
 world::FloatingOrigin gOrigin;
@@ -124,6 +125,7 @@ void UpdateTitle(double fps)
     constexpr const wchar_t* modes[] = { L"지표", L"고도", L"경사", L"수분", L"재질", L"부지 참고" };
     std::wostringstream title;
     title << L"v3 지형·환경 | " << modes[gEnvironmentMode] << L" | 높이 " << sample.height << L"m | 경사 " << sample.slope
+        << (gTerraced ? L" | 단차" : L" | 연속면")
         << L" | 수분 " << sample.moisture << L" | 암반 " << sample.rock
         << (gEnvironment->Preparing() ? L" | 환경 준비 중" : L"")
         << ((gInspectionQueued || gInspectionJob.valid()) ? L" | 환경 조사 중" : L"")
@@ -152,6 +154,7 @@ void RenderScene()
                 << " | quads " << gRenderer->FrameQuadCount()
                 << " | cached terrain " << gEnvironment->PatchCount()
                 << " | prepare ms " << gEnvironment->PreparationMilliseconds() << '\n';
+            std::cout << "Visible vertical walls " << gEnvironment->WallCount() << '\n';
             UpdateTitle(fps); gFrames = 0; gLastDiagnostics = now;
         }
     }
@@ -207,6 +210,8 @@ void KeyInput(unsigned char key, int, int)
         if (gInspectionCancel) gInspectionCancel->store(true);
     }
     if (key == 'p' || key == 'P') RequestInspection(true);
+    if (key == 'v' || key == 'V') { gTerraced = !gTerraced; gEnvironment->SetTerraced(gTerraced); }
+    if (key == 't' || key == 'T') { gMonochrome = !gMonochrome; gEnvironment->SetMonochrome(gMonochrome); }
 }
 void SpecialInput(int key, int, int)
 {
@@ -252,8 +257,8 @@ int main(int argc, char** argv)
     auto environment = std::make_unique<world::EnvironmentActor>();
     gEnvironment = environment.get(); gScene.AddRootActor(std::move(environment));
     gGrid = &gScene.AddRootActor(std::make_unique<CoordinateGridActor>()); gGrid->SetVisible(false);
-    gCamera.pixelsPerMeter = 0.25f;
-    gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16, ActorColor{ 0.1f, 0.9f, 0.95f, 1 }));
+    gCamera.pixelsPerMeter = 1.0f;
+    gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16.0f, ActorColor{ 0.1f, 0.9f, 0.95f, 1 }));
     gOrigin.Rebase(gPlayer->Position());
     gLastUpdate = gLastDiagnostics = Clock::now();
     UpdateTitle(0);

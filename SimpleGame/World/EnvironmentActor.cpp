@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "EnvironmentActor.h"
 #include "EnvironmentInspection.h"
+#include "TerrainPresentation.h"
 
 #include <algorithm>
 #include <array>
@@ -58,6 +59,7 @@ struct EnvironmentActor::Mesh
         EnvironmentSample center;
         float light = 1;
         bool shrub = false, rock = false;
+        std::array<float, 4> neighbors{};
     };
     Request request;
     double milliseconds = 0;
@@ -73,6 +75,7 @@ void EnvironmentActor::SetSeed(std::uint64_t seed)
     lastCamera_ = { (std::numeric_limits<std::int64_t>::max)(), 0 };
     if (cancel_) cancel_->store(true);
     active_.reset();
+    referenceReady_ = false;
 }
 std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request, std::shared_ptr<std::atomic_bool> cancel)
 {
@@ -87,8 +90,9 @@ std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request,
         auto found = samples.find(key);
         if (found != samples.end()) return found->second;
         WorldPosition point;
-        if (!TryMove(request.center, x * request.step, z * request.step, point)) return EnvironmentSample{};
-        const auto value = generator.Sample(point);
+        const auto centerOffset = request.terraced ? request.step / 2 : 0;
+        if (!TryMove(request.center, x * request.step + centerOffset, z * request.step + centerOffset, point)) return EnvironmentSample{};
+        const auto value = request.terraced ? PresentedGroundSample(generator, point) : generator.Sample(point);
         samples.emplace(key, value); return value;
     };
     for (int z = -request.radius; z < request.radius; ++z)
@@ -97,7 +101,14 @@ std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request,
             if (cancel->load()) return nullptr;
             Mesh::Patch patch;
             patch.x = static_cast<float>(x * request.step); patch.z = static_cast<float>(z * request.step);
-            patch.samples = { sample(x, z), sample(x + 1, z), sample(x + 1, z + 1), sample(x, z + 1) };
+            if (request.terraced)
+            {
+                const auto top = sample(x, z);
+                patch.samples.fill(top);
+                patch.neighbors = { sample(x - 1, z).height, sample(x + 1, z).height,
+                    sample(x, z - 1).height, sample(x, z + 1).height };
+            }
+            else patch.samples = { sample(x, z), sample(x + 1, z), sample(x + 1, z + 1), sample(x, z + 1) };
             patch.center = patch.samples[0];
             patch.center.height = 0; patch.center.moisture = 0; patch.center.rock = 0;
             patch.center.grass = 0; patch.center.soil = 0; patch.center.waterCoverage = 0;
@@ -137,10 +148,13 @@ std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request,
 }
 void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const CameraView& camera) const
 {
+    frameWalls_ = 0;
     const EnvironmentParameters parameters;
     std::int64_t tileSize = 64;
     while (tileSize * camera.pixelsPerMeter < 192) tileSize *= 2;
     Request request;
+    request.terraced = terraced_;
+    request.step = kTerraceCellMeters;
     request.seed = seed_; request.tile = GridAt(camera.position, tileSize);
     request.center = { camera.position.x - FloorMod(camera.position.x, tileSize), camera.position.z - FloorMod(camera.position.z, tileSize) };
     const double groundRadius = camera.width / (3.4641016 * camera.pixelsPerMeter)
@@ -148,7 +162,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     const double heightMargin = 2 * (std::fabs(parameters.baseHeight) + 1.4 * (parameters.continentalRelief
         + parameters.hillRelief + parameters.detailRelief) + parameters.channelDepth);
     const double radius = groundRadius + heightMargin + tileSize;
-    while (request.step * camera.pixelsPerMeter < 8 || radius / request.step > 80) request.step *= 2;
+    while (request.step * camera.pixelsPerMeter < 8 || radius / request.step > 112) request.step *= 2;
     const auto desiredStep = request.step;
     // Prepare a bounded overview first, and keep panning responsive before refining at rest.
     if (!active_) request.step = (std::max)(request.step * 4, std::int64_t{ 64 });
@@ -158,13 +172,14 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     request.center.z -= FloorMod(request.center.z, request.step);
     request.radius = static_cast<int>(std::ceil(radius / request.step));
     const auto same = [](const Request& a, const Request& b)
-    { return a.seed == b.seed && a.step == b.step && a.radius == b.radius && a.tile.x == b.tile.x && a.tile.z == b.tile.z; };
+    { return a.seed == b.seed && a.terraced == b.terraced && a.step == b.step && a.radius == b.radius && a.tile.x == b.tile.x && a.tile.z == b.tile.z; };
     if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
     {
         try
         {
             auto completed = pending_.get();
             if (completed && completed->request.seed == request.seed
+                && completed->request.terraced == request.terraced
                 && completed->request.tile.x == request.tile.x && completed->request.tile.z == request.tile.z
                 && completed->request.step >= desiredStep) active_ = std::move(completed);
         }
@@ -187,11 +202,19 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
             cameraCorners_[i] = cameraSampler_.HeightAt(point);
         }
         lastCamera_ = cameraCell;
+        terraceCameraHeight_ = PresentedGroundHeight(cameraSampler_, cameraCell);
     }
     const float fx = camera.offset.x < 0 ? camera.offset.x + 1 : camera.offset.x;
     const float fz = camera.offset.z < 0 ? camera.offset.z + 1 : camera.offset.z;
-    cameraHeight_ = (cameraCorners_[0] * (1 - fx) + cameraCorners_[1] * fx) * (1 - fz)
+    const float continuousHeight = (cameraCorners_[0] * (1 - fx) + cameraCorners_[1] * fx) * (1 - fz)
         + (cameraCorners_[3] * (1 - fx) + cameraCorners_[2] * fx) * fz;
+    const bool showTerraces = active_ ? active_->request.terraced : terraced_;
+    const float targetHeight = showTerraces ? terraceCameraHeight_ : continuousHeight;
+    const auto now = std::chrono::steady_clock::now();
+    const float elapsed = static_cast<float>(std::chrono::duration<double>(now - lastFrame_).count());
+    lastFrame_ = now;
+    if (!referenceReady_) { cameraHeight_ = targetHeight; referenceReady_ = true; }
+    else cameraHeight_ += (targetHeight - cameraHeight_) * (1 - std::exp(-(std::min)(elapsed, 0.1f) / 0.18f));
     if (!active_) return;
     // Differences stay small before float conversion; never cast large absolute coordinates to float.
     const auto difference = [](std::int64_t a, std::int64_t b)
@@ -207,7 +230,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     { return ProjectElevated(x + offsetX, z + offsetZ, height - cameraHeight_, camera.pixelsPerMeter); };
     const float depthRange = 8.0f * (active_->request.radius * step + static_cast<float>(heightMargin));
     const auto depth = [&](float x, float z, float height)
-    { return Clamp(0.5f + ((x + offsetX) + (z + offsetZ) - (height - cameraHeight_)) / depthRange); };
+    { return Clamp(0.5f + TerrainViewDepth(x + offsetX, z + offsetZ, height - cameraHeight_) / depthRange); };
     for (const auto& patch : active_->patches)
     {
         const float x = patch.x, z = patch.z;
@@ -215,17 +238,46 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
             project(x, z, patch.samples[0].height), project(x + step, z, patch.samples[1].height),
             project(x + step, z + step, patch.samples[2].height), project(x, z + step, patch.samples[3].height)
         };
-        if (!IntersectsView(corners, camera)) continue;
+        const bool topVisible = IntersectsView(corners, camera);
         std::array<Renderer::SurfaceVertex, 4> vertices;
         for (int i = 0; i < 4; ++i)
         {
             auto color = GroundColor(patch.samples[i], view_);
+            if (monochrome_) color = { 0.68f, 0.70f, 0.72f };
             const float shade = view_ == EnvironmentView::Surface ? patch.light : 1;
             color = { color.r * shade, color.g * shade, color.b * shade };
             const float px = x + ((i == 1 || i == 2) ? step : 0), pz = z + (i >= 2 ? step : 0);
             vertices[i] = { corners[i], depth(px, pz, patch.samples[i].height), color.r, color.g, color.b, 1 };
         }
-        renderer.DrawSurfaceQuad(vertices);
+        if (topVisible) renderer.DrawSurfaceQuad(vertices);
+        if (active_->request.terraced)
+        {
+            const float upper = patch.samples[0].height;
+            const float edges[4][4] = {
+                { x, z, x, z + step }, { x + step, z + step, x + step, z },
+                { x + step, z, x, z }, { x, z + step, x + step, z + step }
+            };
+            constexpr float wallShade[4] = { 0.68f, 0.52f, 0.48f, 0.58f };
+            auto wallColor = Mix(GroundColor(patch.center, view_), { 0.35f, 0.31f, 0.26f }, 0.4f);
+            if (monochrome_) wallColor = { 0.68f, 0.70f, 0.72f };
+            for (int edge = 0; edge < 4; ++edge)
+            {
+                if (upper <= patch.neighbors[edge]) continue;
+                const auto wall = TerraceWall(edges[edge][0], edges[edge][1], edges[edge][2], edges[edge][3],
+                    patch.neighbors[edge], upper);
+                ScreenPoint wallPoints[4];
+                for (int i = 0; i < 4; ++i) wallPoints[i] = project(wall[i].x, wall[i].z, wall[i].height);
+                if (!IntersectsView(wallPoints, camera)) continue;
+                for (int i = 0; i < 4; ++i)
+                {
+                    const float shade = wallShade[edge] * (i < 2 ? 0.78f : 1.0f);
+                    vertices[i] = { wallPoints[i], depth(wall[i].x, wall[i].z, wall[i].height),
+                        wallColor.r * shade, wallColor.g * shade, wallColor.b * shade, 1 };
+                }
+                renderer.DrawSurfaceQuad(vertices); ++frameWalls_;
+            }
+        }
+        if (!topVisible) continue;
         if (view_ == EnvironmentView::Surface && patch.center.waterCoverage > 0.05f)
         {
             // Use corner water coverage to color partially wet banks without flooding a whole coarse tile.

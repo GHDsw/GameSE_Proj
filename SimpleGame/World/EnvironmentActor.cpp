@@ -60,6 +60,7 @@ struct EnvironmentActor::Mesh
         float light = 1;
         bool shrub = false, rock = false;
         std::array<float, 4> neighbors{};
+        std::array<float, 4> waterHeights{};
     };
     Request request;
     double milliseconds = 0;
@@ -84,6 +85,17 @@ std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request,
     auto mesh = std::make_shared<Mesh>();
     mesh->request = request;
     std::map<std::pair<int, int>, EnvironmentSample> samples;
+    std::map<std::pair<int, int>, float> waterLevels;
+    const auto waterLevel = [&](int x, int z)
+    {
+        const auto key = std::make_pair(x, z);
+        const auto cached = waterLevels.find(key);
+        if (cached != waterLevels.end()) return cached->second;
+        WorldPosition point;
+        if (!TryMove(request.center, x * request.step, z * request.step, point)) return 0.0f;
+        const float level = generator.Sample(point).waterHeight;
+        waterLevels.emplace(key, level); return level;
+    };
     const auto sample = [&](int x, int z)
     {
         const auto key = std::make_pair(x, z);
@@ -124,6 +136,9 @@ std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request,
                 - (patch.samples[0].height + patch.samples[1].height)) / (2 * request.step);
             patch.center.slope = std::hypot(dx, dz);
             patch.light = Light(dx, dz);
+            if (request.terraced && patch.center.waterCoverage > 0.05f)
+                patch.waterHeights = { waterLevel(x, z), waterLevel(x + 1, z),
+                    waterLevel(x + 1, z + 1), waterLevel(x, z + 1) };
             // Place objects on a fixed world lattice, independent of render LOD.
             if (request.step <= 32)
             {
@@ -284,10 +299,17 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
             for (int i = 0; i < 4; ++i)
             {
                 const auto& sample = patch.samples[i];
-                const float height = (std::max)(sample.height + 0.03f, sample.waterHeight);
+                const float level = active_->request.terraced ? patch.waterHeights[i] : sample.waterHeight;
+                const float height = (std::max)(sample.height + 0.03f, level);
+                float coverage = sample.waterCoverage;
+                if (active_->request.terraced)
+                {
+                    coverage = Clamp((level - sample.height) / 0.6f);
+                    coverage = coverage * coverage * (3 - 2 * coverage);
+                }
                 const float px = x + ((i == 1 || i == 2) ? step : 0), pz = z + (i >= 2 ? step : 0);
                 vertices[i] = { project(px, pz, height), depth(px, pz, height) - 0.000001f,
-                    0.10f, 0.31f + sample.moisture * 0.04f, 0.40f, sample.waterCoverage * 0.85f };
+                    0.10f, 0.31f + sample.moisture * 0.04f, 0.40f, coverage * 0.85f };
             }
             renderer.DrawSurfaceQuad(vertices);
         }

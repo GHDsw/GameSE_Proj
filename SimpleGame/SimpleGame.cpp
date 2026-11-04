@@ -17,6 +17,7 @@ Licensed under the What The Hell License.
 #include "World/PlayerMovement.h"
 #include "World/EnvironmentActor.h"
 #include "World/EnvironmentInspection.h"
+#include "World/TerrainPresentation.h"
 
 namespace
 {
@@ -124,7 +125,8 @@ void UpdateTitle(double fps)
     const auto sample = gInspector.Sample(position);
     constexpr const wchar_t* modes[] = { L"지표", L"고도", L"경사", L"수분", L"재질", L"부지 참고" };
     std::wostringstream title;
-    title << L"v3 지형·환경 | " << modes[gEnvironmentMode] << L" | 높이 " << sample.height << L"m | 경사 " << sample.slope
+    const float shownHeight = gTerraced ? world::PresentedGroundHeight(gInspector, position) : sample.height;
+    title << L"v3 지형·환경 | " << modes[gEnvironmentMode] << L" | 지면 " << shownHeight << L"m | 경사 " << sample.slope
         << (gTerraced ? L" | 단차" : L" | 연속면")
         << L" | 수분 " << sample.moisture << L" | 암반 " << sample.rock
         << (gEnvironment->Preparing() ? L" | 환경 준비 중" : L"")

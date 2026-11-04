@@ -16,7 +16,7 @@ public:
     }
     void Render(Renderer& renderer, const world::FloatingOrigin& origin, const world::CameraView& camera) const
     {
-        if (actor_) actor_->Render(renderer, origin, camera);
+        if (actor_ && actor_->Visible()) actor_->Render(renderer, origin, camera);
         for (const auto& child : children_) child->Render(renderer, origin, camera);
     }
 private:

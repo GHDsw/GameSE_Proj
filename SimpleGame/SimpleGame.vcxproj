@@ -163,6 +163,8 @@
     <Text Include="ReadMe.txt" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="World\Environment.h" />
+    <ClInclude Include="World\EnvironmentActor.h" />
     <ClInclude Include="World\PlayerMovement.h" />
     <ClInclude Include="World\GridView.h" />
     <ClInclude Include="World\CoordinateGridActor.h" />
@@ -176,6 +178,8 @@
     <ClInclude Include="World\ViewProjection.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="World\Environment.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="World\EnvironmentActor.cpp" />
     <ClCompile Include="Renderer.cpp" />
     <ClCompile Include="RendererQuad.cpp" />
     <ClCompile Include="SimpleGame.cpp" />

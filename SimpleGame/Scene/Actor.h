@@ -18,6 +18,8 @@ public:
     float Elevation() const { return elevation_; }
     void SetElevation(float elevation) { elevation_ = elevation; }
     void SetOffset(world::GroundOffset offset) { offset_ = offset; }
+    bool Visible() const { return visible_; }
+    void SetVisible(bool visible) { visible_ = visible; }
 
     virtual void Render(Renderer& renderer, const world::FloatingOrigin& origin,
         const world::CameraView& camera) const
@@ -37,4 +39,5 @@ private:
     world::GroundOffset offset_;
     float size_, elevation_ = 0.0f;
     ActorColor color_;
+    bool visible_ = true;
 };

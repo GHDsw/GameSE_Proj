@@ -1,0 +1,26 @@
+param([ValidateSet('Debug','Release')][string]$Configuration = 'Debug')
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$v3Root = Split-Path -Parent $PSScriptRoot
+$v3Output = Join-Path $v3Root ".build/v3-environment/$Configuration/tests"
+New-Item -ItemType Directory -Path $v3Output -Force | Out-Null
+if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    $v3Vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    $v3Installation = & $v3Vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if (-not $v3Installation) { throw 'Visual Studio C++ tools were not found.' }
+    & (Join-Path $v3Installation 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+}
+Push-Location $v3Root
+try {
+    foreach ($v3Test in @('WorldCoreTests','V3FoundationTests','EnvironmentTests')) {
+        $v3Objects = Join-Path $v3Output $v3Test
+        New-Item -ItemType Directory -Path $v3Objects -Force | Out-Null
+        $v3Flags = @('/nologo','/std:c++17','/EHsc','/utf-8','/W4')
+        if ($Configuration -eq 'Debug') { $v3Flags += @('/Od','/RTC1','/MDd') }
+        else { $v3Flags += '/O2' }
+        $v3Sources = @("Tests/$v3Test.cpp"); if ($v3Test -eq 'EnvironmentTests') { $v3Sources += 'SimpleGame/World/Environment.cpp' }; & cl.exe @v3Flags @v3Sources "/Fo$v3Objects\" "/Fe$v3Output/$v3Test.exe"
+        if ($LASTEXITCODE -ne 0) { throw "$v3Test compilation failed." }
+        & (Join-Path $v3Output "$v3Test.exe")
+        if ($LASTEXITCODE -ne 0) { throw "$v3Test failed." }
+    }
+} finally { Pop-Location }

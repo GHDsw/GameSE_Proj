@@ -68,4 +68,4 @@
       <Filter>소스 파일\Shaders</Filter>
     </None>
   </ItemGroup>
-<ItemGroup><ClInclude Include="World\PlayerMovement.h" /><ClInclude Include="World\GridView.h" /><ClInclude Include="World\CoordinateGridActor.h" /></ItemGroup></Project>
+<ItemGroup><ClInclude Include="World\PlayerMovement.h" /><ClInclude Include="World\GridView.h" /><ClInclude Include="World\CoordinateGridActor.h" /></ItemGroup><ItemGroup><ClInclude Include="World\Environment.h" /><ClInclude Include="World\EnvironmentActor.h" /><ClCompile Include="World\Environment.cpp" /><ClCompile Include="World\EnvironmentActor.cpp" /></ItemGroup></Project>

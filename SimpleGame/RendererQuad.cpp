@@ -6,7 +6,17 @@ void Renderer::DrawSolidQuad(const world::ScreenPoint (&corners)[4], float r, fl
     constexpr int indices[] = { 0, 1, 2, 0, 2, 3 };
     for (const int index : indices)
         vertices_.push_back({ corners[index].x * 2.0f / width_, corners[index].y * 2.0f / height_,
-            0.0f, r, g, b, a });
+            -1.0f, r, g, b, a });
+}
+void Renderer::DrawSurfaceQuad(const std::array<SurfaceVertex, 4>& corners)
+{
+    constexpr int indices[] = { 0, 1, 2, 0, 2, 3 };
+    for (const int index : indices)
+    {
+        const auto& vertex = corners[index];
+        vertices_.push_back({ vertex.point.x * 2.0f / width_, vertex.point.y * 2.0f / height_,
+            vertex.depth, vertex.r, vertex.g, vertex.b, vertex.a });
+    }
 }
 void Renderer::DrawSolidRect(float x, float y, float, float size, float r, float g, float b, float a)
 {

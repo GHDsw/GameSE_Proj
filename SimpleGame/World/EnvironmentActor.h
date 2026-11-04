@@ -1,0 +1,52 @@
+#pragma once
+
+#include "../Scene/Actor.h"
+#include "Environment.h"
+#include <atomic>
+#include <future>
+#include <array>
+#include <memory>
+
+namespace world
+{
+enum class EnvironmentView { Surface, Height, Slope, Moisture, Materials };
+
+class EnvironmentActor final : public Actor
+{
+public:
+    EnvironmentActor();
+    ~EnvironmentActor();
+    void SetView(EnvironmentView view) { view_ = view; }
+    void SetSeed(std::uint64_t seed);
+    void SetMoving(bool moving) { moving_ = moving; }
+    std::uint64_t Seed() const { return seed_; }
+    bool Preparing() const { return pending_.valid(); }
+    std::size_t PatchCount() const;
+    float CameraHeight() const { return cameraHeight_; }
+    double PreparationMilliseconds() const;
+    void Render(Renderer& renderer, const FloatingOrigin&, const CameraView& camera) const override;
+
+private:
+    struct Mesh;
+    struct Request
+    {
+        WorldPosition center;
+        GridCoordinate tile;
+        std::int64_t step = 8;
+        int radius = 0;
+        std::uint64_t seed = kWorldSeed;
+    };
+    static std::shared_ptr<Mesh> Build(Request request, std::shared_ptr<std::atomic_bool> cancel);
+    EnvironmentView view_ = EnvironmentView::Surface;
+    std::uint64_t seed_ = kWorldSeed;
+    mutable std::shared_ptr<Mesh> active_;
+    mutable std::future<std::shared_ptr<Mesh>> pending_;
+    mutable Request pendingRequest_;
+    mutable std::shared_ptr<std::atomic_bool> cancel_;
+    mutable EnvironmentGenerator cameraSampler_;
+    mutable WorldPosition lastCamera_{ (std::numeric_limits<std::int64_t>::max)(), 0 };
+    mutable float cameraHeight_ = 0;
+    mutable std::array<float, 4> cameraCorners_{};
+    bool moving_ = false;
+};
+}

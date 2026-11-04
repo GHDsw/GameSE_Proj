@@ -163,6 +163,7 @@
     <Text Include="ReadMe.txt" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="World\EnvironmentInspection.h" />
     <ClInclude Include="World\Environment.h" />
     <ClInclude Include="World\EnvironmentActor.h" />
     <ClInclude Include="World\PlayerMovement.h" />

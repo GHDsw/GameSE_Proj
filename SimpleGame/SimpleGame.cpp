@@ -16,6 +16,7 @@ Licensed under the What The Hell License.
 #include "World/CoordinateGridActor.h"
 #include "World/PlayerMovement.h"
 #include "World/EnvironmentActor.h"
+#include "World/EnvironmentInspection.h"
 
 namespace
 {
@@ -36,6 +37,82 @@ world::MovementState gMovement;
 Clock::time_point gLastUpdate = Clock::now(), gLastDiagnostics = Clock::now();
 std::uint64_t gFrames = 0;
 HWND gWindow = nullptr;
+std::future<world::EnvironmentSurvey> gInspectionJob;
+std::shared_ptr<std::atomic_bool> gInspectionCancel;
+world::EnvironmentSurvey gSurvey;
+world::WorldPosition gInspectionCenter;
+std::uint64_t gInspectionId = 0, gPendingInspectionId = 0, gInspectionSeed = 0;
+std::size_t gNextStop = 0;
+bool gInspectionQueued = false, gProfileOnly = false, gJumpAfterSurvey = false;
+
+void MoveTo(world::WorldPosition position)
+{
+    gMovement = {}; gCamera.position = position; gCamera.offset = {};
+    gPlayer->SetPosition(position); gPlayer->SetOffset({}); gOrigin.Rebase(position);
+}
+void VisitNextStop()
+{
+    if (gSurvey.stops.empty()) return;
+    const auto& stop = gSurvey.stops[gNextStop++ % gSurvey.stops.size()];
+    constexpr const char* names[] = { "저경사 지점", "급경사 지점", "수면 지점", "암반 지점" };
+    MoveTo(stop.position);
+    gCamera.pixelsPerMeter = 1;
+    gShowGrid = false; gGrid->SetVisible(false); gEnvironment->SetVisible(true);
+    gEnvironmentMode = 0; gEnvironment->SetView(world::EnvironmentView::Surface);
+    std::cout << names[static_cast<int>(stop.kind)] << " | 위치 " << stop.position.x << ',' << stop.position.z
+        << " | 높이 " << stop.sample.height << "m | 경사 " << stop.sample.slope << '\n';
+}
+void RequestInspection(bool profileOnly)
+{
+    ++gInspectionId;
+    if (gInspectionCancel) gInspectionCancel->store(true);
+    gInspectionCenter = gCamera.position; gInspectionSeed = gEnvironment->Seed();
+    gProfileOnly = profileOnly; gInspectionQueued = true; gJumpAfterSurvey = !profileOnly;
+    if (!profileOnly) { gSurvey = {}; gNextStop = 0; }
+}
+void PollInspection()
+{
+    if (gInspectionJob.valid() && gInspectionJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        try
+        {
+            auto result = gInspectionJob.get();
+            if (!result.canceled && gPendingInspectionId == gInspectionId && result.seed == gEnvironment->Seed())
+            {
+                if (result.profileValid)
+                {
+                    const auto assessment = world::AssessSite(result.footprint);
+                    std::cout << "32m 부지 표본 | 중심 " << result.center.x << ',' << result.center.z
+                        << " | 높이차 " << result.footprint.maximumHeight - result.footprint.minimumHeight
+                        << "m | 최대 경사 " << result.footprint.maximumSlope
+                        << " | 수면 비중 " << result.footprint.waterFraction
+                        << " | 경사 제한 " << assessment.slopeLimited << " | 높이차 제한 " << assessment.reliefLimited
+                        << " | 물 제한 " << assessment.waterLimited
+                        << " | 후보 " << assessment.Suitable() << " (5x5 표본, 전체 부지 보장 아님)\n";
+                }
+                else std::cout << "좌표 범위 때문에 부지 표본을 구할 수 없습니다.\n";
+                if (!result.profileOnly)
+                {
+                    std::cout << "환경 조사 | 표본 " << result.samples << " | 발견 유형 " << result.stops.size()
+                        << "/4 (없는 유형은 강제로 만들지 않음)\n";
+                    gSurvey = std::move(result);
+                    if (gJumpAfterSurvey) VisitNextStop();
+                    gJumpAfterSurvey = false;
+                }
+            }
+        }
+        catch (const std::exception& error) { std::cerr << "Inspection failed: " << error.what() << '\n'; }
+    }
+    if (!gInspectionJob.valid() && gInspectionQueued)
+    {
+        gPendingInspectionId = gInspectionId; gInspectionQueued = false;
+        gInspectionCancel = std::make_shared<std::atomic_bool>(false);
+        const auto seed = gInspectionSeed; const auto center = gInspectionCenter;
+        const auto cancel = gInspectionCancel; const bool profileOnly = gProfileOnly;
+        gInspectionJob = std::async(std::launch::async, [seed, center, profileOnly, cancel]
+        { return world::SurveyEnvironment(seed, center, profileOnly, cancel); });
+    }
+}
 
 bool IsHeld(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 
@@ -44,11 +121,12 @@ void UpdateTitle(double fps)
     const auto position = gPlayer->Position();
     const auto address = world::AddressAt(position);
     const auto sample = gInspector.Sample(position);
-    constexpr const wchar_t* modes[] = { L"지표", L"고도", L"경사", L"수분", L"재질" };
+    constexpr const wchar_t* modes[] = { L"지표", L"고도", L"경사", L"수분", L"재질", L"부지 참고" };
     std::wostringstream title;
     title << L"v3 지형·환경 | " << modes[gEnvironmentMode] << L" | 높이 " << sample.height << L"m | 경사 " << sample.slope
         << L" | 수분 " << sample.moisture << L" | 암반 " << sample.rock
         << (gEnvironment->Preparing() ? L" | 환경 준비 중" : L"")
+        << ((gInspectionQueued || gInspectionJob.valid()) ? L" | 환경 조사 중" : L"")
         << L" | 시드 " << gEnvironment->Seed() << L" | 위치 " << position.x << L"," << position.z
         << L" | 청크 " << address.chunk.x << L"," << address.chunk.z
         << L" | 배율 " << gCamera.pixelsPerMeter << L" | FPS " << static_cast<int>(fps)
@@ -101,6 +179,7 @@ void Update(int)
         gPlayer->SetOffset(gCamera.offset);
     }
     if (gEnvironment) gEnvironment->SetMoving(moving);
+    PollInspection();
     glutPostRedisplay();
     glutTimerFunc(16, Update, 0);
 }
@@ -109,7 +188,7 @@ void KeyInput(unsigned char key, int, int)
     if (key == 27) { glutLeaveMainLoop(); return; }
     if (key == '+' || key == '=') gCamera.pixelsPerMeter = (std::min)(kMaximumPixelsPerMeter, gCamera.pixelsPerMeter * 2);
     if (key == '-' || key == '_') gCamera.pixelsPerMeter = (std::max)(kMinimumPixelsPerMeter, gCamera.pixelsPerMeter * 0.5f);
-    if (key >= '1' && key <= '5')
+    if (key >= '1' && key <= '6')
     {
         gEnvironmentMode = key - '1';
         gEnvironment->SetView(static_cast<world::EnvironmentView>(gEnvironmentMode));
@@ -124,16 +203,24 @@ void KeyInput(unsigned char key, int, int)
         constexpr std::uint64_t seeds[] = { world::kWorldSeed, 42, 987654321 };
         index = (index + 1) % 3;
         gEnvironment->SetSeed(seeds[index]); gInspector = world::EnvironmentGenerator(seeds[index]);
+        ++gInspectionId; gInspectionQueued = false; gSurvey = {}; gNextStop = 0;
+        if (gInspectionCancel) gInspectionCancel->store(true);
     }
+    if (key == 'p' || key == 'P') RequestInspection(true);
 }
 void SpecialInput(int key, int, int)
 {
+    if (key == GLUT_KEY_F6)
+    {
+        if ((glutGetModifiers() & GLUT_ACTIVE_SHIFT) || gSurvey.stops.empty()) RequestInspection(false);
+        else VisitNextStop();
+        return;
+    }
     if (key != GLUT_KEY_PAGE_UP && key != GLUT_KEY_PAGE_DOWN) return;
     world::WorldPosition moved;
     if (world::TryMove(gCamera.position, key == GLUT_KEY_PAGE_UP ? 4096 : -4096, 0, moved))
     {
-        gMovement = {}; gCamera.position = moved; gCamera.offset = {};
-        gPlayer->SetPosition(moved); gPlayer->SetOffset({}); gOrigin.Rebase(moved);
+        MoveTo(moved);
     }
 }
 void Resize(int width, int height)
@@ -142,7 +229,11 @@ void Resize(int width, int height)
     if (gRenderer) gRenderer->Resize(gCamera.width, gCamera.height);
     glutPostRedisplay();
 }
-void Close() { gRenderer.reset(); }
+void Close()
+{
+    if (gInspectionCancel) gInspectionCancel->store(true);
+    gRenderer.reset();
+}
 }
 int main(int argc, char** argv)
 {

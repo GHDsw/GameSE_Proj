@@ -4,6 +4,7 @@
 #include <vector>
 #include <stdexcept>
 #include "../SimpleGame/World/Environment.h"
+#include "../SimpleGame/World/EnvironmentInspection.h"
 
 namespace
 {
@@ -11,6 +12,33 @@ int failures = 0;
 void Check(bool condition, const char* message)
 { if (!condition) { ++failures; std::cerr << "FAIL: " << message << '\n'; } }
 bool Unit(float value) { return std::isfinite(value) && value >= 0 && value <= 1; }
+void TestInspection()
+{
+    world::GroundProfile profile;
+    Check(world::AssessSite(profile).Suitable(), "dry flat footprint is a candidate");
+    profile.maximumSlope = 0.2f;
+    Check(world::AssessSite(profile).slopeLimited && !world::AssessSite(profile).Suitable(), "slope constraint is reported");
+    profile = {}; profile.maximumHeight = 4;
+    Check(world::AssessSite(profile).reliefLimited, "footprint height difference is checked independently of point slope");
+    profile = {}; profile.waterFraction = 1;
+    Check(world::AssessSite(profile).waterLimited && world::AssessSite(profile).valid, "fully wet footprint is valid data but unsuitable");
+    profile.maximumHeight = std::numeric_limits<float>::quiet_NaN();
+    Check(!world::AssessSite(profile).valid, "invalid terrain is not a building candidate");
+    world::EnvironmentSample sample;
+    sample.slope = 0.12f;
+    const float dry = world::PointSuitability(sample);
+    sample.waterCoverage = 0.5f;
+    Check(world::PointSuitability(sample) < dry, "point hint responds continuously to water");
+    sample.waterCoverage = 1;
+    Check(world::PointSuitability(sample) == 0, "submerged point is excluded");
+    const auto cancel = std::make_shared<std::atomic_bool>(true);
+    const auto canceled = world::SurveyEnvironment(42, {}, false, cancel);
+    Check(canceled.canceled && canceled.samples == 0 && canceled.stops.empty(), "canceled survey does not publish invented stops");
+    const auto running = std::make_shared<std::atomic_bool>(false);
+    const auto footprint = world::SurveyEnvironment(42, {}, true, running);
+    Check(footprint.profileOnly && footprint.profileValid && footprint.samples == 0 && footprint.stops.empty(),
+        "footprint-only inspection does not launch a regional survey");
+}
 bool Same(const world::EnvironmentSample& a, const world::EnvironmentSample& b)
 {
     return a.height == b.height && a.waterHeight == b.waterHeight && a.slope == b.slope
@@ -124,7 +152,7 @@ void TestDirectionAndBoundaries()
 }
 int main()
 {
-    TestDeterminismAndEnvironment(); TestControlsAndProfiles(); TestDirectionAndBoundaries();
+    TestInspection(); TestDeterminismAndEnvironment(); TestControlsAndProfiles(); TestDirectionAndBoundaries();
     if (failures == 0) std::cout << "Environment tests passed.\n";
     return failures != 0;
 }

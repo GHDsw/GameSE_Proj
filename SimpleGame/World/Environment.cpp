@@ -241,6 +241,7 @@ bool EnvironmentGenerator::TryProfile(WorldPosition center, std::int64_t halfWid
         profile.maximumSlope = (std::max)(profile.maximumSlope, sample.slope);
         profile.waterFraction += sample.waterCoverage / 25;
     }
+    profile.waterFraction = Clamp(profile.waterFraction);
     output = profile; return true;
 }
 }

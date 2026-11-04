@@ -9,7 +9,7 @@
 
 namespace world
 {
-enum class EnvironmentView { Surface, Height, Slope, Moisture, Materials };
+enum class EnvironmentView { Surface, Height, Slope, Moisture, Materials, Suitability };
 
 class EnvironmentActor final : public Actor
 {

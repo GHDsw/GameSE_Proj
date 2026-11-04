@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "EnvironmentActor.h"
+#include "EnvironmentInspection.h"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +19,11 @@ float Clamp(float value) { return (std::max)(0.0f, (std::min)(1.0f, value)); }
 SurfaceColor Mix(SurfaceColor a, SurfaceColor b, float t) { return { a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t }; }
 SurfaceColor GroundColor(const EnvironmentSample& sample, EnvironmentView view)
 {
+    if (view == EnvironmentView::Suitability)
+    {
+        if (sample.waterCoverage > 0.1f) return { 0.08f, 0.25f, 0.65f };
+        return Mix({ 0.65f, 0.16f, 0.08f }, { 0.15f, 0.65f, 0.25f }, PointSuitability(sample));
+    }
     if (view == EnvironmentView::Height)
     {
         const float gray = Clamp(0.35f + sample.height / 400);

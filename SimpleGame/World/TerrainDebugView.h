@@ -20,20 +20,30 @@ enum class TerrainViewMode
     PeaksAndValleys
 };
 
+struct TerrainViewMetrics
+{
+    bool preparing = false;
+    double buildMilliseconds = 0;
+    std::size_t patches = 0, visibleBatches = 0, totalBatches = 0;
+    std::size_t cachedHeightHits = 0;
+};
+
+class TerrainViewState;
+
 class TerrainDebugView
 {
 public:
+    TerrainDebugView();
+    ~TerrainDebugView();
+    TerrainDebugView(const TerrainDebugView&) = delete;
+    TerrainDebugView& operator=(const TerrainDebugView&) = delete;
     void Render(Renderer& renderer, const TerrainGenerator& terrain,
         WorldPosition focus, float pixelsPerMeter, int viewportSize,
-        TerrainViewMode mode, bool relief = true, bool monochrome = false) const;
+        TerrainViewMode mode, bool relief = true, bool monochrome = false,
+        float fractionX = 0, float fractionZ = 0, float velocityX = 0, float velocityZ = 0) const;
+    TerrainViewMetrics Metrics() const;
+    void Shutdown();
 private:
-    mutable SceneGraph scene_;
-    mutable GridCoordinate cachedTile_{};
-    mutable std::int64_t cachedMeters_ = 0;
-    mutable float cachedScale_ = 0.0f;
-    mutable TerrainViewMode cachedMode_ = TerrainViewMode::Biome;
-    mutable bool cachedRelief_ = false, cachedMonochrome_ = false;
-    mutable const TerrainGenerator* cachedTerrain_ = nullptr;
-    mutable int cachedViewport_ = 0;
+    std::unique_ptr<TerrainViewState> state_;
 };
 }

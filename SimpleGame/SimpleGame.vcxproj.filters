@@ -48,6 +48,9 @@
     <ClInclude Include="World\TerrainSurvey.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="World\ContinuousMovement.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
     <ClInclude Include="World\TerrainDebugView.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>

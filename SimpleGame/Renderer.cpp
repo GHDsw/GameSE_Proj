@@ -168,6 +168,7 @@ GLuint Renderer::CompileShaders(char* filenameVS, char* filenameFS)
 void Renderer::DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a)
 {
     glUseProgram(m_SolidRectShader);
+    glUniform2f(glGetUniformLocation(m_SolidRectShader, "u_DepthTransform"), 1, 0);
     glUniform1i(glGetUniformLocation(m_SolidRectShader, "u_VertexColor"), 0);
 	float newX, newY;
 

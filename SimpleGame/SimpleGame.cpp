@@ -26,6 +26,7 @@ but WITHOUT ANY WARRANTY.
 #include "World/WorldSeed.h"
 #include "World/TerrainDebugView.h"
 #include "World/TerrainSurvey.h"
+#include "World/ContinuousMovement.h"
 
 namespace
 {
@@ -42,6 +43,10 @@ float gPixelsPerMeter = 0.5f;
 bool gRelief = true, gMonochrome = false;
 std::array<world::TerrainLandmark, 5> gLandmarks;
 int gLandmarkIndex = -1;
+world::ContinuousMovement gMovement;
+world::MovementVelocity gVelocity;
+HWND gGameWindow = nullptr;
+auto gLastUpdate = std::chrono::steady_clock::now();
 
 const wchar_t* BiomeName(world::BiomeType biome)
 {
@@ -103,6 +108,7 @@ void UpdateDebugTitle()
         << L" | 시드 " << world::kWorldSeed
         << L" | 지형 생성기 " << world::kTerrainGeneratorVersion
         << L" | 배율 " << gPixelsPerMeter;
+    if (gTerrainView.Metrics().preparing) title << L" | 지형 준비 중";
 
     HWND window = WindowFromDC(wglGetCurrentDC());
     if (window)
@@ -115,6 +121,7 @@ void MovePlayer(std::int64_t dx, std::int64_t dz)
     if (world::TryMove(gPlayer->Position(), dx, dz, moved))
     {
         gPlayer->SetPosition(moved);
+        gMovement.Reset(moved);
         gOrigin.Rebase(moved);
         UpdateDebugTitle();
         glutPostRedisplay();
@@ -130,21 +137,61 @@ void RenderScene()
     if (gRenderer && gRenderer->IsInitialized() && gPlayer)
     {
         gTerrainView.Render(*gRenderer, gTerrain, gPlayer->Position(),
-            gPixelsPerMeter, kWindowSize, gViewMode, gRelief, gMonochrome);
+            gPixelsPerMeter, kWindowSize, gViewMode, gRelief, gMonochrome,
+            gMovement.FractionX(), gMovement.FractionZ(), static_cast<float>(gVelocity.x), static_cast<float>(gVelocity.z));
         const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
         glDisable(GL_DEPTH_TEST);
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
         if (depth) glEnable(GL_DEPTH_TEST);
     }
     glutSwapBuffers();
-    if (gRenderer) std::cout << "Terrain frame | draw calls " << gRenderer->DrawCalls()
-        << " | render ms " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << std::endl;
+    static auto reportStart = std::chrono::steady_clock::now();
+    static unsigned int frames = 0;
+    static double totalMs = 0, maximumMs = 0;
+    const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    totalMs += milliseconds; maximumMs = (std::max)(maximumMs, milliseconds); ++frames;
+    const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - reportStart).count();
+    if (gRenderer && elapsed >= 1)
+    {
+        const auto metrics = gTerrainView.Metrics();
+        std::cout << "Terrain | FPS " << frames / elapsed << " | draw ranges " << gRenderer->DrawCalls()
+            << " | batches " << metrics.visibleBatches << '/' << metrics.totalBatches
+            << " | frame ms avg/max " << totalMs / frames << '/' << maximumMs
+            << " | worker build ms " << metrics.buildMilliseconds << " | height cache hits " << metrics.cachedHeightHits
+            << " | preparing " << metrics.preparing << std::endl;
+        frames = 0; totalMs = maximumMs = 0; reportStart = std::chrono::steady_clock::now();
+    }
+}
+
+void UpdateMovement(int)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const double seconds = (std::min)(0.05, std::chrono::duration<double>(now - gLastUpdate).count());
+    gLastUpdate = now;
+    world::MovementInput input;
+    if (GetForegroundWindow() == gGameWindow)
+    {
+        const auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+        input.left = held('A'); input.right = held('D'); input.up = held('W'); input.down = held('S');
+        input.sprint = held(VK_SHIFT);
+    }
+    gVelocity = world::ScreenMovementVelocity(input, gPixelsPerMeter);
+    if (gPlayer && gMovement.Advance(gVelocity, seconds))
+    {
+        gPlayer->SetPosition(gMovement.Position());
+        gOrigin.Rebase(gPlayer->Position());
+    }
+    static auto titleTime = now;
+    if (now - titleTime >= std::chrono::milliseconds(250)) { UpdateDebugTitle(); titleTime = now; }
+    glutPostRedisplay();
+    glutTimerFunc(16, UpdateMovement, 0);
 }
 
 void KeyInput(unsigned char key, int, int)
 {
     if (key == 27)
     {
+        gTerrainView.Shutdown();
         glutLeaveMainLoop();
         return;
     }
@@ -162,25 +209,7 @@ void KeyInput(unsigned char key, int, int)
         gViewMode = world::TerrainViewMode::PeaksAndValleys;
     else if (key >= '1' && key <= '9')
         gViewMode = static_cast<world::TerrainViewMode>(key - '1');
-    else
-    {
-        const std::int64_t stride = (std::max)(std::int64_t{ 1 },
-            static_cast<std::int64_t>(4.0f / gPixelsPerMeter));
-        const std::int64_t step = stride
-            * ((glutGetModifiers() & GLUT_ACTIVE_SHIFT) ? 8 : 1);
-        std::int64_t dx = 0;
-        std::int64_t dz = 0;
-        switch (key)
-        {
-        case 'a': case 'A': dx = -step; dz = step; break;
-        case 'd': case 'D': dx = step; dz = -step; break;
-        case 'w': case 'W': dx = step; dz = step; break;
-        case 's': case 'S': dx = -step; dz = -step; break;
-        default: return;
-        }
-        MovePlayer(dx, dz);
-        return;
-    }
+    else return; // Movement is sampled every update, independently of key repeat.
 
     UpdateDebugTitle();
     glutPostRedisplay();
@@ -197,6 +226,7 @@ void SpecialKeyInput(int key, int, int)
             gLandmarkIndex = (gLandmarkIndex + 1) % 5;
             if (!gLandmarks[gLandmarkIndex].found) continue;
             gPlayer->SetPosition(gLandmarks[gLandmarkIndex].position);
+            gMovement.Reset(gPlayer->Position());
             gOrigin.Rebase(gPlayer->Position());
             gPixelsPerMeter = gLandmarkIndex == 2 ? 0.125f : gLandmarkIndex >= 3 ? 0.03125f : 0.25f;
             UpdateDebugTitle(); glutPostRedisplay();
@@ -223,6 +253,9 @@ int main(int argc, char** argv)
     glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowSize(kWindowSize, kWindowSize);
     glutCreateWindow("Quarter-view World Terrain");
+    glutSetOption(GLUT_ACTION_ON_WINDOW_CLOSE, GLUT_ACTION_GLUTMAINLOOP_RETURNS);
+    glutIgnoreKeyRepeat(1);
+    gGameWindow = WindowFromDC(wglGetCurrentDC());
 
     if (glewInit() != GLEW_OK)
     {
@@ -242,13 +275,17 @@ int main(int argc, char** argv)
     gPlayer = &gScene.AddRootActor(std::unique_ptr<Actor>(new Actor(
         spawn, 16.0f, { 0.1f, 0.9f, 0.95f, 1.0f })));
     gOrigin.Rebase(gPlayer->Position());
+    gMovement.Reset(gPlayer->Position());
     UpdateDebugTitle();
 
     glutDisplayFunc(RenderScene);
     glutKeyboardFunc(KeyInput);
     glutSpecialFunc(SpecialKeyInput);
+    gLastUpdate = std::chrono::steady_clock::now();
+    glutTimerFunc(0, UpdateMovement, 0);
     glutMainLoop();
 
+    gTerrainView.Shutdown();
     gPlayer = nullptr;
     gRenderer.reset();
     return 0;

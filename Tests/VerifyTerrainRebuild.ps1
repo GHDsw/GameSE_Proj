@@ -11,7 +11,7 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 }
 Push-Location $terrainRoot
 try {
-    foreach ($terrainTest in @('WorldCoreTests', 'TerrainTests')) {
+    foreach ($terrainTest in @('WorldCoreTests', 'TerrainTests', 'ContinuousMovementTests')) {
         $terrainObjects = Join-Path $terrainOutput $terrainTest
         New-Item -ItemType Directory -Force -Path $terrainObjects | Out-Null
         $terrainSources = @("Tests/$terrainTest.cpp")

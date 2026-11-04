@@ -155,6 +155,8 @@ public:
     float ElevationAt(WorldPosition position) const;
     float WaterLevel() const { return parameters_.seaLevelMeters; }
     bool Terraced() const { return version_ >= kTerracedTerrainVersion; }
+    std::uint64_t Seed() const { return worldSeed_; }
+    std::uint32_t Version() const { return version_; }
     float ElevationMagnitudeBound() const;
     bool TrySurface(WorldPosition position, TerrainSurface& output) const;
     bool TryGenerateMacroRegion(GridCoordinate coordinate, TerrainBlock& output) const;

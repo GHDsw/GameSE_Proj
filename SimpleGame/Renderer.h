@@ -26,6 +26,9 @@ public:
 	void DrawSolidQuad(const world::ScreenPoint (&corners)[4],
 		float r, float g, float b, float a);
     void DrawColoredTriangles(const std::vector<ColoredVertex>& vertices);
+    GLuint UploadTerrainMesh(const std::vector<ColoredVertex>& vertices);
+    void DrawTerrainMesh(GLuint buffer, const std::vector<GLint>& starts, const std::vector<GLsizei>& counts,
+        float translateX, float translateY, float scale, float depthScale, float depthOffset);
     void BeginFrame() { m_DrawCalls = 0; }
     unsigned int DrawCalls() const { return m_DrawCalls; }
 

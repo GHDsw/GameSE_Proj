@@ -173,6 +173,7 @@
     <ClInclude Include="World\TerrainDebugView.h" />
     <ClInclude Include="World\TerrainRenderMath.h" />
     <ClInclude Include="World\TerrainSurvey.h" />
+    <ClInclude Include="World\ContinuousMovement.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Renderer.cpp" />

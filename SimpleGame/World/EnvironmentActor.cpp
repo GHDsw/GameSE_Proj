@@ -13,10 +13,10 @@ namespace world
 {
 namespace
 {
-struct Color { float r, g, b; };
+struct SurfaceColor { float r, g, b; };
 float Clamp(float value) { return (std::max)(0.0f, (std::min)(1.0f, value)); }
-Color Mix(Color a, Color b, float t) { return { a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t }; }
-Color GroundColor(const EnvironmentSample& sample, EnvironmentView view)
+SurfaceColor Mix(SurfaceColor a, SurfaceColor b, float t) { return { a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t }; }
+SurfaceColor GroundColor(const EnvironmentSample& sample, EnvironmentView view)
 {
     if (view == EnvironmentView::Height)
     {
@@ -31,8 +31,8 @@ Color GroundColor(const EnvironmentSample& sample, EnvironmentView view)
     if (view == EnvironmentView::Moisture)
         return Mix({ 0.55f, 0.34f, 0.14f }, { 0.08f, 0.38f, 0.65f }, sample.moisture);
     if (view == EnvironmentView::Materials) return { sample.rock, sample.grass, sample.soil };
-    const Color drySoil{ 0.47f, 0.36f, 0.23f }, wetSoil{ 0.23f, 0.23f, 0.15f };
-    Color color = Mix(drySoil, wetSoil, sample.moisture);
+    const SurfaceColor drySoil{ 0.47f, 0.36f, 0.23f }, wetSoil{ 0.23f, 0.23f, 0.15f };
+    SurfaceColor color = Mix(drySoil, wetSoil, sample.moisture);
     color = Mix(color, { 0.27f, 0.38f, 0.19f }, sample.grass);
     return Mix(color, { 0.42f, 0.43f, 0.42f }, sample.rock);
 }
@@ -239,7 +239,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
             const float size = (patch.rock ? 3.0f : 2.0f) * camera.pixelsPerMeter;
             const ScreenPoint silhouette[4] = { { base.x - size, base.y }, { base.x, base.y - size * 0.2f },
                 { base.x + size, base.y }, { base.x, base.y + size } };
-            const Color color = patch.rock ? Color{ 0.44f, 0.44f, 0.40f } : Color{ 0.16f, 0.29f, 0.12f };
+            const SurfaceColor color = patch.rock ? SurfaceColor{ 0.44f, 0.44f, 0.40f } : SurfaceColor{ 0.16f, 0.29f, 0.12f };
             for (int i = 0; i < 4; ++i)
                 vertices[i] = { silhouette[i], depth(x, z, patch.samples[0].height) - 0.000002f, color.r, color.g, color.b, 1 };
             renderer.DrawSurfaceQuad(vertices);

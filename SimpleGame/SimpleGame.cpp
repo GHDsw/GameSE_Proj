@@ -18,6 +18,9 @@ but WITHOUT ANY WARRANTY.
 #include <memory>
 #include <sstream>
 #include <chrono>
+#include <cstring>
+#include <vector>
+#include <initializer_list>
 
 #include "Dependencies/glew.h"
 #include "Dependencies/freeglut.h"
@@ -47,6 +50,12 @@ world::ContinuousMovement gMovement;
 world::MovementVelocity gVelocity;
 HWND gGameWindow = nullptr;
 auto gLastUpdate = std::chrono::steady_clock::now();
+world::MovementInput gTapped;
+bool gVerifyPan = false, gVerificationStarted = false;
+auto gVerificationStart = std::chrono::steady_clock::now();
+unsigned int gVerificationFrames = 0, gVerificationBlankFrames = 0, gVerificationErrors = 0;
+unsigned int gVerificationCoverageSamples = 0, gVerificationCoverageFailures = 0;
+std::vector<double> gVerificationTimes;
 
 const wchar_t* BiomeName(world::BiomeType biome)
 {
@@ -144,11 +153,32 @@ void RenderScene()
         gScene.Render(*gRenderer, gOrigin, gPlayer->Position(), gPixelsPerMeter);
         if (depth) glEnable(GL_DEPTH_TEST);
     }
+    if (gVerifyPan && gVerificationStarted && gVerificationFrames % 15 == 0)
+    {
+        GLint viewport[4]; glGetIntegerv(GL_VIEWPORT, viewport);
+        bool uncovered = false;
+        for (const int x : { 1, viewport[2] / 2, viewport[2] - 2 })
+        for (const int y : { 1, viewport[3] / 2, viewport[3] - 2 })
+        {
+            unsigned char rgb[4]{};
+            glReadPixels(x, y, 1, 1, GL_RGB, GL_UNSIGNED_BYTE, rgb);
+            if (std::abs(static_cast<int>(rgb[0]) - 4) <= 1 && std::abs(static_cast<int>(rgb[1]) - 5) <= 1
+                && std::abs(static_cast<int>(rgb[2]) - 9) <= 1) uncovered = true;
+        }
+        ++gVerificationCoverageSamples;
+        if (uncovered) ++gVerificationCoverageFailures;
+    }
     glutSwapBuffers();
     static auto reportStart = std::chrono::steady_clock::now();
     static unsigned int frames = 0;
     static double totalMs = 0, maximumMs = 0;
     const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (gVerifyPan && gVerificationStarted)
+    {
+        ++gVerificationFrames; gVerificationTimes.push_back(milliseconds);
+        if (gTerrainView.Metrics().visibleBatches == 0) ++gVerificationBlankFrames;
+        if (glGetError() != GL_NO_ERROR) ++gVerificationErrors;
+    }
     totalMs += milliseconds; maximumMs = (std::max)(maximumMs, milliseconds); ++frames;
     const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - reportStart).count();
     if (gRenderer && elapsed >= 1)
@@ -174,8 +204,35 @@ void UpdateMovement(int)
         const auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
         input.left = held('A'); input.right = held('D'); input.up = held('W'); input.down = held('S');
         input.sprint = held(VK_SHIFT);
+        input.left = input.left || gTapped.left; input.right = input.right || gTapped.right;
+        input.up = input.up || gTapped.up; input.down = input.down || gTapped.down;
+        input.sprint = input.sprint || gTapped.sprint;
     }
-    gVelocity = world::ScreenMovementVelocity(input, gPixelsPerMeter);
+    gTapped = {};
+    if (gVerifyPan)
+    {
+        if (!gVerificationStarted && gTerrainView.Metrics().patches > 0 && !gTerrainView.Metrics().preparing)
+        { gVerificationStarted = true; gVerificationStart = now; }
+        if (gVerificationStarted)
+        {
+            const double elapsed = std::chrono::duration<double>(now - gVerificationStart).count();
+            const int phase = static_cast<int>(elapsed / 3);
+            if (phase >= 4)
+            {
+                std::sort(gVerificationTimes.begin(), gVerificationTimes.end());
+                const auto count = gVerificationTimes.size();
+                std::cout << "PAN VERIFY | frames " << gVerificationFrames << " | FPS " << gVerificationFrames / elapsed
+                    << " | p95 render ms " << (count ? gVerificationTimes[static_cast<std::size_t>((count - 1) * 0.95)] : 0)
+                    << " | max render ms " << (count ? gVerificationTimes.back() : 0)
+                    << " | empty terrain frames " << gVerificationBlankFrames << " | GL errors " << gVerificationErrors << std::endl;
+                std::cout << "PAN COVERAGE | samples " << gVerificationCoverageSamples << " | uncovered " << gVerificationCoverageFailures << std::endl;
+                gTerrainView.Shutdown(); glutLeaveMainLoop(); return;
+            }
+            gPixelsPerMeter = phase == 1 ? 0.0078125f : phase == 2 ? 0.125f : phase == 3 ? 4.0f : 0.25f;
+            input = { false, true, true, false, phase == 1 || phase == 2 };
+        }
+    }
+    gVelocity = world::ScreenMovementVelocity(input, (std::max)(gPixelsPerMeter, gTerrainView.DisplayScale(gPixelsPerMeter)));
     if (gPlayer && gMovement.Advance(gVelocity, seconds))
     {
         gPlayer->SetPosition(gMovement.Position());
@@ -198,6 +255,17 @@ void KeyInput(unsigned char key, int, int)
 
     if (!gPlayer)
         return;
+
+    if (key == 'w' || key == 'W' || key == 'a' || key == 'A' || key == 's' || key == 'S' || key == 'd' || key == 'D')
+    {
+        // Preserve a quick tap even if key-down/up both arrive between ticks.
+        gTapped.up = gTapped.up || key == 'w' || key == 'W';
+        gTapped.left = gTapped.left || key == 'a' || key == 'A';
+        gTapped.down = gTapped.down || key == 's' || key == 'S';
+        gTapped.right = gTapped.right || key == 'd' || key == 'D';
+        gTapped.sprint = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
+        return;
+    }
 
     if (key == 'h' || key == 'H') gRelief = !gRelief;
     else if (key == 't' || key == 'T') gMonochrome = !gMonochrome;
@@ -247,6 +315,7 @@ void SpecialKeyInput(int key, int, int)
 
 int main(int argc, char** argv)
 {
+    for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--verify-terrain-pan") == 0) gVerifyPan = true;
     glutInit(&argc, argv);
     glutInitContextVersion(3, 3);
     glutInitContextProfile(GLUT_COMPATIBILITY_PROFILE);
@@ -271,7 +340,9 @@ int main(int argc, char** argv)
     }
 
     gLandmarks = world::SurveyTerrain(gTerrain);
-    const auto spawn = gLandmarks[0].found ? gLandmarks[0].position : world::WorldPosition{ 0, 0 };
+    const auto spawn = gVerifyPan && gLandmarks[1].found ? gLandmarks[1].position
+        : gLandmarks[0].found ? gLandmarks[0].position : world::WorldPosition{ 0, 0 };
+    if (gVerifyPan) gPixelsPerMeter = 0.25f;
     gPlayer = &gScene.AddRootActor(std::unique_ptr<Actor>(new Actor(
         spawn, 16.0f, { 0.1f, 0.9f, 0.95f, 1.0f })));
     gOrigin.Rebase(gPlayer->Position());
@@ -288,5 +359,6 @@ int main(int argc, char** argv)
     gTerrainView.Shutdown();
     gPlayer = nullptr;
     gRenderer.reset();
-    return 0;
+    return gVerificationErrors || (gVerifyPan && (gVerificationFrames < 100 || gVerificationBlankFrames > 0
+        || gVerificationCoverageFailures > 0)) ? 1 : 0;
 }

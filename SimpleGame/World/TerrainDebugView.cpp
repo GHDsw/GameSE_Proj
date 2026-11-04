@@ -120,7 +120,7 @@ struct MeshRequest
 bool SameSettings(const MeshRequest& a, const MeshRequest& b)
 {
     return a.terrain.Seed() == b.terrain.Seed() && a.terrain.Version() == b.terrain.Version()
-        && a.spacing == b.spacing && a.scale == b.scale && a.viewport == b.viewport
+        && a.spacing == b.spacing && a.cacheMeters == b.cacheMeters && a.scale == b.scale && a.viewport == b.viewport
         && a.mode == b.mode && a.relief == b.relief && a.monochrome == b.monochrome;
 }
 bool SameRequest(const MeshRequest& a, const MeshRequest& b)
@@ -178,6 +178,7 @@ struct MeshSourceCache
     }
     TerrainSample Sample(const TerrainGenerator& terrain, WorldPosition p)
     {
+        if (terrain.Terraced()) p = TerrainCellCenter(p);
         const Key key{ p.x, p.z };
         const auto found = samples.find(key);
         if (found != samples.end()) return found->second;
@@ -419,6 +420,7 @@ TerrainDebugView::TerrainDebugView() : state_(std::make_unique<TerrainViewState>
 TerrainDebugView::~TerrainDebugView() = default;
 void TerrainDebugView::Shutdown() { state_.reset(); }
 TerrainViewMetrics TerrainDebugView::Metrics() const { return state_ ? state_->frame.metrics : TerrainViewMetrics{}; }
+float TerrainDebugView::DisplayScale(float fallback) const { return state_ && state_->active ? state_->active->request.scale : fallback; }
 
 void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrain,
     WorldPosition focus, float pixelsPerMeter, int viewportSize, TerrainViewMode mode, bool relief, bool monochrome,
@@ -439,6 +441,18 @@ void TerrainDebugView::Render(Renderer& renderer, const TerrainGenerator& terrai
         if (pixelsPerMeter < 0.125f) while (spacing < 16384 && spacing * pixelsPerMeter < 20) spacing *= 2;
     }
     request.cacheMeters = (std::max)(spacing, std::int64_t{ 128 });
+    const auto screenVelocity = ProjectGround(velocityX, velocityZ, pixelsPerMeter);
+    const float screenSpeed = std::hypot(screenVelocity.x, screenVelocity.y);
+    const bool moving = screenSpeed > 1;
+    const bool fastPan = screenSpeed > 720 && pixelsPerMeter < 1;
+    if (moving)
+    {
+        // During inspection, use map-level geometry until input stops.
+        // The authoritative 32m/24m terrain and movement remain unchanged.
+        const float minimumPixels = fastPan ? 24.0f : 16.0f;
+        while (spacing < 16384 && spacing * pixelsPerMeter < minimumPixels) spacing *= 2;
+        request.cacheMeters = (std::max)(spacing, std::int64_t{ fastPan ? 512 : 256 });
+    }
     const auto lead = [&](float velocity) { return static_cast<std::int64_t>(std::round((std::max)(-static_cast<float>(request.cacheMeters),
         (std::min)(static_cast<float>(request.cacheMeters), velocity * 0.25f)))); };
     WorldPosition predicted;

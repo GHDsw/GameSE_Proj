@@ -42,6 +42,7 @@ public:
         TerrainViewMode mode, bool relief = true, bool monochrome = false,
         float fractionX = 0, float fractionZ = 0, float velocityX = 0, float velocityZ = 0) const;
     TerrainViewMetrics Metrics() const;
+    float DisplayScale(float fallback) const;
     void Shutdown();
 private:
     std::unique_ptr<TerrainViewState> state_;

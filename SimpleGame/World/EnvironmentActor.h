@@ -24,7 +24,10 @@ public:
     std::size_t WallCount() const { return frameWalls_; }
     std::uint64_t Seed() const { return seed_; }
     bool Preparing() const { return pending_.valid(); }
-    bool PreparationBlocked() const { return preparationBlocked_; }
+    bool PreparationLimited() const { return preparationLimited_; }
+    std::size_t PreparedCells() const;
+    std::size_t RequestedCells() const;
+    double FirstDisplayMilliseconds() const { return firstDisplayMilliseconds_; }
     std::size_t PatchCount() const;
     float CameraHeight() const { return cameraHeight_; }
     double PreparationMilliseconds() const;
@@ -32,6 +35,7 @@ public:
 
 private:
     struct Mesh;
+    struct Progress;
     struct Request
     {
         WorldPosition center;
@@ -41,19 +45,23 @@ private:
         std::uint64_t seed = kWorldSeed;
         bool terraced = true;
     };
-    static std::shared_ptr<Mesh> Build(Request request, std::shared_ptr<std::atomic_bool> cancel);
+    static std::shared_ptr<Mesh> Build(Request request, std::shared_ptr<std::atomic_bool> cancel,
+        std::shared_ptr<Progress> progress);
     EnvironmentView view_ = EnvironmentView::Surface;
     std::uint64_t seed_ = kWorldSeed;
     mutable std::shared_ptr<Mesh> active_;
     mutable std::future<std::shared_ptr<Mesh>> pending_;
     mutable Request pendingRequest_;
     mutable std::shared_ptr<std::atomic_bool> cancel_;
+    mutable std::shared_ptr<Progress> progress_;
+    mutable std::uint64_t nextGeneration_ = 0;
     mutable EnvironmentGenerator cameraSampler_;
     mutable WorldPosition lastCamera_{ (std::numeric_limits<std::int64_t>::max)(), 0 };
     mutable float cameraHeight_ = 0;
     mutable float terraceCameraHeight_ = 0;
     mutable std::array<float, 4> cameraCorners_{};
-    mutable bool preparationBlocked_ = false;
+    mutable bool preparationLimited_ = false;
+    mutable double firstDisplayMilliseconds_ = 0;
     bool terraced_ = true, monochrome_ = false;
     mutable bool referenceReady_ = false;
     mutable std::size_t frameWalls_ = 0;

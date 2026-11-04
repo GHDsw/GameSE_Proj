@@ -39,6 +39,28 @@ world::MovementState gMovement;
 Clock::time_point gLastUpdate = Clock::now(), gLastDiagnostics = Clock::now();
 std::uint64_t gFrames = 0;
 HWND gWindow = nullptr;
+class PreparationIndicator final : public Actor
+{
+public:
+    explicit PreparationIndicator(const world::EnvironmentActor* environment)
+        : Actor({}, 0, {}), environment_(environment) {}
+    void Render(Renderer& renderer, const world::FloatingOrigin&, const world::CameraView& camera) const override
+    {
+        if (!environment_->Preparing() && !environment_->PreparationLimited()) return;
+        const float width = (std::min)(320.0f, camera.width * 0.6f);
+        const float y = -camera.height * 0.5f + 28;
+        const auto total = environment_->RequestedCells();
+        const float progress = total ? (std::min)(1.0f, static_cast<float>(environment_->PreparedCells()) / total) : 0;
+        const world::ScreenPoint background[4] = { { -width / 2, y }, { width / 2, y },
+            { width / 2, y + 8 }, { -width / 2, y + 8 } };
+        renderer.DrawSolidQuad(background, 0.18f, 0.20f, 0.24f, 1);
+        const float end = -width / 2 + (std::max)(2.0f, width * progress);
+        const world::ScreenPoint fill[4] = { { -width / 2, y }, { end, y }, { end, y + 8 }, { -width / 2, y + 8 } };
+        renderer.DrawSolidQuad(fill, environment_->PreparationLimited() ? 0.9f : 0.1f, 0.65f, 0.7f, 1);
+    }
+private:
+    const world::EnvironmentActor* environment_;
+};
 std::future<world::EnvironmentSurvey> gInspectionJob;
 std::shared_ptr<std::atomic_bool> gInspectionCancel;
 world::EnvironmentSurvey gSurvey;
@@ -129,8 +151,9 @@ void UpdateTitle(double fps)
     title << L"v3 지형·환경 | " << modes[gEnvironmentMode] << L" | 지면 " << shownHeight << L"m | 경사 " << sample.slope
         << (gTerraced ? L" | 단차" : L" | 연속면")
         << L" | 수분 " << sample.moisture << L" | 암반 " << sample.rock
-        << (gEnvironment->Preparing() ? L" | 환경 준비 중" : L"")
-        << (gEnvironment->PreparationBlocked() ? L" | 원본 셀 준비 범위 한도: 확대 필요" : L"")
+        << (gEnvironment->Preparing() ? L" | 환경 준비 중 " : L" | 준비 ")
+        << gEnvironment->PreparedCells() << L"/" << gEnvironment->RequestedCells()
+        << (gEnvironment->PreparationLimited() ? L" | 근처 원본 셀 표시: 범위 한도" : L"")
         << ((gInspectionQueued || gInspectionJob.valid()) ? L" | 환경 조사 중" : L"")
         << L" | 시드 " << gEnvironment->Seed() << L" | 위치 " << position.x << L"," << position.z
         << L" | 청크 " << address.chunk.x << L"," << address.chunk.z
@@ -156,7 +179,9 @@ void RenderScene()
             std::cout << "FPS " << fps << " | draw calls " << gRenderer->FrameDrawCallCount()
                 << " | quads " << gRenderer->FrameQuadCount()
                 << " | cached terrain " << gEnvironment->PatchCount()
-                << " | prepare ms " << gEnvironment->PreparationMilliseconds() << '\n';
+                << " | prepare ms " << gEnvironment->PreparationMilliseconds()
+                << " | ready " << gEnvironment->PreparedCells() << '/' << gEnvironment->RequestedCells()
+                << " | first display ms " << gEnvironment->FirstDisplayMilliseconds() << '\n';
             std::cout << "Visible vertical walls " << gEnvironment->WallCount() << '\n';
             UpdateTitle(fps); gFrames = 0; gLastDiagnostics = now;
         }
@@ -243,6 +268,7 @@ void Close()
 int main(int argc, char** argv)
 {
     SetConsoleOutputCP(CP_UTF8);
+    std::cout << std::unitbuf;
     glutInit(&argc, argv);
     glutInitContextVersion(3, 3);
     glutInitContextProfile(GLUT_COMPATIBILITY_PROFILE);
@@ -259,6 +285,7 @@ int main(int argc, char** argv)
     gGrid = &gScene.AddRootActor(std::make_unique<CoordinateGridActor>()); gGrid->SetVisible(false);
     gCamera.pixelsPerMeter = 1.0f;
     gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16.0f, ActorColor{ 0.1f, 0.9f, 0.95f, 1 }));
+    gScene.AddRootActor(std::make_unique<PreparationIndicator>(gEnvironment));
     gOrigin.Rebase(gPlayer->Position());
     gLastUpdate = gLastDiagnostics = Clock::now();
     UpdateTitle(0);

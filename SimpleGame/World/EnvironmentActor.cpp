@@ -10,6 +10,9 @@
 #include <iostream>
 #include <map>
 #include <vector>
+#include <deque>
+#include <mutex>
+#include <iterator>
 
 namespace world
 {
@@ -62,14 +65,38 @@ struct EnvironmentActor::Mesh
         std::array<float, 4> neighbors{};
         std::array<float, 4> waterHeights{};
     };
+    struct Batch
+    {
+        std::size_t first = 0, count = 0;
+        float xmin = 0, xmax = 0, zmin = 0, zmax = 0, bottom = 0, top = 0;
+    };
     Request request;
+    std::uint64_t generation = 0;
+    bool complete = false;
     double milliseconds = 0;
     std::vector<Patch> patches;
+    std::vector<Batch> batches;
+};
+struct EnvironmentActor::Progress
+{
+    Request request;
+    std::uint64_t generation = 0;
+    std::atomic<std::size_t> completed{ 0 };
+    std::mutex mutex;
+    std::deque<std::vector<Mesh::Patch>> ready;
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
 };
 EnvironmentActor::EnvironmentActor() : Actor({}, 0, {}) {}
 EnvironmentActor::~EnvironmentActor() { if (cancel_) cancel_->store(true); }
 std::size_t EnvironmentActor::PatchCount() const { return active_ ? active_->patches.size() : 0; }
 double EnvironmentActor::PreparationMilliseconds() const { return active_ ? active_->milliseconds : 0; }
+std::size_t EnvironmentActor::PreparedCells() const
+{ return progress_ ? progress_->completed.load() : PatchCount(); }
+std::size_t EnvironmentActor::RequestedCells() const
+{
+    if (progress_) return static_cast<std::size_t>(progress_->request.radius) * progress_->request.radius * 4;
+    return PatchCount();
+}
 void EnvironmentActor::SetSeed(std::uint64_t seed)
 {
     seed_ = seed; cameraSampler_ = EnvironmentGenerator(seed);
@@ -78,12 +105,16 @@ void EnvironmentActor::SetSeed(std::uint64_t seed)
     active_.reset();
     referenceReady_ = false;
 }
-std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request, std::shared_ptr<std::atomic_bool> cancel)
+std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request, std::shared_ptr<std::atomic_bool> cancel,
+    std::shared_ptr<Progress> progress)
 {
     EnvironmentGenerator generator(request.seed);
     const auto started = std::chrono::steady_clock::now();
     auto mesh = std::make_shared<Mesh>();
     mesh->request = request;
+    mesh->generation = progress->generation;
+    std::vector<Mesh::Patch> batch;
+    batch.reserve(64);
     std::map<std::pair<int, int>, EnvironmentSample> samples;
     std::map<std::pair<int, int>, float> waterLevels;
     const auto waterLevel = [&](int x, int z)
@@ -107,10 +138,9 @@ std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request,
         const auto value = request.terraced ? PresentedGroundSample(generator, point) : generator.Sample(point);
         samples.emplace(key, value); return value;
     };
-    for (int z = -request.radius; z < request.radius; ++z)
-        for (int x = -request.radius; x < request.radius; ++x)
+    const auto buildPatch = [&](int x, int z)
         {
-            if (cancel->load()) return nullptr;
+            if (cancel->load()) return false;
             Mesh::Patch patch;
             patch.x = static_cast<float>(x * request.step); patch.z = static_cast<float>(z * request.step);
             if (request.terraced)
@@ -153,11 +183,28 @@ std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request,
                         && selection > 1 - patch.samples[0].rock * 0.22f;
                 }
             }
-            mesh->patches.push_back(patch);
+            batch.push_back(patch);
+            return true;
+        };
+    // Publish complete 8x8 batches from the center out. Resolution never changes.
+    const int chunkRadius = (request.radius + 7) / 8;
+    for (int ring = 0; ring <= chunkRadius; ++ring)
+        for (int cz = -ring; cz <= ring; ++cz) for (int cx = -ring; cx <= ring; ++cx)
+        {
+            if ((std::max)(std::abs(cx), std::abs(cz)) != ring) continue;
+            for (int z = (std::max)(-request.radius, cz * 8); z < (std::min)(request.radius, (cz + 1) * 8); ++z)
+                for (int x = (std::max)(-request.radius, cx * 8); x < (std::min)(request.radius, (cx + 1) * 8); ++x)
+                    if (!buildPatch(x, z)) return nullptr;
+            if (batch.empty()) continue;
+            const auto count = batch.size();
+            {
+                std::lock_guard<std::mutex> lock(progress->mutex);
+                progress->ready.push_back(std::move(batch));
+            }
+            progress->completed.fetch_add(count);
+            batch = {}; batch.reserve(64);
         }
-    // Painter order follows the fixed camera direction; ground depth is supplied to the GPU.
-    std::stable_sort(mesh->patches.begin(), mesh->patches.end(), [](const Mesh::Patch& a, const Mesh::Patch& b)
-    { return a.x + a.z > b.x + b.z; });
+    mesh->complete = true;
     mesh->milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return mesh;
 }
@@ -181,29 +228,74 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     request.center.x -= FloorMod(request.center.x, request.step);
     request.center.z -= FloorMod(request.center.z, request.step);
     request.radius = static_cast<int>(std::ceil(radius / request.step));
-    constexpr std::uint64_t maximumPreparedCells = 1048576;
-    const auto side = static_cast<std::uint64_t>(request.radius) * 2;
-    const bool blocked = side * side > maximumPreparedCells;
-    if (blocked && !preparationBlocked_)
-        std::cerr << "Full-detail terrain preparation exceeds " << maximumPreparedCells
-            << " cells; zoom in to resume. Existing geometry is retained without resampling.\n";
-    preparationBlocked_ = blocked;
+    constexpr int maximumRadius = 512; // 1,048,576 original cells; never resample.
+    preparationLimited_ = request.radius > maximumRadius;
+    request.radius = (std::min)(request.radius, maximumRadius);
     const auto same = [](const Request& a, const Request& b)
     { return a.seed == b.seed && a.terraced == b.terraced && a.step == b.step && a.radius == b.radius && a.tile.x == b.tile.x && a.tile.z == b.tile.z; };
+    const auto publish = [&]()
+    {
+        if (!progress_ || !same(progress_->request, request)) return;
+        std::deque<std::vector<Mesh::Patch>> ready;
+        {
+            std::lock_guard<std::mutex> lock(progress_->mutex);
+            ready.swap(progress_->ready);
+        }
+        if (ready.empty()) return;
+        if (!active_ || active_->generation != progress_->generation)
+        {
+            active_ = std::make_shared<Mesh>();
+            active_->request = progress_->request; active_->generation = progress_->generation;
+            firstDisplayMilliseconds_ = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - progress_->started).count();
+            std::cout << "First original terrain batch: " << firstDisplayMilliseconds_ << " ms\n";
+        }
+        for (auto& part : ready)
+        {
+            Mesh::Batch bounds;
+            bounds.first = active_->patches.size(); bounds.count = part.size();
+            bounds.xmin = bounds.xmax = part.front().x; bounds.zmin = bounds.zmax = part.front().z;
+            bounds.bottom = bounds.top = part.front().samples[0].height;
+            for (const auto& patch : part)
+            {
+                bounds.xmin = (std::min)(bounds.xmin, patch.x); bounds.xmax = (std::max)(bounds.xmax, patch.x + request.step);
+                bounds.zmin = (std::min)(bounds.zmin, patch.z); bounds.zmax = (std::max)(bounds.zmax, patch.z + request.step);
+                for (const auto& sample : patch.samples)
+                {
+                    bounds.bottom = (std::min)(bounds.bottom, sample.height);
+                    bounds.top = (std::max)(bounds.top, (std::max)(sample.height + 3, sample.waterHeight));
+                }
+                if (request.terraced)
+                    for (const float neighbor : patch.neighbors) bounds.bottom = (std::min)(bounds.bottom, neighbor);
+                for (const float level : patch.waterHeights) bounds.top = (std::max)(bounds.top, level);
+            }
+            active_->batches.push_back(bounds);
+            active_->patches.insert(active_->patches.end(),
+                std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
+        }
+    };
+    publish();
     if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
     {
         try
         {
             auto completed = pending_.get();
-            if (completed && !blocked && same(completed->request, request)) active_ = std::move(completed);
+            if (completed && same(completed->request, request))
+            {
+                publish();
+                if (active_ && active_->generation == completed->generation)
+                { active_->milliseconds = completed->milliseconds; active_->complete = true; }
+            }
         }
         catch (const std::exception& error) { std::cerr << "Environment preparation failed: " << error.what() << '\n'; }
     }
-    if (pending_.valid()) { if (blocked || !same(pendingRequest_, request)) cancel_->store(true); }
-    else if (!blocked && (!active_ || !same(active_->request, request)))
+    if (pending_.valid()) { if (!same(pendingRequest_, request)) cancel_->store(true); }
+    else if (!active_ || !active_->complete || !same(active_->request, request))
     {
         pendingRequest_ = request; cancel_ = std::make_shared<std::atomic_bool>(false);
-        pending_ = std::async(std::launch::async, Build, request, cancel_);
+        progress_ = std::make_shared<Progress>(); progress_->request = request;
+        progress_->generation = ++nextGeneration_;
+        pending_ = std::async(std::launch::async, Build, request, cancel_, progress_);
     }
     WorldPosition cameraCell = camera.position;
     TryMove(camera.position, camera.offset.x < 0 ? -1 : 0, camera.offset.z < 0 ? -1 : 0, cameraCell);
@@ -245,8 +337,28 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     const float depthRange = 8.0f * (active_->request.radius * step + static_cast<float>(heightMargin));
     const auto depth = [&](float x, float z, float height)
     { return Clamp(0.5f + TerrainViewDepth(x + offsetX, z + offsetZ, height - cameraHeight_) / depthRange); };
-    for (const auto& patch : active_->patches)
+    std::vector<const Mesh::Patch*> visiblePatches;
+    for (const auto& batch : active_->batches)
     {
+        const float padding = 3 * camera.pixelsPerMeter;
+        const float left = project(batch.xmin, batch.zmax, batch.bottom).x - padding;
+        const float right = project(batch.xmax, batch.zmin, batch.bottom).x + padding;
+        const float bottom = project(batch.xmin, batch.zmin, batch.bottom).y - padding;
+        const float top = project(batch.xmax, batch.zmax, batch.top).y + padding;
+        const ScreenPoint batchCorners[4] = { { left, bottom }, { right, bottom }, { right, top }, { left, top } };
+        if (!IntersectsView(batchCorners, camera)) continue;
+        for (std::size_t index = batch.first; index < batch.first + batch.count; ++index)
+            visiblePatches.push_back(&active_->patches[index]);
+    }
+    // Keep translucent water in the original back-to-front order regardless of arrival order.
+    std::sort(visiblePatches.begin(), visiblePatches.end(), [](const Mesh::Patch* a, const Mesh::Patch* b)
+    {
+        const float da = a->x + a->z, db = b->x + b->z;
+        return da != db ? da > db : a->z < b->z;
+    });
+    for (const auto* visible : visiblePatches)
+    {
+        const auto& patch = *visible;
         const float x = patch.x, z = patch.z;
         const ScreenPoint corners[4] = {
             project(x, z, patch.samples[0].height), project(x + step, z, patch.samples[1].height),

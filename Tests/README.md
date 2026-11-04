@@ -13,3 +13,10 @@ cl /nologo /std:c++17 /EHsc /W4 Tests\WorldCoreTests.cpp /Fe:WorldCoreTests.exe
 ```
 
 The executable is intentionally not part of the game project.
+
+## v3 environment
+
+Run `Tests/VerifyV3Environment.ps1 -Configuration Debug` (or Release) from the repository root.
+It compiles and runs the world, movement/viewport and environment CPU tests in `.build/v3-environment`.
+These tests do not certify OpenGL visuals, hydrology completeness or urban buildability.
+See `Doc/V3_ENVIRONMENT_STATUS.md` and `Doc/CONTROLS.txt` for scope and manual checks.

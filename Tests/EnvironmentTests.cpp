@@ -92,6 +92,11 @@ void TestControlsAndProfiles()
 }
 void TestDirectionAndBoundaries()
 {
+    const world::EnvironmentGenerator distant;
+    for (const auto position : { world::WorldPosition{ 9000000000000LL, -9000000000000LL },
+        world::WorldPosition{ (std::numeric_limits<std::int64_t>::min)(), 0 },
+        world::WorldPosition{ (std::numeric_limits<std::int64_t>::max)(), -1 } })
+        Check(std::isfinite(distant.HeightAt(position)), "large and extreme coordinates do not overflow terrain queries");
     double xEnergy = 0, zEnergy = 0;
     for (const std::uint64_t seed : { 42ULL, 987654321ULL, 92341ULL })
     {

@@ -29,13 +29,16 @@ framebuffer movement and display-mode invalidation. It writes a BMP and verifica
 The native executable also accepts `--verify-render-cache` and optional
 `--verify-render-cache-image=<path.bmp>` for a previously built binary.
 
-## H1a hydrology
+## H1a/H1b hydrology
 
 `Tests/VerifyV3Environment.ps1 -Configuration Debug` (or Release) also runs HydrologyTests.
 This checks finite-domain drainage, explicit terminals (including inland basins), flat handling,
 potential lake storage, and a minimax oracle on 100 random small terrains.
-The 512x512 fixture reports analysis plus validation time. It does not certify real-world
-water balance, a nested depression hierarchy, continent generation, or game rendering.
+Nested and multiway plateau fixtures also check depression storage and contracted flow graphs.
+An independent inundation-component oracle checks hierarchy membership/counts at every ground
+level in 100 small random terrains. The 512x512 fixture reports analysis plus validation time.
+These tests do not certify real-world water balance, actual lake levels or game rendering.
+See `Doc/V3_LAKE_TOPOLOGY_STATUS.md` for the remaining terminal-basin and integration limits.
 
 ## C0 continent fields
 

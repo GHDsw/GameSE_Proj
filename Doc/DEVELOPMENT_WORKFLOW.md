@@ -2,7 +2,7 @@
 
 2026-11-04 사용자 지시. 이전 Phase 운영 지침보다 우선한다.
 
-- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/continent-foundation`이며 H1a 기반 da810e9에서 분기했다. 이전 작업은 `v3/hydrology-basins` 등에 보존한다. main 병합은 사용자가 결정한다.
+- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/depression-hierarchy`이며 대륙 기반 a5f3257에서 분기했다. 이전 작업은 각 v3 브랜치에 보존한다. main 병합은 사용자가 결정한다.
 - 첫 기준은 `c08cd8c`다. 지형 생성 최초 커밋 `50d1711` 직전이며 쿼터뷰·월드 좌표·Actor/Scene Graph를 보존한다.
 - `codex/phase6`, `codex/terrain-rebuild`, `codex/terrain-elevation`은 과거 결과 비교용으로 남긴다.
 - 코드·테스트·문서를 작은 단위로 커밋한다. IDE 상태·빌드 산출물은 커밋하지 않는다.
@@ -32,3 +32,5 @@
 새 강·유역·건조 환경 생성의 설계는 V3_HYDROLOGY_DESIGN.md를 따른다. H1a 구현은 V3_HYDROLOGY_STATUS.md, 대륙 골격 선행 생성 보완은 V3_CONTINENT_PLAN.md를 따른다. 아직 새 강 외형이 실제 월드에 연결된 것은 아니다.
 
 C0 대륙 필드와 배수 분석 입력의 구현/검증 범위는 V3_CONTINENT_STATUS.md를 따른다. 게임 기본 지형 교체는 후속 통합 사항이다.
+
+H1b 중첩 분지/축약 그래프와 대륙 버전 2의 배치 보완은 V3_LAKE_TOPOLOGY_STATUS.md를 따른다. 실제 물 수지와 강 외형은 다음 H2 이후 작업이다.

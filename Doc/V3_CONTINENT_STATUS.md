@@ -2,6 +2,8 @@
 
 2026-11-09 / `v3/continent-foundation` / da810e9에서 분기.
 
+아래는 대륙 버전 1의 기록이다. 대륙 버전 2의 크기/중심 이동/확률 변경과 현재 검사 수치는 V3_LAKE_TOPOLOGY_STATUS.md를 따른다.
+
 ## 구현한 범위
 
 - ContinentField: 전역 좌표/시드에서 대륙 후보·빈 해역·부속 섬을 결정한다.

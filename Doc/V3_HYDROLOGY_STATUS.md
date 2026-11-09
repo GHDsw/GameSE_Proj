@@ -2,6 +2,8 @@
 
 2026-11-09 / `v3/hydrology-basins` / 설계 브랜치 628bc35에서 분기.
 
+아래는 H1a 시점의 기록이다. 이후 중첩 분지/호수 축약 그래프 구현은 V3_LAKE_TOPOLOGY_STATUS.md를 따른다.
+
 ## 구현
 
 - Hydrology.h/.cpp에 OpenGL/Actor와 독립된 순수 CPU 분석기 추가.

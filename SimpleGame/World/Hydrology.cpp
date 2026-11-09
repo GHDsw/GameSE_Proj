@@ -1,4 +1,5 @@
 #include "Hydrology.h"
+#include "LakeTopology.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -148,8 +149,8 @@ HydrologyResult BuildHydrology(const HydrologyDomain& domain, const std::atomic_
         cell.outlet = result.cells[cell.downstream].outlet;
     }
 
-    // Top-level potential flooded components only. Nested minima are intentionally
-    // NOT treated as one equilibrated lake until the depression hierarchy is built.
+    // Top-level potential flooded components. Lower-water connectivity is retained
+    // separately by the subsequent depression hierarchy build.
     std::vector<HydrologyIndex> work;
     for (HydrologyIndex start = 0; start < count; ++start)
     {
@@ -191,6 +192,9 @@ HydrologyResult BuildHydrology(const HydrologyDomain& domain, const std::atomic_
             return Failure(HydrologyStatus::InvalidInput, "Lake capacity exceeds numeric range");
         result.lakes.push_back(std::move(lake));
     }
+    if (!BuildLakeTopology(result, cancel))
+        return Failure(Canceled(cancel) ? HydrologyStatus::Canceled : HydrologyStatus::InvalidInput,
+            "Lake topology was canceled or failed its connectivity invariants");
     result.status = HydrologyStatus::Ready;
     result.message = "Drainage and potential lake footprints ready; no water balance solved";
     return result;

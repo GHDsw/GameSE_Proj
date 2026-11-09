@@ -68,7 +68,63 @@ void CheckGraph(const world::HydrologyDomain& domain, const world::HydrologyResu
             expected += (lake.spillHeight - domain.elevations[index]) * domain.cellMeters * domain.cellMeters;
         }
         Check(std::abs(lake.CapacityAt(lake.spillHeight) - expected) < 1e-6, "spill storage matches independent volume sum");
+        Check(lake.hierarchyRoot < result.depressions.size(), "potential lake has a hierarchy root");
+        if (lake.hierarchyRoot < result.depressions.size())
+        {
+            const auto& root = result.depressions[lake.hierarchyRoot];
+            Check(root.parent == world::kNoHydrologyCell && root.subtreeCells == lake.cells.size(), "hierarchy root spans its potential lake");
+            Check(std::abs(root.capacityAtSpill - expected) < 1e-6, "hierarchy preserves full potential storage");
+        }
     }
+    std::vector<int> owners(result.cells.size(), 0);
+    for (std::size_t n = 0; n < result.depressions.size(); ++n)
+    {
+        const auto& node = result.depressions[n];
+        Check(node.activationHeight < node.spillHeight, "plateau events create no zero-height hierarchy nodes");
+        Check(node.children.empty() || node.children.size() >= 2, "only real merges create parents");
+        for (const auto cell : node.ownCells)
+        { ++owners[cell]; Check(result.cells[cell].depression == n, "cell points at its unique owning depression"); }
+        for (const auto child : node.children)
+        {
+            Check(child < n && result.depressions[child].parent == n, "children precede parents and link back");
+            Check(result.depressions[child].spillHeight == node.activationHeight, "child fills to parent merge saddle");
+        }
+        Check(node.spillInside < result.cells.size() && node.spillOutside < result.cells.size(), "depression has a real spill pair");
+    }
+    for (std::size_t i = 0; i < result.cells.size(); ++i)
+    {
+        Check(owners[i] == (result.cells[i].lake == world::kNoHydrologyCell ? 0 : 1), "footprint cells owned once without ancestor copies");
+        Check(result.cells[i].flowNode < result.flowGraph.size(), "every cell belongs to a collapsed flow node");
+    }
+    for (std::size_t n = 0; n < result.flowGraph.size(); ++n)
+        Check(result.flowGraph[n].downstream == world::kNoHydrologyCell || result.flowGraph[n].downstream < n,
+            "lake contraction preserves downstream-first acyclic graph");
+}
+void TestNestedDepressions()
+{
+    auto domain = Domain(9, 5, 10);
+    domain.boundary[0] = world::HydrologyBoundary::Divide;
+    domain.boundary[26] = world::HydrologyBoundary::Outlet; domain.elevations[26] = 0;
+    const double floors[] = {1, 4, 2, 6, 3, 7, 8};
+    for (int x = 1; x <= 7; ++x) domain.elevations[18 + x] = floors[x - 1];
+    const auto nested = world::BuildHydrology(domain); CheckGraph(domain, nested);
+    Check(nested.lakes.size() == 1 && nested.depressions.size() == 5, "three pools form two nested merges");
+    if (nested.depressions.size() != 5) return;
+    const auto& root = nested.depressions[nested.lakes[0].hierarchyRoot];
+    Check(root.activationHeight == 6 && root.spillHeight == 8 && root.capacityAtSpill == 100, "outer pool has correct saddle and capacity");
+    bool first = false, second = false, merged = false;
+    for (const auto& node : nested.depressions)
+    {
+        if (node.children.empty() && node.activationHeight == 1) first = node.spillHeight == 4 && node.capacityAtSpill == 12;
+        if (node.children.empty() && node.activationHeight == 2) second = node.spillHeight == 4 && node.capacityAtSpill == 8;
+        if (node.activationHeight == 4) merged = node.spillHeight == 6 && node.capacityAtSpill == 44;
+    }
+    Check(first && second && merged, "inner pools retain independent storage before they merge");
+    domain.elevations[22] = 4; // Both saddles now activate at the same level.
+    const auto plateau = world::BuildHydrology(domain); CheckGraph(domain, plateau);
+    Check(plateau.depressions.size() == 4, "same-height saddles merge atomically");
+    if (!plateau.lakes.empty())
+        Check(plateau.depressions[plateau.lakes[0].hierarchyRoot].children.size() == 3, "plateau creates one three-way merge");
 }
 void TestSlopeAndFlat()
 {
@@ -200,6 +256,46 @@ void TestMinimaxOracle()
         }
         for (std::size_t i = 0; i < expected.size(); ++i)
             Check(result.cells[i].drainageHeight == expected[i], "priority flood equals independent minimax oracle");
+        // Independent connectivity oracle: flood the raw footprint at every distinct
+        // ground height and compare components against the hierarchy's active pools.
+        for (std::size_t l = 0; l < result.lakes.size(); ++l)
+        {
+            const auto& lake = result.lakes[l];
+            for (const auto level : lake.sortedGround)
+            {
+                std::vector<bool> seen(result.cells.size(), false);
+                std::size_t components = 0, active = 0;
+                for (const auto& node : result.depressions)
+                    if (node.lake == l && node.activationHeight <= level && level < node.spillHeight) ++active;
+                for (const auto start : lake.cells)
+                {
+                    if (seen[start] || result.cells[start].groundHeight > level) continue;
+                    ++components;
+                    auto owner = result.cells[start].depression;
+                    while (result.depressions[owner].parent != world::kNoHydrologyCell
+                        && result.depressions[result.depressions[owner].parent].activationHeight <= level)
+                        owner = result.depressions[owner].parent;
+                    std::vector<world::HydrologyIndex> queue{start}; seen[start] = true;
+                    for (std::size_t cursor = 0; cursor < queue.size(); ++cursor)
+                    {
+                        const auto cell = queue[cursor]; auto actual = result.cells[cell].depression;
+                        while (result.depressions[actual].parent != world::kNoHydrologyCell
+                            && result.depressions[result.depressions[actual].parent].activationHeight <= level)
+                            actual = result.depressions[actual].parent;
+                        Check(actual == owner, "hierarchy matches raw inundation component membership");
+                        for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx)
+                        {
+                            const int x = static_cast<int>(cell % domain.width) + dx, z = static_cast<int>(cell / domain.width) + dz;
+                            if (x < 0 || z < 0 || x >= static_cast<int>(domain.width) || z >= static_cast<int>(domain.height)) continue;
+                            const auto next = static_cast<world::HydrologyIndex>(z * domain.width + x);
+                            if (!seen[next] && result.cells[next].lake == l && result.cells[next].groundHeight <= level)
+                            { seen[next] = true; queue.push_back(next); }
+                        }
+                    }
+                }
+                Check(components == active, "hierarchy pool count matches independently flooded raw terrain");
+            }
+        }
     }
 }
 void TestAnalysisBudget()
@@ -217,7 +313,7 @@ void TestAnalysisBudget()
 }
 int main()
 {
-    TestSlopeAndFlat(); TestBowl(); TestDivides(); TestInlandTerminal(); TestInvalidAndPending(); TestMinimaxOracle(); TestAnalysisBudget();
+    TestSlopeAndFlat(); TestBowl(); TestDivides(); TestInlandTerminal(); TestNestedDepressions(); TestInvalidAndPending(); TestMinimaxOracle(); TestAnalysisBudget();
     if (failures) { std::cerr << failures << " hydrology checks failed\n"; return 1; }
     std::cout << "Hydrology tests passed.\n"; return 0;
 }

@@ -9,7 +9,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kHydrologyVersion = 1;
+constexpr std::uint32_t kHydrologyVersion = 2;
 using HydrologyIndex = std::uint32_t;
 constexpr HydrologyIndex kNoHydrologyCell = UINT32_MAX;
 
@@ -44,20 +44,39 @@ struct DrainageCell
     HydrologyIndex outlet = kNoHydrologyCell;
     HydrologyIndex order = kNoHydrologyCell;
     HydrologyIndex lake = kNoHydrologyCell;
+    HydrologyIndex depression = kNoHydrologyCell, flowNode = kNoHydrologyCell;
     HydrologyBoundary boundary = HydrologyBoundary::Interior;
 };
 
 // Potential inundation footprint at the external spill level, NOT an actual lake.
-// Nested sub-basins and their lower-water connections are a separate H1 follow-up.
+// Actual water level still requires a water balance; hierarchyRoot describes lower-water connectivity.
 struct PotentialLake
 {
     HydrologyIndex id = kNoHydrologyCell; // Minimum domain-local row-major cell in footprint.
     HydrologyIndex spillInside = kNoHydrologyCell, spillOutside = kNoHydrologyCell;
     double spillHeight = 0, cellArea = 0;
+    HydrologyIndex hierarchyRoot = kNoHydrologyCell;
     std::vector<HydrologyIndex> cells;
     std::vector<double> sortedGround, prefixGround; // Prefix has n+1 entries.
     double CapacityAt(double waterHeight) const; // m^3, clipped to spillHeight.
     double AreaAt(double waterHeight) const; // m^2, strictly submerged cells.
+};
+
+struct DepressionNode
+{
+    HydrologyIndex lake = kNoHydrologyCell, parent = kNoHydrologyCell;
+    HydrologyIndex spillInside = kNoHydrologyCell, spillOutside = kNoHydrologyCell;
+    double activationHeight = 0, spillHeight = 0, capacityAtSpill = 0;
+    double capacityAtActivation = 0; // Filled children; subtract from total to avoid counting their storage twice.
+    std::size_t subtreeCells = 0;
+    double relativeGroundSum = 0; // Relative to this potential lake's minimum floor.
+    std::vector<HydrologyIndex> children, ownCells;
+};
+struct HydrologyFlowNode
+{
+    // One dry cell OR one collapsed potential lake. Index is downstream-first order.
+    HydrologyIndex cell = kNoHydrologyCell, lake = kNoHydrologyCell;
+    HydrologyIndex downstream = kNoHydrologyCell;
 };
 
 struct HydrologyResult
@@ -71,6 +90,8 @@ struct HydrologyResult
     // Downstream precedes upstream. Reverse this for later flow accumulation.
     std::vector<HydrologyIndex> drainageOrder;
     std::vector<PotentialLake> lakes;
+    std::vector<DepressionNode> depressions; // Children precede parents; not actual filled lakes.
+    std::vector<HydrologyFlowNode> flowGraph;
 };
 
 // Pure CPU analysis. No implicit boundary outlets, terrain edits, flow or rendering.

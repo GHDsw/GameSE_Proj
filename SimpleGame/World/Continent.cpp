@@ -52,11 +52,16 @@ ContinentDescriptor ContinentField::Describe(GridCoordinate slot) const
     if (found != descriptors_.end()) return found->second;
     ContinentDescriptor result; result.slot = slot;
     result.id = StableId(seed_, SeedCategory::Continent, slot, 1, kContinentVersion);
-    result.present = Unit(Mix64(result.id ^ 1)) < 0.72;
-    result.offsetX = static_cast<std::int64_t>((Unit(Mix64(result.id ^ 2)) * 2 - 1) * 14000);
-    result.offsetZ = static_cast<std::int64_t>((Unit(Mix64(result.id ^ 3)) * 2 - 1) * 14000);
-    result.radiusX = 110000 + Unit(Mix64(result.id ^ 4)) * 40000;
-    result.radiusZ = 85000 + Unit(Mix64(result.id ^ 5)) * 50000;
+    result.present = Unit(Mix64(result.id ^ 1)) < 0.65;
+    result.sizeScale = 0.7 + Unit(Mix64(result.id ^ 8)) * 0.3;
+    result.radiusX = (100000 + Unit(Mix64(result.id ^ 4)) * 75000) * result.sizeScale;
+    result.radiusZ = (70000 + Unit(Mix64(result.id ^ 5)) * 80000) * result.sizeScale;
+    // Small groups can move farther from the slot center. The complete group
+    // still fits its fixed ocean-bounded analysis domain, including warped coast/islands.
+    const double support = (std::max)((std::max)(result.radiusX, result.radiusZ) * 1.2 + 10000, 205000 * result.sizeScale);
+    const double jitter = kContinentAnalysisRadius - support - 12000;
+    result.offsetX = static_cast<std::int64_t>((Unit(Mix64(result.id ^ 2)) * 2 - 1) * jitter);
+    result.offsetZ = static_cast<std::int64_t>((Unit(Mix64(result.id ^ 3)) * 2 - 1) * jitter);
     result.rotation = Unit(Mix64(result.id ^ 6)) * 2 * pi;
     for (int i = 0; i < 3; ++i) result.phase[i] = Unit(Mix64(result.id ^ (10 + i))) * 2 * pi;
     result.islands = static_cast<int>(Mix64(result.id ^ 7) % 4);
@@ -83,9 +88,11 @@ ContinentSample ContinentField::Sample(WorldPosition point) const
     for (int i = 0; i < descriptor.islands; ++i)
     {
         const auto key = Mix64(descriptor.id ^ (201 + i));
-        const double theta = Unit(key) * 2 * pi, radius = 155000 + Unit(Mix64(key)) * 25000;
-        const double size = 6000 + Unit(Mix64(key ^ 1)) * 14000;
-        distance = (std::max)(distance, size - std::hypot(u - std::cos(theta) * radius, v - std::sin(theta) * radius));
+        const double theta = Unit(key) * 2 * pi, radius = (155000 + Unit(Mix64(key)) * 25000) * descriptor.sizeScale;
+        const double size = (6000 + Unit(Mix64(key ^ 1)) * 14000) * descriptor.sizeScale;
+        const double ix = u - std::cos(theta) * radius, iz = v - std::sin(theta) * radius;
+        const double irregular = 1 + 0.1 * std::sin(3 * std::atan2(iz, ix) + descriptor.phase[i]);
+        distance = (std::max)(distance, size * irregular - std::hypot(ix, iz));
     }
     sample.coastDistance = (std::max)(-50000.0, distance);
     if (distance <= 0)

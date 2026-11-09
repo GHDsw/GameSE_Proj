@@ -4,7 +4,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kContinentVersion = 1;
+constexpr std::uint32_t kContinentVersion = 2;
 constexpr std::int64_t kContinentSlotMeters = 524288;
 constexpr std::int64_t kContinentAnalysisRadius = 245760;
 
@@ -15,6 +15,7 @@ struct ContinentDescriptor
     bool present = false;
     std::int64_t offsetX = 0, offsetZ = 0;
     double radiusX = 0, radiusZ = 0, rotation = 0;
+    double sizeScale = 1;
     double phase[3]{};
     int islands = 0;
     bool TryCenter(WorldPosition& output) const;

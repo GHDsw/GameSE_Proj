@@ -22,13 +22,17 @@ void TestFields()
     for (std::uint64_t seed : {world::kWorldSeed, std::uint64_t{42}, std::uint64_t{987654321}})
     {
         const world::ContinentField field(seed), reverse(seed);
-        int occupied = 0, empty = 0, islands = 0;
+        int occupied = 0, empty = 0, islands = 0, shifted = 0;
         double minimumRadius = 1e9, maximumRadius = 0;
         for (std::int64_t z = -3; z <= 3; ++z) for (std::int64_t x = -3; x <= 3; ++x)
         {
             const auto descriptor = field.Describe({x, z});
             if (descriptor.present) ++occupied; else ++empty;
             islands += descriptor.islands;
+            if (std::abs(descriptor.offsetX) > 14000 || std::abs(descriptor.offsetZ) > 14000) ++shifted;
+            const double support = (std::max)((std::max)(descriptor.radiusX, descriptor.radiusZ) * 1.2 + 10000, 205000 * descriptor.sizeScale);
+            Check(support + std::abs(descriptor.offsetX) < world::kContinentAnalysisRadius
+                && support + std::abs(descriptor.offsetZ) < world::kContinentAnalysisRadius, "jitter respects analytic finite support bound");
             minimumRadius = (std::min)(minimumRadius, descriptor.radiusX);
             maximumRadius = (std::max)(maximumRadius, descriptor.radiusX);
             world::WorldPosition center;
@@ -45,6 +49,7 @@ void TestFields()
         }
         Check(occupied > 0 && empty > 0 && islands > 0 && maximumRadius - minimumRadius > 10000,
             "layout has variable continent sizes, islands and empty sea regions");
+        Check(shifted > 5, "size-dependent offsets move multiple groups beyond former small jitter");
         for (int i = 0; i < 1200; ++i)
         {
             const world::WorldPosition point{ i * 7919LL - 4000000, i * 3571LL - 2000000 };

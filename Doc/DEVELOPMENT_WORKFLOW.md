@@ -2,7 +2,7 @@
 
 2026-11-04 사용자 지시. 이전 Phase 운영 지침보다 우선한다.
 
-- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/terrain-full-detail`이며 높이 표현 기반 761abde에서 분기했다. 이전 작업은 각 브랜치에 보존한다.
+- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/terrain-render-cache`이며 원본 해상도 기반 dc28b46에서 분기했다. 이전 작업은 각 브랜치에 보존한다.
 - 첫 기준은 `c08cd8c`다. 지형 생성 최초 커밋 `50d1711` 직전이며 쿼터뷰·월드 좌표·Actor/Scene Graph를 보존한다.
 - `codex/phase6`, `codex/terrain-rebuild`, `codex/terrain-elevation`은 과거 결과 비교용으로 남긴다.
 - 코드·테스트·문서를 작은 단위로 커밋한다. IDE 상태·빌드 산출물은 커밋하지 않는다.
@@ -26,3 +26,5 @@
 현재 환경 조사와 부지 진단은 V3_INSPECTION_STATUS.md를 따른다. 도시 생성 완료로 간주하지 않는다.
 
 높이 표현의 필수 기준은 평탄한 윗면·수직 측면·명암·깊이 가림이다. 세부 결과와 빌드/화면 검증은 V3_HEIGHT_PRESENTATION_STATUS.md를 따른다.
+
+이동 중 렌더링 재사용과 검증은 V3_RENDER_CACHE_STATUS.md를 따른다.

@@ -1,6 +1,5 @@
 #pragma once
 #include <atomic>
-#include <list>
 #include <unordered_map>
 #include <stdexcept>
 #include "TerrainPresentation.h"
@@ -21,7 +20,18 @@ class EnvironmentSampleCache
         { return static_cast<std::size_t>(Mix64(static_cast<std::uint64_t>(key.x))
             ^ Mix64(static_cast<std::uint64_t>(key.z)) ^ static_cast<std::uint64_t>(key.presented)); }
     };
-    struct Entry { EnvironmentSample sample; std::list<Key>::iterator recent; };
+    struct Entry { Key key; EnvironmentSample sample; Entry* previous = nullptr; Entry* next = nullptr; };
+    void Unlink(Entry* entry)
+    {
+        if (entry->previous) entry->previous->next = entry->next; else head_ = entry->next;
+        if (entry->next) entry->next->previous = entry->previous; else tail_ = entry->previous;
+    }
+    void LinkFront(Entry* entry)
+    {
+        entry->previous = nullptr; entry->next = head_;
+        if (head_) head_->previous = entry; else tail_ = entry;
+        head_ = entry;
+    }
 public:
     explicit EnvironmentSampleCache(std::uint64_t seed, std::size_t capacity = 262144)
         : generator_(seed), capacity_(capacity) { if (!capacity) throw std::invalid_argument("Cache capacity must be positive"); }
@@ -32,13 +42,20 @@ public:
         const auto found = samples_.find(key);
         if (found != samples_.end())
         {
-            ++hits_; recent_.splice(recent_.begin(), recent_, found->second.recent);
+            ++hits_;
+            auto* entry = &found->second;
+            if (entry != head_) { Unlink(entry); LinkFront(entry); }
             return found->second.sample;
         }
         ++misses_;
         const auto sample = presented ? PresentedGroundSample(generator_, position) : generator_.Sample(position);
-        if (samples_.size() >= capacity_) { samples_.erase(recent_.back()); recent_.pop_back(); }
-        recent_.push_front(key); samples_.emplace(key, Entry{ sample, recent_.begin() });
+        if (samples_.size() >= capacity_)
+        {
+            const auto victim = tail_->key; Unlink(tail_); samples_.erase(victim);
+        }
+        auto inserted = samples_.emplace(key, Entry{ key, sample });
+        // unordered_map rehash preserves references/pointers to its elements.
+        LinkFront(&inserted.first->second);
         return sample;
     }
     std::uint64_t Hits() const { return hits_.load(); }
@@ -46,8 +63,9 @@ public:
 private:
     EnvironmentGenerator generator_;
     std::size_t capacity_;
-    std::list<Key> recent_;
     std::unordered_map<Key, Entry, Hash> samples_;
+    Entry* head_ = nullptr;
+    Entry* tail_ = nullptr;
     std::atomic<std::uint64_t> hits_{0}, misses_{0};
 };
 }

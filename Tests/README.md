@@ -20,3 +20,11 @@ Run `Tests/VerifyV3Environment.ps1 -Configuration Debug` (or Release) from the r
 It compiles and runs the world, movement/viewport and environment CPU tests in `.build/v3-environment`.
 These tests do not certify OpenGL visuals, hydrology completeness or urban buildability.
 See `Doc/V3_ENVIRONMENT_STATUS.md` and `Doc/CONTROLS.txt` for scope and manual checks.
+
+## v3 retained render cache
+
+`Tests/VerifyV3RenderCache.ps1 -Configuration Release` (or Debug) runs the CPU suite,
+builds into a unique folder, and checks actual OpenGL terrain upload reuse, window handoff,
+framebuffer movement and display-mode invalidation. It writes a BMP and verification log.
+The native executable also accepts `--verify-render-cache` and optional
+`--verify-render-cache-image=<path.bmp>` for a previously built binary.

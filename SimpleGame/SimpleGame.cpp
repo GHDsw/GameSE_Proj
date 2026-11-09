@@ -19,6 +19,7 @@ Licensed under the What The Hell License.
 #include "World/EnvironmentInspection.h"
 #include "World/TerrainPresentation.h"
 #include <cstring>
+#include <fstream>
 
 namespace
 {
@@ -41,11 +42,13 @@ Clock::time_point gLastUpdate = Clock::now(), gLastDiagnostics = Clock::now();
 std::uint64_t gFrames = 0;
 HWND gWindow = nullptr;
 bool gVerifyRenderCache = false, gVerificationFailed = false;
+std::string gVerificationImage;
 void VerifyRenderCacheFrame()
 {
     if (!gVerifyRenderCache) return;
     static int stage = 0, frame = 0, warm = 0;
     static std::uint64_t builds = 0, hits = 0, startHash = 0;
+    static bool handoffChecked = false;
     static const auto started = Clock::now();
     const auto fail = [](const char* message)
     { std::cerr << "Render cache verification failed: " << message << '\n'; gVerificationFailed = true; glutLeaveMainLoop(); };
@@ -56,10 +59,23 @@ void VerifyRenderCacheFrame()
         gCamera.position = { x, 0 }; gCamera.offset = {}; gMovement = {};
         gPlayer->SetPosition(gCamera.position); gPlayer->SetOffset({}); gOrigin.Rebase(gCamera.position);
     };
-    const auto hashFrame = []
+    const auto hashFrame = [](bool capture = false)
     {
         std::vector<unsigned char> pixels(static_cast<std::size_t>(gCamera.width) * gCamera.height * 4);
-        glReadBuffer(GL_BACK); glReadPixels(0, 0, gCamera.width, gCamera.height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        glReadBuffer(GL_BACK); glReadPixels(0, 0, gCamera.width, gCamera.height, GL_BGRA, GL_UNSIGNED_BYTE, pixels.data());
+        if (capture && !gVerificationImage.empty())
+        {
+            BITMAPFILEHEADER file{}; BITMAPINFOHEADER info{};
+            file.bfType = 0x4D42; file.bfOffBits = sizeof(file) + sizeof(info);
+            file.bfSize = file.bfOffBits + static_cast<DWORD>(pixels.size());
+            info.biSize = sizeof(info); info.biWidth = gCamera.width; info.biHeight = gCamera.height;
+            info.biPlanes = 1; info.biBitCount = 32; info.biCompression = BI_RGB;
+            std::ofstream image(gVerificationImage, std::ios::binary);
+            image.write(reinterpret_cast<const char*>(&file), sizeof(file));
+            image.write(reinterpret_cast<const char*>(&info), sizeof(info));
+            image.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+            if (!image) gVerificationFailed = true;
+        }
         std::uint64_t hash = 1469598103934665603ULL;
         for (const auto byte : pixels) { hash ^= byte; hash *= 1099511628211ULL; }
         return hash;
@@ -79,7 +95,11 @@ void VerifyRenderCacheFrame()
     {
         if (gEnvironment->BuildCount() != builds) { fail("movement rebuilt a covered terrain window"); return; }
         if (gRenderer->FrameTerrainUploadBytes() != 0) { fail("cached movement uploaded terrain vertices again"); return; }
-        if (frame == 0) startHash = hashFrame();
+        if (frame == 0)
+        {
+            startHash = hashFrame(true);
+            if (gVerificationFailed) { fail("framebuffer capture could not be saved"); return; }
+        }
         if (frame == 16)
         {
             if (hashFrame() == startHash) { fail("camera movement did not change the rendered image"); return; }
@@ -96,9 +116,31 @@ void VerifyRenderCacheFrame()
     }
     if (stage == 4)
     {
+        if (!handoffChecked && gEnvironment->BuildCount() > builds
+            && gEnvironment->PatchCount() > 0 && gEnvironment->PatchCount() < gEnvironment->RequestedCells())
+        {
+            for (int y = 1; y <= 3; ++y) for (int x = 1; x <= 3; ++x)
+            {
+                unsigned char pixel[4]{};
+                glReadBuffer(GL_BACK);
+                glReadPixels(gCamera.width * x / 4, gCamera.height * y / 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+                if (pixel[0] <= 8 && pixel[1] <= 9 && pixel[2] <= 14)
+                { fail("new window dropped previously covered terrain during its first batches"); return; }
+            }
+            handoffChecked = true;
+        }
         if (!settled() || gEnvironment->BuildCount() == builds) return;
         if (gEnvironment->SampleCacheHits() <= hits + 100) { fail("overlapping terrain samples were not reused"); return; }
         std::cout << "New window: reused " << gEnvironment->SampleCacheHits() - hits << " source samples.\n";
+        if (handoffChecked) std::cout << "Window handoff: previous terrain retained during partial generation.\n";
+        builds = gEnvironment->BuildCount();
+        gEnvironment->SetMonochrome(true); stage = 5; return;
+    }
+    if (stage == 5)
+    {
+        if (gRenderer->FrameTerrainUploadBytes() == 0 || gEnvironment->BuildCount() != builds)
+        { fail("display change did not invalidate geometry independently of terrain data"); return; }
+        std::cout << "Display change: refreshed GPU geometry without rebuilding terrain data.\n";
         std::cout << "Render cache OpenGL verification passed.\n";
         glutLeaveMainLoop();
     }
@@ -337,12 +379,18 @@ void Close()
 int main(int argc, char** argv)
 {
     for (int i = 1; i < argc; ++i)
-        if (std::strcmp(argv[i], "--verify-render-cache") == 0)
+    {
+        constexpr const char* imagePrefix = "--verify-render-cache-image=";
+        const bool verify = std::strcmp(argv[i], "--verify-render-cache") == 0;
+        const bool image = std::strncmp(argv[i], imagePrefix, std::strlen(imagePrefix)) == 0;
+        if (verify || image)
         {
             gVerifyRenderCache = true;
+            if (image) gVerificationImage = argv[i] + std::strlen(imagePrefix);
             for (int j = i; j + 1 < argc; ++j) argv[j] = argv[j + 1];
             --argc; --i;
         }
+    }
     argv[argc] = nullptr;
     SetConsoleOutputCP(CP_UTF8);
     std::cout << std::unitbuf;

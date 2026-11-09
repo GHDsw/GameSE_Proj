@@ -102,6 +102,10 @@ struct EnvironmentActor::GeometryCache
     EnvironmentView view = EnvironmentView::Surface;
     Renderer::RetainedSurface surface;
     std::map<std::array<std::int64_t, 4>, Entry> batches;
+    struct DrawBatch { const Mesh* mesh; const Mesh::Batch* batch; };
+    std::vector<DrawBatch> drawBatches;
+    std::uint64_t activeGeneration = 0, previousGeneration = 0;
+    std::size_t activeBatches = 0, previousBatches = 0;
 };
 EnvironmentActor::EnvironmentActor() : Actor({}, 0, {}), source_(std::make_shared<EnvironmentSampleCache>(kWorldSeed)) {}
 EnvironmentActor::~EnvironmentActor() { if (cancel_) cancel_->store(true); }
@@ -121,6 +125,7 @@ void EnvironmentActor::SetSeed(std::uint64_t seed)
     lastCamera_ = { (std::numeric_limits<std::int64_t>::max)(), 0 };
     if (cancel_) cancel_->store(true);
     active_.reset();
+    previous_.reset();
     referenceReady_ = false;
 }
 std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request, std::shared_ptr<std::atomic_bool> cancel,
@@ -271,6 +276,12 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
         if (ready.empty()) return;
         if (!active_ || active_->generation != progress_->generation)
         {
+            if (active_ && active_->request.seed == progress_->request.seed
+                && active_->request.terraced == progress_->request.terraced)
+            {
+                if (active_->complete || !previous_) previous_ = active_;
+            }
+            else previous_.reset();
             active_ = std::make_shared<Mesh>();
             active_->request = progress_->request; active_->generation = progress_->generation;
             firstDisplayMilliseconds_ = std::chrono::duration<double, std::milli>(
@@ -311,7 +322,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
             {
                 publish();
                 if (active_ && active_->generation == completed->generation)
-                { active_->milliseconds = completed->milliseconds; active_->complete = true; }
+                { active_->milliseconds = completed->milliseconds; active_->complete = true; previous_.reset(); }
             }
         }
         catch (const std::exception& error) { std::cerr << "Environment preparation failed: " << error.what() << '\n'; }
@@ -360,18 +371,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
         geometry_->view = view_; geometry_->monochrome = monochrome_;
     }
     auto& cache = *geometry_;
-    const float offsetX = LocalDifference(active_->request.center.x, camera.position.x) - camera.offset.x;
-    const float offsetZ = LocalDifference(active_->request.center.z, camera.position.z) - camera.offset.z;
-    const float toAnchorX = LocalDifference(active_->request.center.x, cache.anchor.x);
-    const float toAnchorZ = LocalDifference(active_->request.center.z, cache.anchor.z);
     const float step = static_cast<float>(active_->request.step);
-    const auto screen = [&](float x, float z, float height)
-    { return ProjectElevated(x + offsetX, z + offsetZ, height - cameraHeight_, camera.pixelsPerMeter); };
-    // Camera-independent coordinates are generated only on a cache miss.
-    const auto project = [&](float x, float z, float height)
-    { return ProjectElevated(x + toAnchorX, z + toAnchorZ, height, 1); };
-    const auto depth = [&](float x, float z, float height)
-    { return TerrainViewDepth(x + toAnchorX, z + toAnchorZ, height); };
     const auto append = [&](const std::array<Renderer::SurfaceVertex, 4>& quad)
     {
         constexpr int indices[] = { 0, 1, 2, 0, 2, 3 };
@@ -380,8 +380,47 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     std::vector<GLint> opaqueStarts, waterStarts;
     std::vector<GLsizei> opaqueCounts, waterCounts;
     std::vector<GeometryCache::WaterRange> visibleWater;
-    for (const auto& batch : active_->batches)
+    const auto previousGeneration = previous_ ? previous_->generation : 0;
+    const auto previousBatches = previous_ ? previous_->batches.size() : 0;
+    if (cache.activeGeneration != active_->generation || cache.activeBatches != active_->batches.size()
+        || cache.previousGeneration != previousGeneration || cache.previousBatches != previousBatches)
     {
+        std::map<std::pair<std::int64_t, std::int64_t>, GeometryCache::DrawBatch> selected;
+        const auto collect = [&](const std::shared_ptr<Mesh>& mesh)
+        {
+            if (!mesh) return;
+            for (const auto& batch : mesh->batches)
+            {
+                WorldPosition point;
+                if (!TryMove(mesh->request.center, static_cast<std::int64_t>(batch.xmin), static_cast<std::int64_t>(batch.zmin), point)) continue;
+                const auto cell = GridAt(point, 128);
+                const auto key = std::make_pair(cell.x, cell.z);
+                const auto found = selected.find(key);
+                // Prefer a complete chunk over a clipped edge, and newer data on equal coverage.
+                if (found == selected.end() || batch.count >= found->second.batch->count)
+                    selected[key] = { mesh.get(), &batch };
+            }
+        };
+        collect(previous_); collect(active_);
+        cache.drawBatches.clear(); cache.drawBatches.reserve(selected.size());
+        for (const auto& item : selected) cache.drawBatches.push_back(item.second);
+        cache.activeGeneration = active_->generation; cache.activeBatches = active_->batches.size();
+        cache.previousGeneration = previousGeneration; cache.previousBatches = previousBatches;
+    }
+    for (const auto& item : cache.drawBatches)
+    {
+        const auto& mesh = *item.mesh;
+        const auto& batch = *item.batch;
+        const float offsetX = LocalDifference(mesh.request.center.x, camera.position.x) - camera.offset.x;
+        const float offsetZ = LocalDifference(mesh.request.center.z, camera.position.z) - camera.offset.z;
+        const float toAnchorX = LocalDifference(mesh.request.center.x, cache.anchor.x);
+        const float toAnchorZ = LocalDifference(mesh.request.center.z, cache.anchor.z);
+        const auto screen = [&](float x, float z, float height)
+        { return ProjectElevated(x + offsetX, z + offsetZ, height - cameraHeight_, camera.pixelsPerMeter); };
+        const auto project = [&](float x, float z, float height)
+        { return ProjectElevated(x + toAnchorX, z + toAnchorZ, height, 1); };
+        const auto depth = [&](float x, float z, float height)
+        { return TerrainViewDepth(x + toAnchorX, z + toAnchorZ, height); };
         const float padding = 3 * camera.pixelsPerMeter;
         const float left = screen(batch.xmin, batch.zmax, batch.bottom).x - padding;
         const float right = screen(batch.xmax, batch.zmin, batch.bottom).x + padding;
@@ -390,8 +429,8 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
         const ScreenPoint corners[4] = { { left, bottom }, { right, bottom }, { right, top }, { left, top } };
         if (!IntersectsView(corners, camera)) continue;
         WorldPosition minimum, maximum;
-        if (!TryMove(active_->request.center, static_cast<std::int64_t>(batch.xmin), static_cast<std::int64_t>(batch.zmin), minimum)
-            || !TryMove(active_->request.center, static_cast<std::int64_t>(batch.xmax), static_cast<std::int64_t>(batch.zmax), maximum)) continue;
+        if (!TryMove(mesh.request.center, static_cast<std::int64_t>(batch.xmin), static_cast<std::int64_t>(batch.zmin), minimum)
+            || !TryMove(mesh.request.center, static_cast<std::int64_t>(batch.xmax), static_cast<std::int64_t>(batch.zmax), maximum)) continue;
         const std::array<std::int64_t, 4> key{ minimum.x, minimum.z, maximum.x, maximum.z };
         auto found = cache.batches.find(key);
         if (found == cache.batches.end())
@@ -401,7 +440,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
             std::vector<Renderer::SurfaceVertex> water;
             for (std::size_t index = batch.first; index < batch.first + batch.count; ++index)
             {
-                const auto& patch = active_->patches[index];
+                const auto& patch = mesh.patches[index];
                 const float x = patch.x, z = patch.z;
                 std::array<Renderer::SurfaceVertex, 4> vertices;
                 for (int i = 0; i < 4; ++i)

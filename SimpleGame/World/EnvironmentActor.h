@@ -55,6 +55,7 @@ private:
     EnvironmentView view_ = EnvironmentView::Surface;
     std::uint64_t seed_ = kWorldSeed;
     mutable std::shared_ptr<Mesh> active_;
+    mutable std::shared_ptr<Mesh> previous_;
     mutable std::future<std::shared_ptr<Mesh>> pending_;
     mutable Request pendingRequest_;
     mutable std::shared_ptr<std::atomic_bool> cancel_;

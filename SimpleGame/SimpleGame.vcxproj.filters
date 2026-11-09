@@ -24,6 +24,7 @@
     <ClInclude Include="stdafx.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="World\Hydrology.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="Scene\Actor.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
@@ -50,6 +51,7 @@
     <ClCompile Include="stdafx.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
+    <ClCompile Include="World\Hydrology.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="SimpleGame.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>

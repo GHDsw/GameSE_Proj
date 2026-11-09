@@ -28,3 +28,11 @@ builds into a unique folder, and checks actual OpenGL terrain upload reuse, wind
 framebuffer movement and display-mode invalidation. It writes a BMP and verification log.
 The native executable also accepts `--verify-render-cache` and optional
 `--verify-render-cache-image=<path.bmp>` for a previously built binary.
+
+## H1a hydrology
+
+`Tests/VerifyV3Environment.ps1 -Configuration Debug` (or Release) also runs HydrologyTests.
+This checks finite-domain drainage, explicit terminals (including inland basins), flat handling,
+potential lake storage, and a minimax oracle on 100 random small terrains.
+The 512x512 fixture reports analysis plus validation time. It does not certify real-world
+water balance, a nested depression hierarchy, continent generation, or game rendering.

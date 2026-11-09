@@ -2,7 +2,7 @@
 
 2026-11-04 사용자 지시. 이전 Phase 운영 지침보다 우선한다.
 
-- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 설계 전용 `v3/hydrology-design`이며 f05e484에서 분기했다. 렌더 캐시 구현은 `v3/terrain-render-cache`에 보존한다. 이번 분기는 문서 작성용이며 후속 구현 기준과 main 병합은 별도로 결정한다.
+- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/hydrology-basins`이며 설계 628bc35에서 분기했다. 설계는 `v3/hydrology-design`, 렌더 캐시는 `v3/terrain-render-cache`에 보존한다. main 병합은 사용자가 결정한다.
 - 첫 기준은 `c08cd8c`다. 지형 생성 최초 커밋 `50d1711` 직전이며 쿼터뷰·월드 좌표·Actor/Scene Graph를 보존한다.
 - `codex/phase6`, `codex/terrain-rebuild`, `codex/terrain-elevation`은 과거 결과 비교용으로 남긴다.
 - 코드·테스트·문서를 작은 단위로 커밋한다. IDE 상태·빌드 산출물은 커밋하지 않는다.
@@ -29,4 +29,4 @@
 
 이동 중 렌더링 재사용과 검증은 V3_RENDER_CACHE_STATUS.md를 따른다.
 
-새 강·유역·건조 환경 생성의 설계와 단계별 완료 기준은 V3_HYDROLOGY_DESIGN.md를 따른다. 아직 새 수문 생성기가 구현되었다는 뜻은 아니다.
+새 강·유역·건조 환경 생성의 설계는 V3_HYDROLOGY_DESIGN.md를 따른다. H1a 구현은 V3_HYDROLOGY_STATUS.md, 대륙 골격 선행 생성 보완은 V3_CONTINENT_PLAN.md를 따른다. 아직 새 강 외형이 실제 월드에 연결된 것은 아니다.

@@ -164,6 +164,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="World\EnvironmentInspection.h" />
+    <ClInclude Include="World\Hydrology.h" />
     <ClInclude Include="World\TerrainPresentation.h" />
     <ClInclude Include="World\EnvironmentSampleCache.h" />
     <ClInclude Include="World\TerrainCacheMath.h" />
@@ -183,6 +184,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="World\Environment.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="World\Hydrology.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\EnvironmentActor.cpp" />
     <ClCompile Include="Renderer.cpp" />
     <ClCompile Include="RendererQuad.cpp" />

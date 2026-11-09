@@ -12,7 +12,7 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 }
 Push-Location $v3Root
 try {
-    foreach ($v3Test in @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests')) {
+    foreach ($v3Test in @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests')) {
         $v3Objects = Join-Path $v3Output $v3Test
         New-Item -ItemType Directory -Path $v3Objects -Force | Out-Null
         $v3Flags = @('/nologo','/std:c++17','/EHsc','/utf-8','/W4')
@@ -21,9 +21,11 @@ try {
         $v3Sources = @("Tests/$v3Test.cpp")
         if ($v3Test -in @('EnvironmentTests','TerrainPresentationTests','TerrainCacheTests')) { $v3Sources += 'SimpleGame/World/Environment.cpp' }
         if ($v3Test -eq 'HydrologyTests') { $v3Sources += 'SimpleGame/World/Hydrology.cpp' }
+        if ($v3Test -eq 'ContinentTests') { $v3Sources += @('SimpleGame/World/Continent.cpp','SimpleGame/World/ContinentHydrology.cpp','SimpleGame/World/Hydrology.cpp') }
         & cl.exe @v3Flags @v3Sources "/Fo$v3Objects\" "/Fe$v3Output/$v3Test.exe"
         if ($LASTEXITCODE -ne 0) { throw "$v3Test compilation failed." }
-        & (Join-Path $v3Output "$v3Test.exe")
+        if ($v3Test -eq 'ContinentTests') { & (Join-Path $v3Output "$v3Test.exe") (Join-Path $v3Output 'continent-map.bmp') }
+        else { & (Join-Path $v3Output "$v3Test.exe") }
         if ($LASTEXITCODE -ne 0) { throw "$v3Test failed." }
     }
 } finally { Pop-Location }

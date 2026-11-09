@@ -25,6 +25,8 @@
       <Filter>헤더 파일</Filter>
     </ClInclude>
     <ClInclude Include="World\Hydrology.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClInclude Include="World\Continent.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClInclude Include="World\ContinentHydrology.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="Scene\Actor.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
@@ -52,6 +54,8 @@
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="World\Hydrology.cpp"><Filter>소스 파일</Filter></ClCompile>
+    <ClCompile Include="World\Continent.cpp"><Filter>소스 파일</Filter></ClCompile>
+    <ClCompile Include="World\ContinentHydrology.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="SimpleGame.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>

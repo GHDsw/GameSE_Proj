@@ -12,7 +12,8 @@ enum class SeedCategory : std::uint64_t
     CityLayout = 4,
     Wasteland = 5,
     Interior = 6,
-    Debug = 7
+    Debug = 7,
+    Continent = 8
 };
 
 inline std::uint64_t Mix64(std::uint64_t value)

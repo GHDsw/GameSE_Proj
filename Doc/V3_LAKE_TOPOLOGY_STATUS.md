@@ -3,6 +3,8 @@
 2026-11-09 / `v3/depression-hierarchy` / a5f3257에서 분기.
 소스 중간 커밋: 0dd0fc9. 현재 수문 버전 2, 대륙 버전 2.
 
+후속 물 수지의 1차 구현과 H2b 잔여 범위는 V3_WATER_BALANCE_STATUS.md를 따른다.
+
 ## 구현
 
 기존 Priority-Flood의 잠재 침수 영역 안에서 낮은 지면부터 연결 성분을 합친다.

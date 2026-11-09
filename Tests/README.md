@@ -48,3 +48,13 @@ A whole-continent fixture is passed into BuildHydrology without searching for a 
 The test writes `continent-map.bmp` beside its executable: left is a 3x3-slot overview,
 right is one continent group. This is a sampled CPU diagnostic, not game LOD or final environment art.
 See `Doc/V3_CONTINENT_STATUS.md` for runtime integration limits.
+
+## H2a finite-event water balance
+
+WaterBalanceTests covers rainfall partition, baseflow without double counting, external flow
+through arid terrain, channel attenuation, nested fill/spill and uniform lake recession.
+It checks 100 random water ledgers, plateau routing, climate coordinates and a continent fixture.
+Both the full CPU suite and `-Tests WaterBalanceTests` can be used with Debug or Release.
+This solver starts dry, routes a finite runoff event, then applies recession. It does not yet
+simulate a resumable multi-year equilibrium or render the new water in the game.
+See `Doc/V3_WATER_BALANCE_STATUS.md` for units, ordering and remaining H2b work.

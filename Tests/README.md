@@ -36,3 +36,12 @@ This checks finite-domain drainage, explicit terminals (including inland basins)
 potential lake storage, and a minimax oracle on 100 random small terrains.
 The 512x512 fixture reports analysis plus validation time. It does not certify real-world
 water balance, a nested depression hierarchy, continent generation, or game rendering.
+
+## C0 continent fields
+
+The same CPU script now includes ContinentTests, covering bounded continent layouts,
+coast/height agreement, ocean collars, global-coordinate limits and deterministic cache eviction.
+A whole-continent fixture is passed into BuildHydrology without searching for a coast during play.
+The test writes `continent-map.bmp` beside its executable: left is a 3x3-slot overview,
+right is one continent group. This is a sampled CPU diagnostic, not game LOD or final environment art.
+See `Doc/V3_CONTINENT_STATUS.md` for runtime integration limits.

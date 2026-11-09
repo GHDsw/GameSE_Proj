@@ -2,7 +2,7 @@
 
 2026-11-04 사용자 지시. 이전 Phase 운영 지침보다 우선한다.
 
-- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/terrain-render-cache`이며 원본 해상도 기반 dc28b46에서 분기했다. 이전 작업은 각 브랜치에 보존한다.
+- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 설계 전용 `v3/hydrology-design`이며 f05e484에서 분기했다. 렌더 캐시 구현은 `v3/terrain-render-cache`에 보존한다. 이번 분기는 문서 작성용이며 후속 구현 기준과 main 병합은 별도로 결정한다.
 - 첫 기준은 `c08cd8c`다. 지형 생성 최초 커밋 `50d1711` 직전이며 쿼터뷰·월드 좌표·Actor/Scene Graph를 보존한다.
 - `codex/phase6`, `codex/terrain-rebuild`, `codex/terrain-elevation`은 과거 결과 비교용으로 남긴다.
 - 코드·테스트·문서를 작은 단위로 커밋한다. IDE 상태·빌드 산출물은 커밋하지 않는다.
@@ -28,3 +28,5 @@
 높이 표현의 필수 기준은 평탄한 윗면·수직 측면·명암·깊이 가림이다. 세부 결과와 빌드/화면 검증은 V3_HEIGHT_PRESENTATION_STATUS.md를 따른다.
 
 이동 중 렌더링 재사용과 검증은 V3_RENDER_CACHE_STATUS.md를 따른다.
+
+새 강·유역·건조 환경 생성의 설계와 단계별 완료 기준은 V3_HYDROLOGY_DESIGN.md를 따른다. 아직 새 수문 생성기가 구현되었다는 뜻은 아니다.

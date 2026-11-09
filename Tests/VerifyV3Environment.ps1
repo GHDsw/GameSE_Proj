@@ -1,4 +1,8 @@
-param([ValidateSet('Debug','Release')][string]$Configuration = 'Debug')
+param(
+    [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
+    [ValidateSet('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests')]
+    [string[]]$Tests = @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests')
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $v3Root = Split-Path -Parent $PSScriptRoot
@@ -12,7 +16,7 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 }
 Push-Location $v3Root
 try {
-    foreach ($v3Test in @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests')) {
+    foreach ($v3Test in $Tests) {
         $v3Objects = Join-Path $v3Output $v3Test
         New-Item -ItemType Directory -Path $v3Objects -Force | Out-Null
         $v3Flags = @('/nologo','/std:c++17','/EHsc','/utf-8','/W4')
@@ -22,6 +26,7 @@ try {
         if ($v3Test -in @('EnvironmentTests','TerrainPresentationTests','TerrainCacheTests')) { $v3Sources += 'SimpleGame/World/Environment.cpp' }
         if ($v3Test -eq 'HydrologyTests') { $v3Sources += @('SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }
         if ($v3Test -eq 'ContinentTests') { $v3Sources += @('SimpleGame/World/Continent.cpp','SimpleGame/World/ContinentHydrology.cpp','SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }
+        if ($v3Test -eq 'WaterBalanceTests') { $v3Sources += @('SimpleGame/World/WaterBalance.cpp','SimpleGame/World/Continent.cpp','SimpleGame/World/ContinentHydrology.cpp','SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }
         & cl.exe @v3Flags @v3Sources "/Fo$v3Objects\" "/Fe$v3Output/$v3Test.exe"
         if ($LASTEXITCODE -ne 0) { throw "$v3Test compilation failed." }
         if ($v3Test -eq 'ContinentTests') { & (Join-Path $v3Output "$v3Test.exe") (Join-Path $v3Output 'continent-map.bmp') }

@@ -12,13 +12,13 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 }
 Push-Location $v3Root
 try {
-    foreach ($v3Test in @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests')) {
+    foreach ($v3Test in @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests')) {
         $v3Objects = Join-Path $v3Output $v3Test
         New-Item -ItemType Directory -Path $v3Objects -Force | Out-Null
         $v3Flags = @('/nologo','/std:c++17','/EHsc','/utf-8','/W4')
         if ($Configuration -eq 'Debug') { $v3Flags += @('/Od','/RTC1','/MDd') }
         else { $v3Flags += '/O2' }
-        $v3Sources = @("Tests/$v3Test.cpp"); if ($v3Test -in @('EnvironmentTests','TerrainPresentationTests')) { $v3Sources += 'SimpleGame/World/Environment.cpp' }; & cl.exe @v3Flags @v3Sources "/Fo$v3Objects\" "/Fe$v3Output/$v3Test.exe"
+        $v3Sources = @("Tests/$v3Test.cpp"); if ($v3Test -in @('EnvironmentTests','TerrainPresentationTests','TerrainCacheTests')) { $v3Sources += 'SimpleGame/World/Environment.cpp' }; & cl.exe @v3Flags @v3Sources "/Fo$v3Objects\" "/Fe$v3Output/$v3Test.exe"
         if ($LASTEXITCODE -ne 0) { throw "$v3Test compilation failed." }
         & (Join-Path $v3Output "$v3Test.exe")
         if ($LASTEXITCODE -ne 0) { throw "$v3Test failed." }

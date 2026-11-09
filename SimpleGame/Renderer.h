@@ -5,11 +5,23 @@
 #include <vector>
 #include "Dependencies/glew.h"
 #include "World/ViewProjection.h"
+#include "World/TerrainCacheMath.h"
 
 class Renderer
 {
 public:
     struct SurfaceVertex { world::ScreenPoint point; float depth, r, g, b, a; };
+    struct RetainedSurface
+    {
+        std::vector<SurfaceVertex> vertices;
+        GLuint buffer = 0;
+        std::size_t uploadedVertices = 0, capacity = 0;
+        RetainedSurface() = default;
+        ~RetainedSurface();
+        RetainedSurface(const RetainedSurface&) = delete;
+        RetainedSurface& operator=(const RetainedSurface&) = delete;
+    };
+    using SurfaceTransform = world::TerrainViewTransform;
     Renderer(int width, int height);
     ~Renderer();
     bool IsInitialized() const { return initialized_; }
@@ -17,7 +29,10 @@ public:
     void BeginFrame();
     void EndFrame();
     std::uint64_t FrameDrawCallCount() const { return drawCalls_; }
-    std::size_t FrameQuadCount() const { return vertices_.size() / 6; }
+    std::size_t FrameQuadCount() const { return quadCount_; }
+    std::size_t FrameTerrainUploadBytes() const { return terrainUploadBytes_; }
+    void DrawRetainedSurface(RetainedSurface& surface, const std::vector<GLint>& starts,
+        const std::vector<GLsizei>& counts, SurfaceTransform transform, bool transparent);
     void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
     void DrawSolidQuad(const world::ScreenPoint (&corners)[4], float r, float g, float b, float a);
     void DrawSurfaceQuad(const std::array<SurfaceVertex, 4>& corners);
@@ -26,9 +41,13 @@ private:
     struct Vertex { float x, y, z, r, g, b, a; };
     static GLuint CompileShader(const char* source, GLenum type);
     static GLuint CreateProgram();
+    void FlushDynamic();
+    void BindVertices(GLuint buffer);
     std::vector<Vertex> vertices_;
     GLuint buffer_ = 0, program_ = 0;
     int width_ = 800, height_ = 800;
     std::uint64_t drawCalls_ = 0;
+    std::size_t quadCount_ = 0, terrainUploadBytes_ = 0;
+    GLint retainedLocation_ = -1, viewLocation_ = -1, depthLocation_ = -1;
     bool initialized_ = false;
 };

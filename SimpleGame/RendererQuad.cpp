@@ -3,6 +3,7 @@
 
 void Renderer::DrawSolidQuad(const world::ScreenPoint (&corners)[4], float r, float g, float b, float a)
 {
+    ++quadCount_;
     constexpr int indices[] = { 0, 1, 2, 0, 2, 3 };
     for (const int index : indices)
         vertices_.push_back({ corners[index].x * 2.0f / width_, corners[index].y * 2.0f / height_,
@@ -10,6 +11,7 @@ void Renderer::DrawSolidQuad(const world::ScreenPoint (&corners)[4], float r, fl
 }
 void Renderer::DrawSurfaceQuad(const std::array<SurfaceVertex, 4>& corners)
 {
+    ++quadCount_;
     constexpr int indices[] = { 0, 1, 2, 0, 2, 3 };
     for (const int index : indices)
     {

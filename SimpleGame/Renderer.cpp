@@ -83,6 +83,9 @@ Renderer::Renderer(int width, int height)
     Resize(width, height);
     program_ = CreateProgram();
     if (!program_) return;
+    retainedLocation_ = glGetUniformLocation(program_, "u_Retained");
+    viewLocation_ = glGetUniformLocation(program_, "u_View");
+    depthLocation_ = glGetUniformLocation(program_, "u_Depth");
     glGenBuffers(1, &buffer_);
     vertices_.reserve(24000);
     initialized_ = buffer_ != 0;
@@ -100,24 +103,65 @@ void Renderer::Resize(int width, int height)
     width_ = (std::max)(1, width); height_ = (std::max)(1, height);
     glViewport(0, 0, width_, height_);
 }
-void Renderer::BeginFrame() { vertices_.clear(); drawCalls_ = 0; }
-
-void Renderer::EndFrame()
+Renderer::RetainedSurface::~RetainedSurface()
 {
-    if (!initialized_ || vertices_.empty()) return;
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_BLEND);
+    if (buffer && wglGetCurrentContext()) glDeleteBuffers(1, &buffer);
+}
+void Renderer::BeginFrame()
+{
+    vertices_.clear(); drawCalls_ = 0; quadCount_ = 0; terrainUploadBytes_ = 0;
+    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE);
+    glDisable(GL_CULL_FACE); glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glUseProgram(program_);
-    glBindBuffer(GL_ARRAY_BUFFER, buffer_);
-    glBufferData(GL_ARRAY_BUFFER, vertices_.size() * sizeof(Vertex), vertices_.data(), GL_STREAM_DRAW);
+}
+void Renderer::BindVertices(GLuint buffer)
+{
+    glUseProgram(program_); glBindBuffer(GL_ARRAY_BUFFER, buffer);
     glEnableVertexAttribArray(0); glEnableVertexAttribArray(1);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), nullptr);
     glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void*>(offsetof(Vertex, r)));
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices_.size()));
-    ++drawCalls_;
+}
+void Renderer::FlushDynamic()
+{
+    if (!initialized_ || vertices_.empty()) return;
+    BindVertices(buffer_); glUniform1i(retainedLocation_, 0);
+    glBufferData(GL_ARRAY_BUFFER, vertices_.size() * sizeof(Vertex), vertices_.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices_.size())); ++drawCalls_;
+    vertices_.clear();
+}
+void Renderer::EndFrame()
+{
+    FlushDynamic();
     glDisableVertexAttribArray(0); glDisableVertexAttribArray(1);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+void Renderer::DrawRetainedSurface(RetainedSurface& surface, const std::vector<GLint>& starts,
+    const std::vector<GLsizei>& counts, SurfaceTransform transform, bool transparent)
+{
+    static_assert(sizeof(SurfaceVertex) == sizeof(Vertex), "Retained vertex layout must match the shader");
+    if (!initialized_ || starts.empty() || starts.size() != counts.size()) return;
+    FlushDynamic();
+    if (!surface.buffer) glGenBuffers(1, &surface.buffer);
+    BindVertices(surface.buffer);
+    const auto size = surface.vertices.size();
+    if (size > surface.capacity)
+    {
+        surface.capacity = (std::max)(size, (std::max)(std::size_t{4096}, surface.capacity * 2));
+        glBufferData(GL_ARRAY_BUFFER, surface.capacity * sizeof(SurfaceVertex), nullptr, GL_STATIC_DRAW);
+        surface.uploadedVertices = 0;
+    }
+    if (size > surface.uploadedVertices)
+    {
+        const auto count = size - surface.uploadedVertices;
+        glBufferSubData(GL_ARRAY_BUFFER, surface.uploadedVertices * sizeof(SurfaceVertex),
+            count * sizeof(SurfaceVertex), surface.vertices.data() + surface.uploadedVertices);
+        terrainUploadBytes_ += count * sizeof(SurfaceVertex); surface.uploadedVertices = size;
+    }
+    glUniform1i(retainedLocation_, 1);
+    glUniform4f(viewLocation_, transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY);
+    glUniform2f(depthLocation_, transform.depthScale, transform.depthOffset);
+    glDepthMask(transparent ? GL_FALSE : GL_TRUE);
+    glMultiDrawArrays(GL_TRIANGLES, starts.data(), counts.data(), static_cast<GLsizei>(starts.size())); ++drawCalls_;
+    for (const auto count : counts) quadCount_ += count / 6;
+    glDepthMask(GL_TRUE);
 }

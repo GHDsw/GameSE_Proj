@@ -18,6 +18,7 @@ Licensed under the What The Hell License.
 #include "World/EnvironmentActor.h"
 #include "World/EnvironmentInspection.h"
 #include "World/TerrainPresentation.h"
+#include <cstring>
 
 namespace
 {
@@ -39,6 +40,69 @@ world::MovementState gMovement;
 Clock::time_point gLastUpdate = Clock::now(), gLastDiagnostics = Clock::now();
 std::uint64_t gFrames = 0;
 HWND gWindow = nullptr;
+bool gVerifyRenderCache = false, gVerificationFailed = false;
+void VerifyRenderCacheFrame()
+{
+    if (!gVerifyRenderCache) return;
+    static int stage = 0, frame = 0, warm = 0;
+    static std::uint64_t builds = 0, hits = 0, startHash = 0;
+    static const auto started = Clock::now();
+    const auto fail = [](const char* message)
+    { std::cerr << "Render cache verification failed: " << message << '\n'; gVerificationFailed = true; glutLeaveMainLoop(); };
+    if (std::chrono::duration<double>(Clock::now() - started).count() > 90) { fail("timeout"); return; }
+    const auto settled = [] { return !gEnvironment->Preparing() && gEnvironment->PreparedCells() == gEnvironment->RequestedCells(); };
+    const auto move = [](std::int64_t x)
+    {
+        gCamera.position = { x, 0 }; gCamera.offset = {}; gMovement = {};
+        gPlayer->SetPosition(gCamera.position); gPlayer->SetOffset({}); gOrigin.Rebase(gCamera.position);
+    };
+    const auto hashFrame = []
+    {
+        std::vector<unsigned char> pixels(static_cast<std::size_t>(gCamera.width) * gCamera.height * 4);
+        glReadBuffer(GL_BACK); glReadPixels(0, 0, gCamera.width, gCamera.height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        std::uint64_t hash = 1469598103934665603ULL;
+        for (const auto byte : pixels) { hash ^= byte; hash *= 1099511628211ULL; }
+        return hash;
+    };
+    if (stage == 0)
+    {
+        if (!settled() || gRenderer->FrameTerrainUploadBytes() != 0) { warm = 0; return; }
+        if (++warm < 5) return;
+        builds = gEnvironment->BuildCount(); stage = 1; frame = 0; move(0); return;
+    }
+    if (stage == 1) // Warm exactly the path that will be measured.
+    {
+        if (++frame <= 16) { move(frame); return; }
+        stage = 2; frame = 0; move(0); return;
+    }
+    if (stage == 2)
+    {
+        if (gEnvironment->BuildCount() != builds) { fail("movement rebuilt a covered terrain window"); return; }
+        if (gRenderer->FrameTerrainUploadBytes() != 0) { fail("cached movement uploaded terrain vertices again"); return; }
+        if (frame == 0) startHash = hashFrame();
+        if (frame == 16)
+        {
+            if (hashFrame() == startHash) { fail("camera movement did not change the rendered image"); return; }
+            std::cout << "Cached movement: 17 frames, terrain upload 0 bytes, no terrain rebuild, framebuffer changed.\n";
+            stage = 3; move(257); return;
+        }
+        move(++frame); return;
+    }
+    if (stage == 3)
+    {
+        if (gEnvironment->BuildCount() != builds) { fail("256m boundary rebuilt a window with sufficient margin"); return; }
+        std::cout << "Covered 256m boundary: reused existing terrain window.\n";
+        hits = gEnvironment->SampleCacheHits(); stage = 4; move(1024); return;
+    }
+    if (stage == 4)
+    {
+        if (!settled() || gEnvironment->BuildCount() == builds) return;
+        if (gEnvironment->SampleCacheHits() <= hits + 100) { fail("overlapping terrain samples were not reused"); return; }
+        std::cout << "New window: reused " << gEnvironment->SampleCacheHits() - hits << " source samples.\n";
+        std::cout << "Render cache OpenGL verification passed.\n";
+        glutLeaveMainLoop();
+    }
+}
 class PreparationIndicator final : public Actor
 {
 public:
@@ -167,6 +231,7 @@ void RenderScene()
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (gRenderer && gPlayer)
     {
+        const auto renderStarted = Clock::now();
         gRenderer->BeginFrame();
         gScene.Render(*gRenderer, gOrigin, gCamera);
         gRenderer->EndFrame();
@@ -182,9 +247,13 @@ void RenderScene()
                 << " | prepare ms " << gEnvironment->PreparationMilliseconds()
                 << " | ready " << gEnvironment->PreparedCells() << '/' << gEnvironment->RequestedCells()
                 << " | first display ms " << gEnvironment->FirstDisplayMilliseconds() << '\n';
-            std::cout << "Visible vertical walls " << gEnvironment->WallCount() << '\n';
+            std::cout << "Terrain upload bytes " << gRenderer->FrameTerrainUploadBytes()
+                << " | builds " << gEnvironment->BuildCount()
+                << " | sample cache " << gEnvironment->SampleCacheHits() << '/' << gEnvironment->SampleCacheMisses()
+                << " | render CPU ms " << std::chrono::duration<double, std::milli>(Clock::now() - renderStarted).count() << '\n';
             UpdateTitle(fps); gFrames = 0; gLastDiagnostics = now;
         }
+        VerifyRenderCacheFrame();
     }
     glutSwapBuffers();
 }
@@ -193,7 +262,7 @@ void Update(int)
     const auto now = Clock::now();
     const double seconds = std::chrono::duration<double>(now - gLastUpdate).count();
     gLastUpdate = now;
-    if (gPlayer && GetForegroundWindow() == gWindow)
+    if (!gVerifyRenderCache && gPlayer && GetForegroundWindow() == gWindow)
     {
         const world::MovementInput input{ IsHeld('W'), IsHeld('S'), IsHeld('A'), IsHeld('D'), IsHeld(VK_SHIFT) };
         const auto previous = gMovement;
@@ -267,6 +336,14 @@ void Close()
 }
 int main(int argc, char** argv)
 {
+    for (int i = 1; i < argc; ++i)
+        if (std::strcmp(argv[i], "--verify-render-cache") == 0)
+        {
+            gVerifyRenderCache = true;
+            for (int j = i; j + 1 < argc; ++j) argv[j] = argv[j + 1];
+            --argc; --i;
+        }
+    argv[argc] = nullptr;
     SetConsoleOutputCP(CP_UTF8);
     std::cout << std::unitbuf;
     glutInit(&argc, argv);
@@ -295,5 +372,5 @@ int main(int argc, char** argv)
     glutTimerFunc(16, Update, 0);
     glutMainLoop();
     gPlayer = nullptr; gRenderer.reset();
-    return 0;
+    return gVerificationFailed ? 1 : 0;
 }

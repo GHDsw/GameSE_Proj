@@ -2,6 +2,7 @@
 
 #include "../Scene/Actor.h"
 #include "Environment.h"
+#include "EnvironmentSampleCache.h"
 #include <atomic>
 #include <future>
 #include <array>
@@ -31,11 +32,15 @@ public:
     std::size_t PatchCount() const;
     float CameraHeight() const { return cameraHeight_; }
     double PreparationMilliseconds() const;
+    std::uint64_t SampleCacheHits() const { return source_->Hits(); }
+    std::uint64_t SampleCacheMisses() const { return source_->Misses(); }
+    std::uint64_t BuildCount() const { return nextGeneration_; }
     void Render(Renderer& renderer, const FloatingOrigin&, const CameraView& camera) const override;
 
 private:
     struct Mesh;
     struct Progress;
+    struct GeometryCache;
     struct Request
     {
         WorldPosition center;
@@ -46,7 +51,7 @@ private:
         bool terraced = true;
     };
     static std::shared_ptr<Mesh> Build(Request request, std::shared_ptr<std::atomic_bool> cancel,
-        std::shared_ptr<Progress> progress);
+        std::shared_ptr<Progress> progress, std::shared_ptr<EnvironmentSampleCache> source);
     EnvironmentView view_ = EnvironmentView::Surface;
     std::uint64_t seed_ = kWorldSeed;
     mutable std::shared_ptr<Mesh> active_;
@@ -55,6 +60,8 @@ private:
     mutable std::shared_ptr<std::atomic_bool> cancel_;
     mutable std::shared_ptr<Progress> progress_;
     mutable std::uint64_t nextGeneration_ = 0;
+    mutable std::shared_ptr<EnvironmentSampleCache> source_;
+    mutable std::unique_ptr<GeometryCache> geometry_;
     mutable EnvironmentGenerator cameraSampler_;
     mutable WorldPosition lastCamera_{ (std::numeric_limits<std::int64_t>::max)(), 0 };
     mutable float cameraHeight_ = 0;

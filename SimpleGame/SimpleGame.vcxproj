@@ -165,6 +165,8 @@
   <ItemGroup>
     <ClInclude Include="World\EnvironmentInspection.h" />
     <ClInclude Include="World\TerrainPresentation.h" />
+    <ClInclude Include="World\EnvironmentSampleCache.h" />
+    <ClInclude Include="World\TerrainCacheMath.h" />
     <ClInclude Include="World\Environment.h" />
     <ClInclude Include="World\EnvironmentActor.h" />
     <ClInclude Include="World\PlayerMovement.h" />

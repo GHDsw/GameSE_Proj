@@ -2,6 +2,7 @@
 #include "EnvironmentActor.h"
 #include "EnvironmentInspection.h"
 #include "TerrainPresentation.h"
+#include "TerrainCacheMath.h"
 
 #include <algorithm>
 #include <array>
@@ -86,7 +87,23 @@ struct EnvironmentActor::Progress
     std::deque<std::vector<Mesh::Patch>> ready;
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
 };
-EnvironmentActor::EnvironmentActor() : Actor({}, 0, {}) {}
+struct EnvironmentActor::GeometryCache
+{
+    struct WaterRange { GLint first; GLsizei count; float order, z; };
+    struct Entry
+    {
+        GLint opaqueFirst = 0; GLsizei opaqueCount = 0;
+        std::vector<WaterRange> water;
+        std::size_t walls = 0;
+    };
+    WorldPosition anchor;
+    std::uint64_t seed = 0;
+    bool terraced = true, monochrome = false;
+    EnvironmentView view = EnvironmentView::Surface;
+    Renderer::RetainedSurface surface;
+    std::map<std::array<std::int64_t, 4>, Entry> batches;
+};
+EnvironmentActor::EnvironmentActor() : Actor({}, 0, {}), source_(std::make_shared<EnvironmentSampleCache>(kWorldSeed)) {}
 EnvironmentActor::~EnvironmentActor() { if (cancel_) cancel_->store(true); }
 std::size_t EnvironmentActor::PatchCount() const { return active_ ? active_->patches.size() : 0; }
 double EnvironmentActor::PreparationMilliseconds() const { return active_ ? active_->milliseconds : 0; }
@@ -100,15 +117,15 @@ std::size_t EnvironmentActor::RequestedCells() const
 void EnvironmentActor::SetSeed(std::uint64_t seed)
 {
     seed_ = seed; cameraSampler_ = EnvironmentGenerator(seed);
+    source_ = std::make_shared<EnvironmentSampleCache>(seed);
     lastCamera_ = { (std::numeric_limits<std::int64_t>::max)(), 0 };
     if (cancel_) cancel_->store(true);
     active_.reset();
     referenceReady_ = false;
 }
 std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request, std::shared_ptr<std::atomic_bool> cancel,
-    std::shared_ptr<Progress> progress)
+    std::shared_ptr<Progress> progress, std::shared_ptr<EnvironmentSampleCache> source)
 {
-    EnvironmentGenerator generator(request.seed);
     const auto started = std::chrono::steady_clock::now();
     auto mesh = std::make_shared<Mesh>();
     mesh->request = request;
@@ -124,7 +141,7 @@ std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request,
         if (cached != waterLevels.end()) return cached->second;
         WorldPosition point;
         if (!TryMove(request.center, x * request.step, z * request.step, point)) return 0.0f;
-        const float level = generator.Sample(point).waterHeight;
+        const float level = source->Get(point, false).waterHeight;
         waterLevels.emplace(key, level); return level;
     };
     const auto sample = [&](int x, int z)
@@ -135,7 +152,7 @@ std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request,
         WorldPosition point;
         const auto centerOffset = request.terraced ? request.step / 2 : 0;
         if (!TryMove(request.center, x * request.step + centerOffset, z * request.step + centerOffset, point)) return EnvironmentSample{};
-        const auto value = request.terraced ? PresentedGroundSample(generator, point) : generator.Sample(point);
+        const auto value = source->Get(point, request.terraced);
         samples.emplace(key, value); return value;
     };
     const auto buildPatch = [&](int x, int z)
@@ -222,7 +239,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
         + camera.height / (2.0 * camera.pixelsPerMeter);
     const double heightMargin = 2 * (std::fabs(parameters.baseHeight) + 1.4 * (parameters.continentalRelief
         + parameters.hillRelief + parameters.detailRelief) + parameters.channelDepth);
-    const double radius = groundRadius + heightMargin + tileSize;
+    const double radius = groundRadius + heightMargin + tileSize * 2;
     // Keep the original cell spacing at every zoom, including startup and movement.
     // Align both mesh and object lattices globally, including when crossing negative coordinates.
     request.center.x -= FloorMod(request.center.x, request.step);
@@ -231,6 +248,16 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     constexpr int maximumRadius = 512; // 1,048,576 original cells; never resample.
     preparationLimited_ = request.radius > maximumRadius;
     request.radius = (std::min)(request.radius, maximumRadius);
+    const auto canReuse = [&](const Request& cached)
+    {
+        if (cached.seed != seed_ || cached.terraced != terraced_ || cached.step != request.step) return false;
+        const auto required = static_cast<std::int64_t>(std::ceil((groundRadius + heightMargin) / request.step)) * request.step;
+        if (preparationLimited_)
+            return cached.radius == maximumRadius && TerrainWindowContains(cached.center, tileSize, camera.position, 0);
+        return TerrainWindowContains(cached.center, cached.radius * cached.step, camera.position, required);
+    };
+    if (pending_.valid() && !cancel_->load() && canReuse(pendingRequest_)) request = pendingRequest_;
+    else if (active_ && active_->complete && canReuse(active_->request)) request = active_->request;
     const auto same = [](const Request& a, const Request& b)
     { return a.seed == b.seed && a.terraced == b.terraced && a.step == b.step && a.radius == b.radius && a.tile.x == b.tile.x && a.tile.z == b.tile.z; };
     const auto publish = [&]()
@@ -295,7 +322,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
         pendingRequest_ = request; cancel_ = std::make_shared<std::atomic_bool>(false);
         progress_ = std::make_shared<Progress>(); progress_->request = request;
         progress_->generation = ++nextGeneration_;
-        pending_ = std::async(std::launch::async, Build, request, cancel_, progress_);
+        pending_ = std::async(std::launch::async, Build, request, cancel_, progress_, source_);
     }
     WorldPosition cameraCell = camera.position;
     TryMove(camera.position, camera.offset.x < 0 ? -1 : 0, camera.offset.z < 0 ? -1 : 0, cameraCell);
@@ -322,119 +349,145 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     if (!referenceReady_) { cameraHeight_ = targetHeight; referenceReady_ = true; }
     else cameraHeight_ += (targetHeight - cameraHeight_) * (1 - std::exp(-(std::min)(elapsed, 0.1f) / 0.18f));
     if (!active_) return;
-    // Differences stay small before float conversion; never cast large absolute coordinates to float.
-    const auto difference = [](std::int64_t a, std::int64_t b)
+    if (!geometry_ || geometry_->seed != active_->request.seed || geometry_->terraced != active_->request.terraced
+        || geometry_->view != view_ || geometry_->monochrome != monochrome_
+        || !TerrainWindowContains(geometry_->anchor, 8192, camera.position, 0))
     {
-        const auto magnitude = a < b ? static_cast<std::uint64_t>(b) - static_cast<std::uint64_t>(a)
-            : static_cast<std::uint64_t>(a) - static_cast<std::uint64_t>(b);
-        return static_cast<float>(magnitude) * (a < b ? -1.0f : 1.0f);
-    };
-    const float offsetX = difference(active_->request.center.x, camera.position.x) - camera.offset.x;
-    const float offsetZ = difference(active_->request.center.z, camera.position.z) - camera.offset.z;
+        geometry_ = std::make_unique<GeometryCache>();
+        geometry_->anchor = { camera.position.x - FloorMod(camera.position.x, 8192),
+            camera.position.z - FloorMod(camera.position.z, 8192) };
+        geometry_->seed = active_->request.seed; geometry_->terraced = active_->request.terraced;
+        geometry_->view = view_; geometry_->monochrome = monochrome_;
+    }
+    auto& cache = *geometry_;
+    const float offsetX = LocalDifference(active_->request.center.x, camera.position.x) - camera.offset.x;
+    const float offsetZ = LocalDifference(active_->request.center.z, camera.position.z) - camera.offset.z;
+    const float toAnchorX = LocalDifference(active_->request.center.x, cache.anchor.x);
+    const float toAnchorZ = LocalDifference(active_->request.center.z, cache.anchor.z);
     const float step = static_cast<float>(active_->request.step);
-    const auto project = [&](float x, float z, float height)
+    const auto screen = [&](float x, float z, float height)
     { return ProjectElevated(x + offsetX, z + offsetZ, height - cameraHeight_, camera.pixelsPerMeter); };
-    const float depthRange = 8.0f * (active_->request.radius * step + static_cast<float>(heightMargin));
+    // Camera-independent coordinates are generated only on a cache miss.
+    const auto project = [&](float x, float z, float height)
+    { return ProjectElevated(x + toAnchorX, z + toAnchorZ, height, 1); };
     const auto depth = [&](float x, float z, float height)
-    { return Clamp(0.5f + TerrainViewDepth(x + offsetX, z + offsetZ, height - cameraHeight_) / depthRange); };
-    std::vector<const Mesh::Patch*> visiblePatches;
+    { return TerrainViewDepth(x + toAnchorX, z + toAnchorZ, height); };
+    const auto append = [&](const std::array<Renderer::SurfaceVertex, 4>& quad)
+    {
+        constexpr int indices[] = { 0, 1, 2, 0, 2, 3 };
+        for (const int index : indices) cache.surface.vertices.push_back(quad[index]);
+    };
+    std::vector<GLint> opaqueStarts, waterStarts;
+    std::vector<GLsizei> opaqueCounts, waterCounts;
+    std::vector<GeometryCache::WaterRange> visibleWater;
     for (const auto& batch : active_->batches)
     {
         const float padding = 3 * camera.pixelsPerMeter;
-        const float left = project(batch.xmin, batch.zmax, batch.bottom).x - padding;
-        const float right = project(batch.xmax, batch.zmin, batch.bottom).x + padding;
-        const float bottom = project(batch.xmin, batch.zmin, batch.bottom).y - padding;
-        const float top = project(batch.xmax, batch.zmax, batch.top).y + padding;
-        const ScreenPoint batchCorners[4] = { { left, bottom }, { right, bottom }, { right, top }, { left, top } };
-        if (!IntersectsView(batchCorners, camera)) continue;
-        for (std::size_t index = batch.first; index < batch.first + batch.count; ++index)
-            visiblePatches.push_back(&active_->patches[index]);
-    }
-    // Keep translucent water in the original back-to-front order regardless of arrival order.
-    std::sort(visiblePatches.begin(), visiblePatches.end(), [](const Mesh::Patch* a, const Mesh::Patch* b)
-    {
-        const float da = a->x + a->z, db = b->x + b->z;
-        return da != db ? da > db : a->z < b->z;
-    });
-    for (const auto* visible : visiblePatches)
-    {
-        const auto& patch = *visible;
-        const float x = patch.x, z = patch.z;
-        const ScreenPoint corners[4] = {
-            project(x, z, patch.samples[0].height), project(x + step, z, patch.samples[1].height),
-            project(x + step, z + step, patch.samples[2].height), project(x, z + step, patch.samples[3].height)
-        };
-        const bool topVisible = IntersectsView(corners, camera);
-        std::array<Renderer::SurfaceVertex, 4> vertices;
-        for (int i = 0; i < 4; ++i)
+        const float left = screen(batch.xmin, batch.zmax, batch.bottom).x - padding;
+        const float right = screen(batch.xmax, batch.zmin, batch.bottom).x + padding;
+        const float bottom = screen(batch.xmin, batch.zmin, batch.bottom).y - padding;
+        const float top = screen(batch.xmax, batch.zmax, batch.top).y + padding;
+        const ScreenPoint corners[4] = { { left, bottom }, { right, bottom }, { right, top }, { left, top } };
+        if (!IntersectsView(corners, camera)) continue;
+        WorldPosition minimum, maximum;
+        if (!TryMove(active_->request.center, static_cast<std::int64_t>(batch.xmin), static_cast<std::int64_t>(batch.zmin), minimum)
+            || !TryMove(active_->request.center, static_cast<std::int64_t>(batch.xmax), static_cast<std::int64_t>(batch.zmax), maximum)) continue;
+        const std::array<std::int64_t, 4> key{ minimum.x, minimum.z, maximum.x, maximum.z };
+        auto found = cache.batches.find(key);
+        if (found == cache.batches.end())
         {
-            auto color = GroundColor(patch.samples[i], view_);
-            if (monochrome_) color = { 0.68f, 0.70f, 0.72f };
-            const float shade = view_ == EnvironmentView::Surface ? patch.light : 1;
-            color = { color.r * shade, color.g * shade, color.b * shade };
-            const float px = x + ((i == 1 || i == 2) ? step : 0), pz = z + (i >= 2 ? step : 0);
-            vertices[i] = { corners[i], depth(px, pz, patch.samples[i].height), color.r, color.g, color.b, 1 };
-        }
-        if (topVisible) renderer.DrawSurfaceQuad(vertices);
-        if (active_->request.terraced)
-        {
-            const float upper = patch.samples[0].height;
-            const float edges[4][4] = {
-                { x, z, x, z + step }, { x + step, z + step, x + step, z },
-                { x + step, z, x, z }, { x, z + step, x + step, z + step }
-            };
-            constexpr float wallShade[4] = { 0.68f, 0.52f, 0.48f, 0.58f };
-            auto wallColor = Mix(GroundColor(patch.center, view_), { 0.35f, 0.31f, 0.26f }, 0.4f);
-            if (monochrome_) wallColor = { 0.68f, 0.70f, 0.72f };
-            for (int edge = 0; edge < 4; ++edge)
+            GeometryCache::Entry entry;
+            entry.opaqueFirst = static_cast<GLint>(cache.surface.vertices.size());
+            std::vector<Renderer::SurfaceVertex> water;
+            for (std::size_t index = batch.first; index < batch.first + batch.count; ++index)
             {
-                if (upper <= patch.neighbors[edge]) continue;
-                const auto wall = TerraceWall(edges[edge][0], edges[edge][1], edges[edge][2], edges[edge][3],
-                    patch.neighbors[edge], upper);
-                ScreenPoint wallPoints[4];
-                for (int i = 0; i < 4; ++i) wallPoints[i] = project(wall[i].x, wall[i].z, wall[i].height);
-                if (!IntersectsView(wallPoints, camera)) continue;
+                const auto& patch = active_->patches[index];
+                const float x = patch.x, z = patch.z;
+                std::array<Renderer::SurfaceVertex, 4> vertices;
                 for (int i = 0; i < 4; ++i)
                 {
-                    const float shade = wallShade[edge] * (i < 2 ? 0.78f : 1.0f);
-                    vertices[i] = { wallPoints[i], depth(wall[i].x, wall[i].z, wall[i].height),
-                        wallColor.r * shade, wallColor.g * shade, wallColor.b * shade, 1 };
+                    const float px = x + ((i == 1 || i == 2) ? step : 0), pz = z + (i >= 2 ? step : 0);
+                    auto color = GroundColor(patch.samples[i], view_);
+                    if (monochrome_) color = { 0.68f, 0.70f, 0.72f };
+                    const float shade = view_ == EnvironmentView::Surface ? patch.light : 1;
+                    vertices[i] = { project(px, pz, patch.samples[i].height), depth(px, pz, patch.samples[i].height),
+                        color.r * shade, color.g * shade, color.b * shade, 1 };
                 }
-                renderer.DrawSurfaceQuad(vertices); ++frameWalls_;
-            }
-        }
-        if (!topVisible) continue;
-        if (view_ == EnvironmentView::Surface && patch.center.waterCoverage > 0.05f)
-        {
-            // Use corner water coverage to color partially wet banks without flooding a whole coarse tile.
-            for (int i = 0; i < 4; ++i)
-            {
-                const auto& sample = patch.samples[i];
-                const float level = active_->request.terraced ? patch.waterHeights[i] : sample.waterHeight;
-                const float height = (std::max)(sample.height + 0.03f, level);
-                float coverage = sample.waterCoverage;
+                append(vertices);
                 if (active_->request.terraced)
                 {
-                    coverage = Clamp((level - sample.height) / 0.6f);
-                    coverage = coverage * coverage * (3 - 2 * coverage);
+                    const float upper = patch.samples[0].height;
+                    const float edges[4][4] = {
+                        { x, z, x, z + step }, { x + step, z + step, x + step, z },
+                        { x + step, z, x, z }, { x, z + step, x + step, z + step }
+                    };
+                    constexpr float shades[] = { 0.68f, 0.52f, 0.48f, 0.58f };
+                    auto color = Mix(GroundColor(patch.center, view_), { 0.35f, 0.31f, 0.26f }, 0.4f);
+                    if (monochrome_) color = { 0.68f, 0.70f, 0.72f };
+                    for (int edge = 0; edge < 4; ++edge)
+                    {
+                        if (upper <= patch.neighbors[edge]) continue;
+                        const auto wall = TerraceWall(edges[edge][0], edges[edge][1], edges[edge][2], edges[edge][3],
+                            patch.neighbors[edge], upper);
+                        for (int i = 0; i < 4; ++i)
+                        {
+                            const float shade = shades[edge] * (i < 2 ? 0.78f : 1.0f);
+                            vertices[i] = { project(wall[i].x, wall[i].z, wall[i].height), depth(wall[i].x, wall[i].z, wall[i].height),
+                                color.r * shade, color.g * shade, color.b * shade, 1 };
+                        }
+                        append(vertices); ++entry.walls;
+                    }
                 }
-                const float px = x + ((i == 1 || i == 2) ? step : 0), pz = z + (i >= 2 ? step : 0);
-                vertices[i] = { project(px, pz, height), depth(px, pz, height) - 0.000001f,
-                    0.10f, 0.31f + sample.moisture * 0.04f, 0.40f, coverage * 0.85f };
+                if (view_ == EnvironmentView::Surface && (patch.shrub || patch.rock))
+                {
+                    const auto base = project(x, z, patch.samples[0].height);
+                    const float size = patch.rock ? 3.0f : 2.0f;
+                    const ScreenPoint shape[4] = { { base.x - size, base.y }, { base.x, base.y - size * 0.2f },
+                        { base.x + size, base.y }, { base.x, base.y + size } };
+                    const SurfaceColor color = patch.rock ? SurfaceColor{ 0.44f, 0.44f, 0.40f } : SurfaceColor{ 0.16f, 0.29f, 0.12f };
+                    for (int i = 0; i < 4; ++i)
+                        vertices[i] = { shape[i], depth(x, z, patch.samples[0].height) - 0.03f, color.r, color.g, color.b, 1 };
+                    append(vertices);
+                }
+                if (view_ == EnvironmentView::Surface && patch.center.waterCoverage > 0.05f)
+                {
+                    entry.water.push_back({ static_cast<GLint>(water.size()), 6, x + z + toAnchorX + toAnchorZ, z + toAnchorZ });
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        const auto& sample = patch.samples[i];
+                        const float level = active_->request.terraced ? patch.waterHeights[i] : sample.waterHeight;
+                        const float height = (std::max)(sample.height + 0.03f, level);
+                        float coverage = sample.waterCoverage;
+                        if (active_->request.terraced)
+                        {
+                            coverage = Clamp((level - sample.height) / 0.6f);
+                            coverage = coverage * coverage * (3 - 2 * coverage);
+                        }
+                        const float px = x + ((i == 1 || i == 2) ? step : 0), pz = z + (i >= 2 ? step : 0);
+                        vertices[i] = { project(px, pz, height), depth(px, pz, height) - 0.02f,
+                            0.10f, 0.31f + sample.moisture * 0.04f, 0.40f, coverage * 0.85f };
+                    }
+                    constexpr int indices[] = { 0, 1, 2, 0, 2, 3 };
+                    for (const int i : indices) water.push_back(vertices[i]);
+                }
             }
-            renderer.DrawSurfaceQuad(vertices);
+            entry.opaqueCount = static_cast<GLsizei>(cache.surface.vertices.size()) - entry.opaqueFirst;
+            const auto waterFirst = static_cast<GLint>(cache.surface.vertices.size());
+            for (auto& range : entry.water) range.first += waterFirst;
+            cache.surface.vertices.insert(cache.surface.vertices.end(), water.begin(), water.end());
+            found = cache.batches.emplace(key, std::move(entry)).first;
         }
-        if (view_ == EnvironmentView::Surface && (patch.shrub || patch.rock))
-        {
-            const auto base = project(x, z, patch.samples[0].height);
-            const float size = (patch.rock ? 3.0f : 2.0f) * camera.pixelsPerMeter;
-            const ScreenPoint silhouette[4] = { { base.x - size, base.y }, { base.x, base.y - size * 0.2f },
-                { base.x + size, base.y }, { base.x, base.y + size } };
-            const SurfaceColor color = patch.rock ? SurfaceColor{ 0.44f, 0.44f, 0.40f } : SurfaceColor{ 0.16f, 0.29f, 0.12f };
-            for (int i = 0; i < 4; ++i)
-                vertices[i] = { silhouette[i], depth(x, z, patch.samples[0].height) - 0.000002f, color.r, color.g, color.b, 1 };
-            renderer.DrawSurfaceQuad(vertices);
-        }
+        const auto& entry = found->second;
+        opaqueStarts.push_back(entry.opaqueFirst); opaqueCounts.push_back(entry.opaqueCount);
+        frameWalls_ += entry.walls;
+        visibleWater.insert(visibleWater.end(), entry.water.begin(), entry.water.end());
     }
+    std::sort(visibleWater.begin(), visibleWater.end(), [](const GeometryCache::WaterRange& a, const GeometryCache::WaterRange& b)
+    { return a.order != b.order ? a.order > b.order : a.z < b.z; });
+    for (const auto& range : visibleWater) { waterStarts.push_back(range.first); waterCounts.push_back(range.count); }
+    const float range = 8 * (active_->request.radius * step + static_cast<float>(heightMargin));
+    const auto transform = MakeTerrainViewTransform(cache.anchor, camera, cameraHeight_, range);
+    renderer.DrawRetainedSurface(cache.surface, opaqueStarts, opaqueCounts, transform, false);
+    renderer.DrawRetainedSurface(cache.surface, waterStarts, waterCounts, transform, true);
 }
 }

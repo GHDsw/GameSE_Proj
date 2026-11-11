@@ -31,7 +31,7 @@ void CheckLedger(const world::HydrologyResult& terrain, const world::WaterBalanc
     const auto& b = result.ledger;
     const double accounted = b.evapotranspiration + b.soilRetention + b.channelLoss + b.lakeEvaporation
         + b.lakeSeepage + b.lakeStorage + b.terminalRetention + b.discharge;
-    Check(Near(b.rainfall + b.externalInput, accounted), "rain and external supply conserved across all terms");
+    Check(Near(b.openingStorage + b.rainfall + b.externalInput, accounted), "opening storage and new supply conserved");
     double actualStored = 0;
     for (std::size_t i = 0; i < result.cells.size(); ++i)
     {
@@ -188,9 +188,47 @@ void TestValidationAndContinent()
         << ", lake storage " << result.ledger.lakeStorage << ", residual " << result.ledger.residual << " m^3\n";
 }
 }
+void TestStorageAcrossIntervals()
+{
+    const auto terrain = Nested();
+    auto input = Input(terrain);
+    input.cells[19].externalInflow = 8;
+    const auto opening = world::AdvanceWaterBalance(terrain, input, nullptr);
+    input.cells[19].externalInflow = 0;
+    input.cells[19].rainfall = 0.5;
+    input.cells[19].evapotranspiration = 10;
+    const auto wet = world::AdvanceWaterBalance(terrain, input, &opening);
+    CheckLedger(terrain, wet);
+    Check(Near(wet.ledger.openingStorage, 8) && Near(wet.ledger.lakeStorage, 10)
+        && wet.ledger.evapotranspiration == 0, "rain directly feeds existing lake despite land ET demand");
+    input.cells[19].rainfall = 0;
+    input.lakeEvaporation = 0.5;
+    const auto dry = world::AdvanceWaterBalance(terrain, input, &wet);
+    CheckLedger(terrain, dry);
+    Check(Near(dry.ledger.lakeStorage, 8) && Near(dry.ledger.lakeEvaporation, 2), "stored lake recedes in dry interval");
+
+    const auto slope = world::BuildHydrology(Domain(1, 1));
+    auto soil = Input(slope);
+    soil.cells[0].rainfall = 1;
+    soil.cells[0].rechargeFraction = 1;
+    soil.cells[0].groundwaterReturnFraction = 0;
+    const auto charged = world::AdvanceWaterBalance(slope, soil, nullptr);
+    soil.cells[0].rainfall = 0;
+    const auto drained = world::AdvanceWaterBalance(slope, soil, &charged);
+    CheckLedger(slope, drained);
+    Check(Near(charged.ledger.soilRetention, 1) && Near(charged.ledger.discharge, 3)
+        && Near(drained.ledger.discharge, 1 - std::exp(-1.0)), "soil capacity and delayed baseflow persist");
+
+    soil.cells[0].rainfall = soil.cells[0].evapotranspiration = 1;
+    soil.cells[0].rechargeFraction = 0;
+    const auto seasonal = world::SolveSeasonalWater(slope, soil, 8);
+    Check(seasonal.status == world::HydrologyStatus::Ready && seasonal.converged && seasonal.years == 2
+        && seasonal.cells[0].lowFlow == 0 && seasonal.cells[0].highFlow > 0, "seasonal cycle converges and detects intermittent supply");
+}
 int main()
 {
     TestPartitionAndDesert(); TestChannelAndClosed(); TestFillAndRecession(); TestRandomConservation(); TestPlateauAndClimateCoordinates(); TestValidationAndContinent();
+    TestStorageAcrossIntervals();
     if (!failures) std::cout << "Water balance tests passed.\n";
     return failures != 0;
 }

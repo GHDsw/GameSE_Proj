@@ -1,6 +1,9 @@
 #include "../SimpleGame/World/Continent.h"
 #include "../SimpleGame/World/WatershedPreparation.h"
+#include "../SimpleGame/World/WatershedSurface.h"
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <thread>
@@ -56,6 +59,67 @@ int main(int argc, char** argv)
             if (!latest) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         } while (!latest && std::chrono::steady_clock::now() < deadline);
         check(latest && latest->request == ocean && latest->ocean, "superseded work never publishes the previous continent");
+    }
+    const auto surface = WatershedSurface::Build(std::make_shared<const PreparedWatershed>(recovered));
+    check(surface && !surface->Reaches().empty(), "prepared continental data yields river geometry");
+    if (surface)
+    {
+        bool sampledRiver = false;
+        for (const auto& reach : surface->Reaches())
+        {
+            for (unsigned season = 0; season < 2; ++season)
+                check(reach.startLevel[season] >= reach.endLevel[season], "no reach climbs downstream");
+            WorldPosition middle;
+            if (!TryMove(surface->AnalysisOrigin(), static_cast<std::int64_t>(std::round((reach.x0 + reach.x1) / 2 + reach.bendX)),
+                static_cast<std::int64_t>(std::round((reach.z0 + reach.z1) / 2 + reach.bendZ)), middle)) continue;
+            WatershedSurfaceSample wet, dry;
+            if (!surface->TrySample(middle, WaterSeason::High, wet) || !surface->TrySample(middle, WaterSeason::Low, dry)
+                || !wet.channel || wet.wetMargin <= 0) continue;
+            sampledRiver = true;
+            check(wet.ground == dry.ground && wet.waterHeight > wet.ground, "season keeps the channel bed and raises water above it");
+            const WorldPosition corner{middle.x - FloorMod(middle.x, 16) - 16, middle.z - FloorMod(middle.z, 16) - 16};
+            WatershedPatch whole, left, right, low;
+            check(surface->TryBuildPatch(corner, 4, 4, WaterSeason::High, whole)
+                && surface->TryBuildPatch(corner, 2, 4, WaterSeason::High, left)
+                && surface->TryBuildPatch({corner.x + 32, corner.z}, 2, 4, WaterSeason::High, right)
+                && surface->TryBuildPatch(corner, 4, 4, WaterSeason::Low, low), "render input builds for adjacent river patches");
+            check(!whole.waterTriangles.empty() && whole.waterTriangles.size() == left.waterTriangles.size() + right.waterTriangles.size(),
+                "a sub-terrace-width river survives clipping and split patches preserve geometry");
+            check(whole.terraceHeights == low.terraceHeights, "season does not move terrace ground");
+            const auto boundary = [](const WatershedPatch& patch, float x)
+            {
+                std::vector<std::pair<float, float>> points;
+                for (const auto& v : patch.waterTriangles)
+                    if (std::abs(v.x - x) < 1e-5f) points.emplace_back(v.z, v.height);
+                std::sort(points.begin(), points.end());
+                points.erase(std::unique(points.begin(), points.end(), [](const auto& a, const auto& b)
+                { return std::abs(a.first - b.first) < 1e-4f && std::abs(a.second - b.second) < 1e-4f; }), points.end());
+                return points;
+            };
+            const auto a = boundary(left, 32), b = boundary(right, 0);
+            check(!a.empty() && a.size() == b.size(), "water boundary exists on both sides of a patch seam");
+            if (a.size() == b.size())
+                for (std::size_t i = 0; i < a.size(); ++i)
+                    check(std::abs(a[i].first - b[i].first) < 1e-4f && std::abs(a[i].second - b[i].second) < 1e-4f,
+                        "neighboring patches agree on water seam coordinates and height");
+            WatershedPatch invalid;
+            check(!surface->TryBuildPatch(corner, 33, 4, WaterSeason::High, invalid)
+                && !surface->TryBuildPatch(corner, 4, 4, WaterSeason::High, invalid, &canceled), "mesh budgets and cancellation enforced");
+            break;
+        }
+        check(sampledRiver, "at least one mapped reach produces a wet carved channel");
+    }
+    if (argc > 2)
+    {
+        request.spacing = 1024;
+        request.maximumYears = 12;
+        const auto start = std::chrono::steady_clock::now();
+        const auto snapshot = std::make_shared<const PreparedWatershed>(PrepareWatershed(request));
+        const auto geometry = WatershedSurface::Build(snapshot);
+        check(geometry && !geometry->Reaches().empty() && snapshot->cells.size() == 481 * 481, "default request prepares a usable world surface");
+        std::cout << "Default grid: " << snapshot->cells.size() << " cells, " << snapshot->years << " years, converged "
+            << snapshot->converged << ", " << (geometry ? geometry->Reaches().size() : 0) << " reaches, "
+            << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " seconds\n";
     }
     std::filesystem::remove(file);
     std::filesystem::remove(cache);

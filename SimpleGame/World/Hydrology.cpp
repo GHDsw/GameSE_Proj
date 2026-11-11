@@ -146,6 +146,17 @@ HydrologyResult BuildHydrology(const HydrologyDomain& domain, const std::atomic_
             const double slope = (cell.drainageHeight - receiver.drainageHeight) / (diagonal ? 1.4142135623730951 : 1.0);
             if (slope > bestSlope) { bestSlope = slope; cell.downstream = next; }
         });
+        // A later diagonal may cross an already fixed diagonal through the same
+        // square. Its cardinal alternative is the earlier edge's receiver.
+        const auto x = index % domain.width, z = index / domain.width;
+        const auto rx = cell.downstream % domain.width, rz = cell.downstream / domain.width;
+        if (x != rx && z != rz)
+        {
+            const auto a = static_cast<HydrologyIndex>(z * domain.width + rx);
+            const auto b = static_cast<HydrologyIndex>(rz * domain.width + x);
+            if (result.cells[a].order < cell.order && result.cells[a].downstream == b) cell.downstream = b;
+            else if (result.cells[b].order < cell.order && result.cells[b].downstream == a) cell.downstream = a;
+        }
         cell.outlet = result.cells[cell.downstream].outlet;
     }
 

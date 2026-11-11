@@ -128,7 +128,7 @@ double ClimateNoise(WorldPosition position, std::int64_t scale, std::uint64_t se
     const double x = smooth(static_cast<double>(FloorMod(position.x, scale)) / scale);
     const double z = smooth(static_cast<double>(FloorMod(position.z, scale)) / scale);
     const auto corner = [&](int dx, int dz)
-    { return static_cast<double>(StableId(seed, SeedCategory::Climate, {cell.x + dx, cell.z + dz}, feature, kWaterBalanceVersion) >> 11) / 9007199254740992.0; };
+    { return static_cast<double>(StableId(seed, SeedCategory::Climate, {cell.x + dx, cell.z + dz}, feature, 1) >> 11) / 9007199254740992.0; };
     return (corner(0, 0) * (1 - x) + corner(1, 0) * x) * (1 - z)
         + (corner(0, 1) * (1 - x) + corner(1, 1) * x) * z;
 }
@@ -280,6 +280,7 @@ static WaterBalanceResult ComputeWaterBalance(const HydrologyResult& terrain, co
                 const double afterSeep = (std::max)(0.0, level - (input.lakeEvaporation + input.lakeSeepage) * input.years - ground);
                 result.ledger.lakeEvaporation += (before - afterEvap) * area;
                 result.ledger.lakeSeepage += (afterEvap - afterSeep) * area;
+                result.cells[cell].peakDepth = before;
                 result.cells[cell].waterDepth = afterSeep; result.cells[cell].waterHeight = ground + afterSeep;
             }
         }
@@ -371,8 +372,8 @@ SeasonalWaterResult SolveSeasonalWater(const HydrologyResult& terrain, const Wat
                 auto& entry = annual[i];
                 entry.lowFlow = season ? (std::min)(entry.lowFlow, flow) : flow;
                 entry.highFlow = (std::max)(entry.highFlow, flow);
-                entry.lowDepth = season ? (std::min)(entry.lowDepth, cell.waterDepth) : cell.waterDepth;
-                entry.highDepth = (std::max)(entry.highDepth, cell.waterDepth);
+                entry.lowDepth = season ? (std::min)(entry.lowDepth, cell.peakDepth) : cell.peakDepth;
+                entry.highDepth = (std::max)(entry.highDepth, cell.peakDepth);
                 entry.moisture += cell.waterAvailability * 0.25;
                 entry.aridity += cell.aridity * 0.25;
             }

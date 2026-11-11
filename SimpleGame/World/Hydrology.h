@@ -9,7 +9,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kHydrologyVersion = 2;
+constexpr std::uint32_t kHydrologyVersion = 3;
 using HydrologyIndex = std::uint32_t;
 constexpr HydrologyIndex kNoHydrologyCell = UINT32_MAX;
 

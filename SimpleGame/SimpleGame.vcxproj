@@ -168,6 +168,7 @@
     <ClInclude Include="World\LakeTopology.h" />
     <ClInclude Include="World\WaterBalance.h" />
     <ClInclude Include="World\WatershedPreparation.h" />
+    <ClInclude Include="World\WatershedSurface.h" />
     <ClInclude Include="World\Continent.h" />
     <ClInclude Include="World\ContinentHydrology.h" />
     <ClInclude Include="World\TerrainPresentation.h" />
@@ -193,6 +194,7 @@
     <ClCompile Include="World\LakeTopology.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\WaterBalance.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\WatershedPreparation.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="World\WatershedSurface.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\Continent.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\ContinentHydrology.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\EnvironmentActor.cpp" />

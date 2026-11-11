@@ -3,7 +3,7 @@
 
 namespace world
 {
-constexpr std::uint32_t kWaterBalanceVersion = 1;
+constexpr std::uint32_t kWaterBalanceVersion = 2;
 struct CellWaterForcing
 {
     double rainfall = 0, evapotranspiration = 0; // m/year; ET is potential demand.
@@ -25,6 +25,7 @@ struct CellWaterState
     double terminalStorage = 0;
     double throughflow = 0, outflow = 0;
     double waterHeight = 0, waterDepth = 0;
+    double peakDepth = 0; // Surface at the end of filling, before recession.
     double aridity = 0, waterAvailability = 0;
 };
 struct WaterLedger
@@ -58,7 +59,7 @@ WaterBalanceResult AdvanceWaterBalance(const HydrologyResult& terrain, const Wat
 struct SeasonalWaterCell
 {
     double lowFlow = 0, highFlow = 0; // m³/s across quarterly routing steps.
-    double lowDepth = 0, highDepth = 0;
+    double lowDepth = 0, highDepth = 0; // Range of post-fill quarterly surfaces.
     double aridity = 0, moisture = 0;
 };
 struct SeasonalWaterResult

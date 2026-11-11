@@ -27,7 +27,7 @@ try {
         if ($v3Test -eq 'HydrologyTests') { $v3Sources += @('SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }
         if ($v3Test -eq 'ContinentTests') { $v3Sources += @('SimpleGame/World/Continent.cpp','SimpleGame/World/ContinentHydrology.cpp','SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }
         if ($v3Test -in @('WaterBalanceTests','WatershedTests')) { $v3Sources += @('SimpleGame/World/WaterBalance.cpp','SimpleGame/World/Continent.cpp','SimpleGame/World/ContinentHydrology.cpp','SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }
-        if ($v3Test -eq 'WatershedTests') { $v3Sources += 'SimpleGame/World/WatershedPreparation.cpp' }
+        if ($v3Test -eq 'WatershedTests') { $v3Sources += @('SimpleGame/World/WatershedPreparation.cpp','SimpleGame/World/WatershedSurface.cpp') }
         & cl.exe @v3Flags @v3Sources "/Fo$v3Objects\" "/Fe$v3Output/$v3Test.exe"
         if ($LASTEXITCODE -ne 0) { throw "$v3Test compilation failed." }
         if ($v3Test -eq 'ContinentTests') { & (Join-Path $v3Output "$v3Test.exe") (Join-Path $v3Output 'continent-map.bmp') }

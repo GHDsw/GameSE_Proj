@@ -2,7 +2,7 @@
 
 2026-11-04 사용자 지시. 이전 Phase 운영 지침보다 우선한다.
 
-- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/continuous-terrain-travel-check`이며 장거리 지형 준비 개선 f7b1928에서 분기했다. 이전 작업은 각 v3 브랜치에 보존한다. main 병합은 사용자가 결정한다.
+- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/forward-terrain-streaming`이며 연속 이동 검사를 추가한 `36f8c19`에서 분기했다. 이전 작업은 각 v3 브랜치에 보존한다. main 병합은 사용자가 결정한다.
 - 첫 기준은 `c08cd8c`다. 지형 생성 최초 커밋 `50d1711` 직전이며 쿼터뷰·월드 좌표·Actor/Scene Graph를 보존한다.
 - `codex/phase6`, `codex/terrain-rebuild`, `codex/terrain-elevation`은 과거 결과 비교용으로 남긴다.
 - 코드·테스트·문서를 작은 단위로 커밋한다. IDE 상태·빌드 산출물은 커밋하지 않는다.

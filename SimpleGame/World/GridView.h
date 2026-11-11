@@ -14,6 +14,7 @@ struct CameraView
     GroundOffset offset;
     float pixelsPerMeter = 4.0f;
     int width = 800, height = 800;
+    GroundOffset travelVelocity; // World meters per second.
 };
 struct GridViewBounds
 {

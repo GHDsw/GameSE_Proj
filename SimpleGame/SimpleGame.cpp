@@ -201,7 +201,7 @@ void VerifyRenderCacheFrame()
     const auto settled = [] { return !gEnvironment->Preparing() && gEnvironment->PreparedCells() == gEnvironment->RequestedCells(); };
     const auto moveTo = [](world::WorldPosition point)
     {
-        gCamera.position = point; gCamera.offset = {}; gMovement = {};
+        gCamera.position = point; gCamera.offset = {}; gCamera.travelVelocity = {}; gMovement = {};
         gPlayer->SetPosition(gCamera.position); gPlayer->SetOffset({}); gOrigin.Rebase(gCamera.position);
     };
     const auto move = [&](std::int64_t x) { moveTo({gVerificationStart.x + x, gVerificationStart.z}); };
@@ -420,7 +420,7 @@ bool gInspectionQueued = false, gProfileOnly = false, gJumpAfterSurvey = false;
 
 void MoveTo(world::WorldPosition position)
 {
-    gMovement = {}; gCamera.position = position; gCamera.offset = {};
+    gMovement = {}; gCamera.position = position; gCamera.offset = {}; gCamera.travelVelocity = {};
     gPlayer->SetPosition(position); gPlayer->SetOffset({}); gOrigin.Rebase(position);
 }
 void VisitNextStop()
@@ -552,6 +552,7 @@ void Update(int)
     const auto now = Clock::now();
     const double seconds = std::chrono::duration<double>(now - gLastUpdate).count();
     gLastUpdate = now;
+    gCamera.travelVelocity = {};
     if (!gVerifyRenderCache && gPlayer
         && (gVerifyTravel ? gTravel.leg >= 0 : GetForegroundWindow() == gWindow))
     {
@@ -562,6 +563,8 @@ void Update(int)
         world::WorldPosition moved;
         if (world::TryMove(gPlayer->Position(), step.x, step.z, moved))
         {
+            if (seconds > 0)
+                gCamera.travelVelocity = {static_cast<float>(step.x / seconds), static_cast<float>(step.z / seconds)};
             gPlayer->SetPosition(moved); gCamera.position = moved; gOrigin.Rebase(moved);
         }
         else gMovement = previous;

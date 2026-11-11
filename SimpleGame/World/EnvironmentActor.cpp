@@ -104,6 +104,9 @@ struct EnvironmentActor::Progress
     Request request;
     std::atomic<std::size_t> completed{0};
     std::mutex mutex;
+    WorldPosition focus;
+    GroundOffset velocity;
+    std::atomic<std::uint64_t> focusVersion{1};
     std::deque<std::shared_ptr<const RenderChunk>> ready;
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
 };
@@ -265,24 +268,74 @@ WorldPosition EnvironmentActor::StartPosition(std::uint64_t seed)
 std::shared_ptr<EnvironmentActor::Mesh> EnvironmentActor::Build(Request request, std::shared_ptr<std::atomic_bool> cancel,
     std::shared_ptr<Progress> progress, std::shared_ptr<ChunkSource> source)
 {
+    const int radius = request.radius, side = radius * 2;
+    const auto center = Key(request.center);
+    std::vector<bool> prepared(static_cast<std::size_t>(side) * side);
+    std::vector<ChunkKey> background;
+    background.reserve(prepared.size());
     for (int ring = 0; ring <= request.radius; ++ring)
         for (int z = -ring; z <= ring; ++z) for (int x = -ring; x <= ring; ++x)
         {
-            if ((std::max)(std::abs(x), std::abs(z)) != ring || x >= request.radius || z >= request.radius) continue;
-            if (cancel->load()) return {};
-            WorldPosition point;
-            if (!TryMove(request.center, x * chunkMeters, z * chunkMeters, point))
-                throw std::runtime_error("watershed window exceeds world coordinates");
-            auto chunk = source->Get(point, *cancel);
-            if (!chunk)
-            {
-                if (cancel->load()) return {};
-                throw std::runtime_error("watershed chunk unavailable");
-            }
-            std::lock_guard<std::mutex> lock(progress->mutex);
-            progress->ready.push_back(std::move(chunk));
-            progress->completed += cellsPerChunk * cellsPerChunk;
+            if ((std::max)(std::abs(x), std::abs(z)) == ring && x < radius && z < radius)
+                background.emplace_back(x, z);
         }
+    std::vector<ChunkKey> priority;
+    std::size_t nextPriority = 0, nextBackground = 0;
+    std::uint64_t seenVersion = 0;
+    while (nextBackground < background.size())
+    {
+        if (cancel->load()) return {};
+        if (seenVersion != progress->focusVersion.load())
+        {
+            ChunkKey focus;
+            GroundOffset velocity;
+            {
+                std::lock_guard<std::mutex> lock(progress->mutex);
+                focus = Key(progress->focus);
+                velocity = progress->velocity;
+                seenVersion = progress->focusVersion.load();
+            }
+            focus.first -= center.first;
+            focus.second -= center.second;
+            priority.clear();
+            nextPriority = 0;
+            const float speed = (std::max)(std::abs(velocity.x), std::abs(velocity.z));
+            const auto predictedSteps = static_cast<int>(std::ceil((std::min)(32.0f, speed * 0.16f / chunkMeters)));
+            // Leave room to accelerate between updates, especially in the wide view.
+            const int steps = speed * 0.16f >= chunkMeters
+                ? (std::max)(predictedSteps, radius / 4) : predictedSteps;
+            const float directionX = steps ? velocity.x / speed : 0;
+            const float directionZ = steps ? velocity.z / speed : 0;
+            for (int i = 0; i <= steps; ++i)
+                priority.emplace_back(focus.first + std::lround(directionX * i),
+                    focus.second + std::lround(directionZ * i));
+            // A second pass covers the chunks beside the projected path.
+            for (int i = 0; i <= steps; ++i)
+            {
+                const auto point = priority[i];
+                for (int z = -1; z <= 1; ++z)
+                    for (int x = -1; x <= 1; ++x)
+                        if (x || z) priority.emplace_back(point.first + x, point.second + z);
+            }
+        }
+        const auto [x, z] = nextPriority < priority.size() ? priority[nextPriority++] : background[nextBackground++];
+        if (x < -radius || x >= radius || z < -radius || z >= radius) continue;
+        const auto index = static_cast<std::size_t>((z + radius) * side + x + radius);
+        if (prepared[index]) continue;
+        WorldPosition point;
+        if (!TryMove(request.center, x * chunkMeters, z * chunkMeters, point))
+            throw std::runtime_error("watershed window exceeds world coordinates");
+        auto chunk = source->Get(point, *cancel);
+        if (!chunk)
+        {
+            if (cancel->load()) return {};
+            throw std::runtime_error("watershed chunk unavailable");
+        }
+        prepared[index] = true;
+        std::lock_guard<std::mutex> lock(progress->mutex);
+        progress->ready.push_back(std::move(chunk));
+        progress->completed += cellsPerChunk * cellsPerChunk;
+    }
     auto result = std::make_shared<Mesh>();
     result->request = request;
     result->complete = true;
@@ -299,15 +352,26 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     const double groundRadius = camera.width / (3.4641016 * camera.pixelsPerMeter)
         + camera.height / (2.0 * camera.pixelsPerMeter);
     const auto required = static_cast<std::int64_t>(std::ceil(groundRadius + heightMargin));
+    const float speed = (std::max)(std::abs(camera.travelVelocity.x), std::abs(camera.travelVelocity.z));
+    const bool streaming = speed * 0.16f >= chunkMeters;
     Request request;
     request.seed = seed_;
-    request.tile = GridAt(camera.position, tileSize);
-    request.center = {camera.position.x - FloorMod(camera.position.x, tileSize),
-        camera.position.z - FloorMod(camera.position.z, tileSize)};
     constexpr int maximumRadius = 64;
-    request.radius = static_cast<int>(std::ceil((required + tileSize * 2) / static_cast<double>(chunkMeters)));
-    preparationLimited_ = request.radius > maximumRadius;
+    const auto baseRadius = static_cast<int>(std::ceil((required + tileSize * 2) / static_cast<double>(chunkMeters)));
+    preparationLimited_ = baseRadius > maximumRadius;
+    const auto travelPadding = streaming
+        ? static_cast<int>(std::ceil((std::min)(4096.0f, speed * 0.20f) / chunkMeters)) : 0;
+    request.radius = baseRadius + travelPadding;
     request.radius = (std::min)(request.radius, maximumRadius);
+    const auto extent = request.radius * chunkMeters;
+    const auto lead = (std::min)(static_cast<std::int64_t>(travelPadding) * chunkMeters,
+        preparationLimited_ ? extent / 3 : (std::max)(std::int64_t{0}, (extent - required - tileSize) / 2));
+    WorldPosition center = camera.position;
+    if (lead > 0)
+        TryMove(camera.position, std::llround(camera.travelVelocity.x / speed * lead),
+            std::llround(camera.travelVelocity.z / speed * lead), center);
+    request.tile = GridAt(center, tileSize);
+    request.center = {center.x - FloorMod(center.x, tileSize), center.z - FloorMod(center.z, tileSize)};
     const auto canReuse = [&](const Request& cached)
     {
         if (cached.seed != seed_) return false;
@@ -317,7 +381,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
             // A capped window cannot contain the full screen. Keep preparing it
             // while the camera is still well inside the available neighbourhood.
             return cached.radius == maximumRadius
-                && TerrainWindowContains(cached.center, extent, camera.position, extent * 3 / 4);
+                && TerrainWindowContains(cached.center, extent, camera.position, streaming ? extent / 2 : extent * 3 / 4);
         }
         return TerrainWindowContains(cached.center, extent, camera.position, required);
     };
@@ -325,21 +389,34 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     else if (active_ && active_->complete && canReuse(active_->request)) request = active_->request;
     const auto same = [](const Request& a, const Request& b)
     { return a.seed == b.seed && a.radius == b.radius && a.tile.x == b.tile.x && a.tile.z == b.tile.z; };
-    if (pending_.valid() && !same(pendingRequest_, request)) cancel_->store(true);
-    const auto publish = [&]()
+    const auto publish = [&](const Request& published)
     {
-        if (!progress_ || cancel_->load() || !same(progress_->request, request)) return;
+        if (!progress_ || cancel_->load() || !same(progress_->request, published)) return;
         std::deque<std::shared_ptr<const RenderChunk>> ready;
         {
             std::lock_guard<std::mutex> lock(progress_->mutex);
             ready.swap(progress_->ready);
         }
         if (ready.empty()) return;
-        if (!active_ || !same(active_->request, request) || active_->complete)
+        if (!active_ || !same(active_->request, published) || active_->complete)
         {
-            if (active_ && (active_->complete || !previous_)) previous_ = active_;
-            active_ = std::make_shared<Mesh>();
-            active_->request = request;
+            auto next = std::make_shared<Mesh>();
+            next->request = published;
+            const auto centerKey = Key(published.center);
+            const auto carry = [&](const std::shared_ptr<Mesh>& mesh)
+            {
+                if (!mesh) return;
+                for (const auto& entry : mesh->chunks)
+                {
+                    const auto x = entry.first.first - centerKey.first, z = entry.first.second - centerKey.second;
+                    if (x >= -published.radius && x < published.radius && z >= -published.radius && z < published.radius)
+                        next->chunks.insert(entry);
+                }
+            };
+            carry(active_);
+            carry(previous_);
+            if (active_) previous_ = active_;
+            active_ = std::move(next);
             firstDisplayMilliseconds_ = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - progress_->started).count();
             std::cout << "First watershed terrain chunk: " << firstDisplayMilliseconds_ << " ms\n";
@@ -350,7 +427,23 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
             active_->chunks.emplace(key, std::move(chunk));
         }
     };
-    publish();
+    if (pending_.valid())
+    {
+        publish(pendingRequest_);
+        if (!same(pendingRequest_, request)) cancel_->store(true);
+        else if (!cancel_->load())
+        {
+            std::lock_guard<std::mutex> lock(progress_->mutex);
+            if (Key(progress_->focus) != Key(camera.position)
+                || std::abs(progress_->velocity.x - camera.travelVelocity.x) > 128
+                || std::abs(progress_->velocity.z - camera.travelVelocity.z) > 128)
+            {
+                progress_->focus = camera.position;
+                progress_->velocity = camera.travelVelocity;
+                ++progress_->focusVersion;
+            }
+        }
+    }
     if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
     {
         try
@@ -358,7 +451,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
             const auto completed = pending_.get();
             if (completed && same(completed->request, request) && !cancel_->load())
             {
-                publish();
+                publish(request);
                 active_->complete = true;
                 active_->milliseconds = completed->milliseconds;
                 previous_.reset();
@@ -378,6 +471,8 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
         cancel_ = std::make_shared<std::atomic_bool>(false);
         progress_ = std::make_shared<Progress>();
         progress_->request = request;
+        progress_->focus = camera.position;
+        progress_->velocity = camera.travelVelocity;
         ++nextGeneration_;
         pending_ = std::async(std::launch::async, Build, request, cancel_, progress_, source_);
     }

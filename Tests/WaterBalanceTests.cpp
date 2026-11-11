@@ -218,6 +218,12 @@ void TestStorageAcrossIntervals()
     CheckLedger(slope, drained);
     Check(Near(charged.ledger.soilRetention, 1) && Near(charged.ledger.discharge, 3)
         && Near(drained.ledger.discharge, 1 - std::exp(-1.0)), "soil capacity and delayed baseflow persist");
+    soil.years = 0.5;
+    const auto firstHalf = world::AdvanceWaterBalance(slope, soil, &charged);
+    const auto secondHalf = world::AdvanceWaterBalance(slope, soil, &firstHalf);
+    CheckLedger(slope, secondHalf);
+    Check(Near(firstHalf.ledger.discharge + secondHalf.ledger.discharge, drained.ledger.discharge)
+        && Near(secondHalf.ledger.soilRetention, drained.ledger.soilRetention), "unforced soil recession composes across time steps");
 
     soil.cells[0].rainfall = soil.cells[0].evapotranspiration = 1;
     soil.cells[0].rechargeFraction = 0;

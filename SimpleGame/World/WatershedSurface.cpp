@@ -1,5 +1,4 @@
 #include "WatershedSurface.h"
-#include "TerrainPresentation.h"
 #include <algorithm>
 #include <cmath>
 
@@ -221,6 +220,7 @@ bool WatershedSurface::TrySample(WorldPosition point, WaterSeason season, Waters
         const auto& c = data_->cells[(z + i / 2) * side + x + i % 2];
         result.aridity += c.aridity * weights[i];
         result.moisture += c.moisture * weights[i];
+        result.rainfall += c.rainfall * weights[i];
         if (c.highDepth > 0) lakeInfluence += weights[i];
         const float depth = s ? c.highDepth : c.lowDepth;
         if (depth > 0) { lakeLevel[i] = c.ground + depth; lakeWeight[i] = weights[i]; }
@@ -268,12 +268,12 @@ bool WatershedSurface::TrySample(WorldPosition point, WaterSeason season, Waters
                 {
                     distance = candidate;
                     t = (piece - 1 + fraction) * 0.25f;
-                    sideOfReach = vx * sz - vz * sx;
+                    sideOfReach = (vx * sz - vz * sx) / std::hypot(vx, vz);
                 }
                 fromX = toX; fromZ = toZ;
             }
             const float channel = (std::max)(3.0f, Lerp(r.startRadius[1], r.endRadius[1], t));
-            const float bank = 16 + channel * (sideOfReach < 0 ? 2.0f : 3.0f);
+            const float bank = 16 + channel * (2.5f + 0.5f * std::clamp(sideOfReach / channel, -1.0f, 1.0f));
             if (distance >= channel + bank) continue;
             const float bedLevel = Lerp(r.startLevel[0], r.endLevel[0], t);
             const float depth = 0.7f + channel * 0.08f;
@@ -283,6 +283,10 @@ bool WatershedSurface::TrySample(WorldPosition point, WaterSeason season, Waters
             result.ground = (std::min)(result.ground, Lerp(originalGround, (std::min)(originalGround, cut), 1 - Smooth(outer / bank)));
             result.channel = result.channel || distance <= channel;
             result.riverInfluence = (std::max)(result.riverInfluence, 1 - Smooth(distance / (channel + bank)));
+            const float highLevel = Lerp(r.startLevel[1], r.endLevel[1], t);
+            const float lowBank = Smooth((highLevel + 3 - originalGround) / 4);
+            const float floodplain = lowBank * (1 - Smooth(outer / bank)) * Smooth((distance / channel - 0.5f) * 2);
+            result.floodplain = (std::max)(result.floodplain, floodplain);
             if (r.startRadius[s] > 0)
                 riverWater[candidateCount++] = {Lerp(r.startLevel[s], r.endLevel[s], t), Lerp(r.startRadius[s], r.endRadius[s], t) - distance};
         }
@@ -296,7 +300,8 @@ bool WatershedSurface::TrySample(WorldPosition point, WaterSeason season, Waters
             if (std::abs(lakeLevel[i] - lakeLevel[j]) < 0.02f) support += lakeWeight[j];
         offer(lakeLevel[i], (support - 0.4f) * static_cast<float>(spacing) * 0.5f);
     }
-    result.moisture = Clamp(result.moisture + 0.28f * result.riverInfluence + (result.wetMargin > 0 ? 0.45f : 0));
+    result.moisture = Clamp(result.moisture + 0.2f * result.riverInfluence + 0.18f * result.floodplain
+        + (result.wetMargin > 0 ? 0.45f : 0));
     output = result;
     return true;
 }
@@ -307,7 +312,7 @@ bool WatershedSurface::TryBuildPatch(WorldPosition origin, unsigned width, unsig
     if (!width || !height || width > 32 || height > 32 || FloorMod(origin.x, kTerraceCellMeters)
         || FloorMod(origin.z, kTerraceCellMeters) || Canceled(cancel)) return false;
     constexpr unsigned subdivisions = kTerraceCellMeters / waterStep;
-    const unsigned sx = width * subdivisions + 1, sz = height * subdivisions + 1;
+    const unsigned sx = (width + 1) * subdivisions + 1, sz = (height + 1) * subdivisions + 1;
     std::vector<WatershedSurfaceSample> samples(static_cast<std::size_t>(sx) * sz);
     for (unsigned z = 0; z < sz; ++z)
     {
@@ -322,33 +327,94 @@ bool WatershedSurface::TryBuildPatch(WorldPosition origin, unsigned width, unsig
     WatershedPatch patch;
     patch.origin = origin;
     patch.width = width; patch.height = height;
-    patch.terraceHeights.reserve(static_cast<std::size_t>(width) * height);
-    for (unsigned z = 0; z < height; ++z)
-        for (unsigned x = 0; x < width; ++x)
+    const unsigned row = width + 1;
+    std::vector<WatershedGroundCell> withHalo(static_cast<std::size_t>(row) * (height + 1));
+    for (unsigned z = 0; z <= height; ++z)
+        for (unsigned x = 0; x <= width; ++x)
         {
             const auto bx = x * subdivisions, bz = z * subdivisions;
-            float bed = samples[(bz + subdivisions / 2) * sx + bx + subdivisions / 2].ground;
+            const auto centreIndex = (bz + subdivisions / 2) * sx + bx + subdivisions / 2;
+            const auto& centre = samples[centreIndex];
+            float bed = centre.ground;
+            float water = std::numeric_limits<float>::lowest();
+            unsigned wet = 0;
             for (unsigned dz = 0; dz <= subdivisions; ++dz)
                 for (unsigned dx = 0; dx <= subdivisions; ++dx)
                 {
                     const auto& sample = samples[(bz + dz) * sx + bx + dx];
                     bed = (std::min)(bed, sample.ground);
+                    if (sample.wetMargin > 0) { ++wet; water = (std::max)(water, sample.waterHeight); }
                 }
-            patch.terraceHeights.push_back(TerraceHeight(bed));
+            auto& cell = withHalo[z * row + x];
+            auto& material = cell.sample;
+            cell.aridity = centre.aridity;
+            cell.floodplain = centre.floodplain;
+            material.height = TerraceHeight(bed);
+            material.waterHeight = wet ? water : centre.ground;
+            material.waterCoverage = static_cast<float>(wet) / ((subdivisions + 1) * (subdivisions + 1));
+            material.slope = std::hypot(samples[centreIndex + 1].ground - samples[centreIndex - 1].ground,
+                samples[centreIndex + sx].ground - samples[centreIndex - sx].ground) / (2 * waterStep);
+            material.temperature = Clamp(0.85f - (std::max)(0.0f, centre.ground) * 0.0008f);
+            material.rainfall = centre.rainfall;
+            material.moisture = centre.moisture;
+            material.riverInfluence = centre.riverInfluence;
+            material.rock = Smooth((material.slope - 0.12f) / 0.65f) * (1 - 0.65f * cell.floodplain);
+            const float localFertility = 0.7f * centre.moisture + 0.3f * (1 - cell.aridity);
+            material.grass = (1 - material.rock) * Smooth((localFertility - 0.25f) / 0.5f)
+                * material.temperature * (1 - material.waterCoverage);
+            material.soil = (std::max)(0.0f, 1 - material.rock - material.grass);
+            material.shrubs = material.grass * Smooth((centre.moisture - 0.3f) / 0.5f);
+        }
+    patch.groundCells.reserve(static_cast<std::size_t>(width) * height);
+    for (unsigned z = 0; z < height; ++z)
+        for (unsigned x = 0; x < width; ++x)
+        {
+            const auto& cell = withHalo[z * row + x];
+            patch.groundCells.push_back(cell);
+            const float x0 = static_cast<float>(x * kTerraceCellMeters), z0 = static_cast<float>(z * kTerraceCellMeters);
+            const float x1 = x0 + kTerraceCellMeters, z1 = z0 + kTerraceCellMeters;
+            const auto wall = [&](const EnvironmentSample& neighbor, float ax, float az, float bx, float bz)
+            {
+                const auto& current = cell.sample;
+                if (current.height == neighbor.height) return;
+                const bool currentHigher = current.height > neighbor.height;
+                const auto& high = currentHigher ? current : neighbor;
+                const auto& low = currentHigher ? neighbor : current;
+                const auto face = currentHigher ? TerraceWall(bx, bz, ax, az, low.height, high.height)
+                    : TerraceWall(ax, az, bx, bz, low.height, high.height);
+                patch.walls.push_back({face, high});
+            };
+            wall(withHalo[z * row + x + 1].sample, x1, z0, x1, z1);
+            wall(withHalo[(z + 1) * row + x].sample, x1, z1, x0, z1);
         }
     const auto vertex = [&](unsigned x, unsigned z)
     {
         const auto& sample = samples[z * sx + x];
         return ClipVertex{{static_cast<float>(x * waterStep), static_cast<float>(z * waterStep), sample.waterHeight}, sample.wetMargin};
     };
-    for (unsigned z = 0; z + 1 < sz; ++z)
+    const auto appendQuad = [&](unsigned x, unsigned z, unsigned step)
+    {
+        const auto a = vertex(x, z), b = vertex(x + step, z), c = vertex(x + step, z + step), d = vertex(x, z + step);
+        AppendWetTriangle({a, c, b}, patch.waterTriangles);
+        AppendWetTriangle({a, d, c}, patch.waterTriangles);
+    };
+    for (unsigned z = 0; z < height; ++z)
     {
         if (Canceled(cancel)) return false;
-        for (unsigned x = 0; x + 1 < sx; ++x)
+        for (unsigned x = 0; x < width; ++x)
         {
-            const auto a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x + 1, z + 1), d = vertex(x, z + 1);
-            AppendWetTriangle({a, b, c}, patch.waterTriangles);
-            AppendWetTriangle({a, c, d}, patch.waterTriangles);
+            const auto& material = patch.groundCells[z * width + x].sample;
+            if (material.waterCoverage == 0) continue;
+            const unsigned bx = x * subdivisions, bz = z * subdivisions;
+            bool flatWater = material.waterCoverage == 1;
+            for (unsigned dz = 0; flatWater && dz <= subdivisions; ++dz)
+                for (unsigned dx = 0; flatWater && dx <= subdivisions; ++dx)
+                    flatWater = samples[(bz + dz) * sx + bx + dx].waterHeight == material.waterHeight;
+            if (flatWater) appendQuad(bx, bz, subdivisions);
+            else
+                for (unsigned dz = 0; dz < subdivisions; ++dz)
+                    for (unsigned dx = 0; dx < subdivisions; ++dx)
+                        appendQuad(bx + dx, bz + dz, 1);
         }
     }
     output = std::move(patch);

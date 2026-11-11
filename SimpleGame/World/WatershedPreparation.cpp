@@ -11,7 +11,7 @@ namespace world
 namespace
 {
 constexpr std::uint64_t cacheMagic = 0x3152455441573356ULL;
-constexpr std::uint64_t cacheVersion = 1;
+constexpr std::uint64_t cacheVersion = 2;
 constexpr std::size_t maxAnalysisCells = 250000;
 static_assert(sizeof(WatershedCell) == 9 * sizeof(std::uint32_t), "Cache record layout changed");
 using Header = std::array<std::uint64_t, 13>;
@@ -60,10 +60,11 @@ bool ReadCache(const std::filesystem::path& path, PreparedWatershed& result)
     for (std::size_t i = 0; i < cells.size(); ++i)
     {
         const auto& cell = cells[i];
-        if (!std::isfinite(cell.ground) || !std::isfinite(cell.drainageHeight)
+        if (!std::isfinite(cell.ground)
             || !std::isfinite(cell.lowDepth) || !std::isfinite(cell.highDepth) || cell.lowDepth < 0 || cell.lowDepth > cell.highDepth
             || !std::isfinite(cell.lowFlow) || !std::isfinite(cell.highFlow) || cell.lowFlow < 0 || cell.lowFlow > cell.highFlow
             || !(cell.aridity >= 0 && cell.aridity <= 1) || !(cell.moisture >= 0 && cell.moisture <= 1)
+            || !(cell.rainfall >= 0 && cell.rainfall <= 1)
             || (cell.receiver != kNoHydrologyCell && (cell.receiver >= cells.size() || cell.receiver == i))) return false;
     }
     result.cells = std::move(cells);
@@ -147,9 +148,10 @@ PreparedWatershed PrepareWatershed(const WatershedRequest& request, const std::f
             const auto& cell = water.cells[i];
             const auto receiver = terrain.lake == kNoHydrologyCell ? terrain.downstream
                 : drainage.lakes[terrain.lake].spillInside == i ? drainage.lakes[terrain.lake].spillOutside : kNoHydrologyCell;
-            result.cells.push_back({static_cast<float>(terrain.groundHeight), static_cast<float>(terrain.drainageHeight),
+            result.cells.push_back({static_cast<float>(terrain.groundHeight),
                 static_cast<float>(cell.lowDepth), static_cast<float>(cell.highDepth), static_cast<float>(cell.lowFlow),
-                static_cast<float>(cell.highFlow), static_cast<float>(cell.aridity), static_cast<float>(cell.moisture), receiver});
+                static_cast<float>(cell.highFlow), static_cast<float>(cell.aridity), static_cast<float>(cell.moisture),
+                static_cast<float>(climate.cells[i].rainfall / 1.55), receiver});
         }
         result.years = water.years;
         result.converged = water.converged;

@@ -41,6 +41,15 @@ int main(int argc, char** argv)
     const auto recovered = PrepareWatershed(request, cache);
     check(recovered.status == HydrologyStatus::Ready && !recovered.fromCache, "truncated cache regenerates");
     check(PrepareWatershed(request, cache).fromCache, "recovery publishes a readable replacement");
+    {
+        std::fstream contents(file, std::ios::binary | std::ios::in | std::ios::out);
+        contents.seekg(-1, std::ios::end);
+        char last = 0;
+        contents.get(last);
+        contents.seekp(-1, std::ios::end);
+        contents.put(static_cast<char>(last ^ 1));
+    }
+    check(!PrepareWatershed(request, cache).fromCache, "invalid checksum forces regeneration");
     const auto sea = PrepareWatershed(ocean, cache);
     check(sea.status == HydrologyStatus::Ready && sea.ocean && sea.cells.empty(), "empty ocean requires no analysis grid");
     auto oversized = request;
@@ -59,6 +68,7 @@ int main(int argc, char** argv)
             if (!latest) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         } while (!latest && std::chrono::steady_clock::now() < deadline);
         check(latest && latest->request == ocean && latest->ocean, "superseded work never publishes the previous continent");
+        check(latest && queue.Request(ocean) == latest, "repeated polling reuses the ready snapshot");
     }
     const auto surface = WatershedSurface::Build(std::make_shared<const PreparedWatershed>(recovered));
     check(surface && !surface->Reaches().empty(), "prepared continental data yields river geometry");
@@ -85,7 +95,18 @@ int main(int argc, char** argv)
                 && surface->TryBuildPatch(corner, 4, 4, WaterSeason::Low, low), "render input builds for adjacent river patches");
             check(!whole.waterTriangles.empty() && whole.waterTriangles.size() == left.waterTriangles.size() + right.waterTriangles.size(),
                 "a sub-terrace-width river survives clipping and split patches preserve geometry");
-            check(whole.terraceHeights == low.terraceHeights, "season does not move terrace ground");
+            check(whole.groundCells.size() == low.groundCells.size() && whole.walls.size() == left.walls.size() + right.walls.size(),
+                "split patches own every ground wall exactly once");
+            if (whole.groundCells.size() == low.groundCells.size())
+                for (std::size_t i = 0; i < whole.groundCells.size(); ++i)
+                {
+                    const auto& material = whole.groundCells[i].sample;
+                    check(material.height == low.groundCells[i].sample.height && std::fmod(material.height, 4.0f) == 0,
+                        "season does not move four-metre terrace ground");
+                    check(std::abs(material.rock + material.grass + material.soil - 1) < 1e-5f
+                        && material.waterCoverage >= 0 && material.waterCoverage <= 1,
+                        "terrain material weights stay normalized at river banks");
+                }
             const auto boundary = [](const WatershedPatch& patch, float x)
             {
                 std::vector<std::pair<float, float>> points;
@@ -109,10 +130,31 @@ int main(int argc, char** argv)
         }
         check(sampledRiver, "at least one mapped reach produces a wet carved channel");
     }
+    {
+        const auto oceanSurface = WatershedSurface::Build(std::make_shared<const PreparedWatershed>(sea));
+        WorldPosition point;
+        const auto descriptor = field.Describe(ocean.slot);
+        check(oceanSurface && descriptor.TryCenter(point), "ocean surface available without a land grid");
+        point.x -= FloorMod(point.x, 16);
+        point.z -= FloorMod(point.z, 16);
+        WatershedPatch patch;
+        check(oceanSurface && oceanSurface->TryBuildPatch(point, 8, 8, WaterSeason::High, patch)
+            && patch.waterTriangles.size() == 8 * 8 * 6 && patch.walls.empty(),
+            "full flat ocean tiles use two water triangles per cell");
+        for (std::size_t i = 0; i + 2 < patch.waterTriangles.size(); i += 3)
+        {
+            const auto& a = patch.waterTriangles[i];
+            const auto& b = patch.waterTriangles[i + 1];
+            const auto& c = patch.waterTriangles[i + 2];
+            check(a.height == 0 && b.height == 0 && c.height == 0
+                && (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z) > 0,
+                "ocean triangles sit at sea level and face up");
+        }
+    }
     if (argc > 2)
     {
         request.spacing = 1024;
-        request.maximumYears = 12;
+        request.maximumYears = WatershedRequest{}.maximumYears;
         const auto start = std::chrono::steady_clock::now();
         const auto snapshot = std::make_shared<const PreparedWatershed>(PrepareWatershed(request));
         const auto geometry = WatershedSurface::Build(snapshot);
@@ -120,6 +162,23 @@ int main(int argc, char** argv)
         std::cout << "Default grid: " << snapshot->cells.size() << " cells, " << snapshot->years << " years, converged "
             << snapshot->converged << ", " << (geometry ? geometry->Reaches().size() : 0) << " reaches, "
             << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " seconds\n";
+        if (geometry && !geometry->Reaches().empty())
+        {
+            const auto& reach = geometry->Reaches()[geometry->Reaches().size() / 2];
+            WorldPosition corner;
+            if (TryMove(geometry->AnalysisOrigin(), static_cast<std::int64_t>((reach.x0 + reach.x1) / 2) - 256,
+                static_cast<std::int64_t>((reach.z0 + reach.z1) / 2) - 256, corner))
+            {
+                corner.x -= FloorMod(corner.x, 16);
+                corner.z -= FloorMod(corner.z, 16);
+                WatershedPatch patch;
+                const auto patchStart = std::chrono::steady_clock::now();
+                check(geometry->TryBuildPatch(corner, 32, 32, WaterSeason::High, patch), "default watershed creates a 512-metre patch");
+                std::cout << "Patch: " << patch.groundCells.size() << " ground cells, " << patch.walls.size()
+                    << " walls, " << patch.waterTriangles.size() / 3 << " water triangles, "
+                    << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - patchStart).count() << " ms\n";
+            }
+        }
     }
     std::filesystem::remove(file);
     std::filesystem::remove(cache);

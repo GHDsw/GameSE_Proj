@@ -50,6 +50,13 @@ void CheckGraph(const world::HydrologyDomain& domain, const world::HydrologyResu
             Check(receiver.outlet == cell.outlet, "outlet labels follow chosen receivers");
             const auto dx = std::abs(static_cast<int>(index % domain.width) - static_cast<int>(cell.downstream % domain.width));
             const auto dz = std::abs(static_cast<int>(index / domain.width) - static_cast<int>(cell.downstream / domain.width));
+            if (dx == 1 && dz == 1)
+            {
+                const auto a = (index / domain.width) * domain.width + cell.downstream % domain.width;
+                const auto b = (cell.downstream / domain.width) * domain.width + index % domain.width;
+                Check(result.cells[a].downstream != b && result.cells[b].downstream != a,
+                    "opposite diagonals never cross inside the same square");
+            }
             Check(dx <= 1 && dz <= 1 && dx + dz > 0, "receiver is an eight-connected neighbor");
         }
     }

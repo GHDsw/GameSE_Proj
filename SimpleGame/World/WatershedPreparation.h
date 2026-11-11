@@ -11,7 +11,7 @@ struct WatershedRequest
     std::uint64_t seed = kWorldSeed;
     GridCoordinate slot{};
     std::int64_t spacing = 1024;
-    unsigned maximumYears = 12;
+    unsigned maximumYears = 32;
     bool operator==(const WatershedRequest& other) const
     {
         return seed == other.seed && slot.x == other.slot.x && slot.z == other.slot.z
@@ -20,9 +20,9 @@ struct WatershedRequest
 };
 struct WatershedCell
 {
-    float ground = 0, drainageHeight = 0;
+    float ground = 0;
     float lowDepth = 0, highDepth = 0, lowFlow = 0, highFlow = 0;
-    float aridity = 0, moisture = 0;
+    float aridity = 0, moisture = 0, rainfall = 0; // Rainfall normalized for terrain materials.
     HydrologyIndex receiver = kNoHydrologyCell;
 };
 struct PreparedWatershed

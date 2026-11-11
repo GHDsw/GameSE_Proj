@@ -72,6 +72,48 @@ int main(int argc, char** argv)
     }
     const auto surface = WatershedSurface::Build(std::make_shared<const PreparedWatershed>(recovered));
     check(surface && !surface->Reaches().empty(), "prepared continental data yields river geometry");
+    {
+        auto paired = std::make_shared<PreparedWatershed>(recovered);
+        for (auto& cell : paired->cells)
+        {
+            cell.receiver = kNoHydrologyCell;
+            cell.lowFlow = cell.highFlow = cell.lowDepth = cell.highDepth = 0;
+        }
+        const auto side = paired->side;
+        HydrologyIndex main = kNoHydrologyCell;
+        for (std::size_t z = 2; z + 2 < side && main == kNoHydrologyCell; ++z)
+            for (std::size_t x = 2; x + 5 < side && main == kNoHydrologyCell; ++x)
+            {
+                bool inland = true;
+                for (int dz = -1; dz <= 1; ++dz) for (int dx = 0; dx < 4; ++dx)
+                    inland &= paired->cells[(z + dz) * side + x + dx].ground > 40;
+                if (inland) main = static_cast<HydrologyIndex>(z * side + x);
+            }
+        check(main != kNoHydrologyCell, "parallel channel fixture has room on land");
+        if (main != kNoHydrologyCell)
+        {
+            const auto parallel = main + static_cast<HydrologyIndex>(side);
+            const auto tributary = main + 1 - static_cast<HydrologyIndex>(side);
+            const auto connect = [&](HydrologyIndex from, HydrologyIndex to, float flow)
+            {
+                auto& cell = paired->cells[from];
+                cell.receiver = to;
+                cell.highFlow = flow;
+                cell.lowFlow = flow * 0.5f;
+            };
+            for (HydrologyIndex i = 0; i < 3; ++i)
+            {
+                connect(main + i, main + i + 1, 1.8f);
+                connect(parallel + i, parallel + i + 1, 0.3f);
+            }
+            connect(tributary, main + 1, 0.35f);
+            const auto valleys = WatershedSurface::Build(paired);
+            check(valleys && valleys->Reaches().size() == 4, "weak parallel branch removed while main and joining tributary remain");
+            if (valleys)
+                check(std::any_of(valleys->Reaches().begin(), valleys->Reaches().end(), [&](const auto& reach)
+                { return reach.source == tributary && reach.receiver == main + 1; }), "tributary retains its confluence");
+        }
+    }
     if (surface)
     {
         bool sampledRiver = false;
@@ -164,6 +206,25 @@ int main(int argc, char** argv)
             << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " seconds\n";
         if (geometry && !geometry->Reaches().empty())
         {
+            float narrow = 1000, wide = 0;
+            for (const auto& reach : geometry->Reaches())
+            {
+                narrow = (std::min)(narrow, reach.startValley);
+                wide = (std::max)(wide, reach.startValley);
+            }
+            check(narrow < 200 && wide > 400, "same continent contains narrow and broad valley cross sections");
+            std::cout << "Valley half-widths: " << narrow << " to " << wide << " m\n";
+            const WorldPosition bank{-13174, -43520};
+            const WorldPosition midstream{-13254, -43520};
+            WatershedSurfaceSample bed, nearBank, farBank;
+            check(geometry->TrySample(midstream, WaterSeason::High, bed) && bed.wetMargin > 0
+                && bed.waterHeight - bed.ground < 2.5f
+                && geometry->TrySample(bank, WaterSeason::High, nearBank) && nearBank.wetMargin < 0
+                && geometry->TrySample({midstream.x + 160, midstream.z}, WaterSeason::High, farBank)
+                && farBank.wetMargin < 0 && std::abs(farBank.ground - nearBank.ground) < 3,
+                "default showcase has a wet channel and a broad dry valley floor");
+            std::cout << "Showcase cross-section: bed " << bed.ground << ", 80 m bank " << nearBank.ground
+                << ", 160 m bank " << farBank.ground << " m\n";
             const auto& reach = geometry->Reaches()[geometry->Reaches().size() / 2];
             WorldPosition corner;
             if (TryMove(geometry->AnalysisOrigin(), static_cast<std::int64_t>((reach.x0 + reach.x1) / 2) - 256,

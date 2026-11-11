@@ -6,7 +6,8 @@ namespace world
 {
 namespace
 {
-constexpr float riverFlow = 0.15f; // m³/s for a mapped high-water reach.
+constexpr float riverFlow = 0.25f; // m³/s for a mapped high-water reach.
+constexpr float mainRiverFlow = 1.15f;
 constexpr float lowWaterFlow = 0.015f;
 constexpr unsigned waterStep = 4; // metres
 float Clamp(float value) { return std::clamp(value, 0.0f, 1.0f); }
@@ -101,6 +102,61 @@ bool WatershedSurface::BuildReaches(const std::atomic_bool* cancel)
             next[i] = c.receiver;
         }
     }
+    // Select connected branches before building any terrain. Protect the high-flow
+    // network and discard weak heads that run alongside an already selected reach.
+    std::vector<unsigned char> hasInlet(cells.size()), selected(cells.size());
+    for (const auto receiver : next)
+        if (receiver != kNoHydrologyCell) hasInlet[receiver] = 1;
+    std::vector<HydrologyIndex> heads;
+    for (HydrologyIndex i = 0; i < cells.size(); ++i)
+        if (next[i] != kNoHydrologyCell && (!hasInlet[i] || cells[i].highFlow >= mainRiverFlow))
+            heads.push_back(i);
+    std::sort(heads.begin(), heads.end(), [&](auto a, auto b)
+    { return cells[a].highFlow == cells[b].highFlow ? a < b : cells[a].highFlow > cells[b].highFlow; });
+    const auto nearby = [&](HydrologyIndex i, const auto& visit)
+    {
+        const int x = static_cast<int>(i % side), z = static_cast<int>(i / side);
+        for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx)
+        {
+            const int nx = x + dx, nz = z + dz;
+            if (nx < 0 || nz < 0 || nx >= static_cast<int>(side) || nz >= static_cast<int>(side) || (!dx && !dz)) continue;
+            visit(static_cast<HydrologyIndex>(nz * side + nx));
+        }
+    };
+    const auto parallelGap = [&](HydrologyIndex a, HydrologyIndex b, bool sameDirection)
+    {
+        const auto difference = [side](HydrologyIndex from, HydrologyIndex to)
+        {
+            return std::array<float, 2>{static_cast<float>(static_cast<int>(to % side) - static_cast<int>(from % side)),
+                static_cast<float>(static_cast<int>(to / side) - static_cast<int>(from / side))};
+        };
+        const auto aEnd = next[a], bEnd = next[b];
+        if (aEnd == kNoHydrologyCell || bEnd == kNoHydrologyCell || a == bEnd || b == aEnd || aEnd == bEnd) return 0.0f;
+        const auto u = difference(a, aEnd), v = difference(b, bEnd), offset = difference(a, b);
+        const float uLength = std::hypot(u[0], u[1]), vLength = std::hypot(v[0], v[1]);
+        const float alignment = (u[0] * v[0] + u[1] * v[1]) / (uLength * vLength);
+        if ((sameDirection ? alignment : std::abs(alignment)) < 0.7f) return 0.0f;
+        return std::abs(u[0] * (offset[1] + (v[1] - u[1]) * 0.5f)
+            - u[1] * (offset[0] + (v[0] - u[0]) * 0.5f)) / uLength;
+    };
+    for (const auto head : heads)
+    {
+        if (Canceled(cancel)) return false;
+        if (selected[head]) continue;
+        bool repeats = false;
+        if (cells[head].highFlow < mainRiverFlow && !selected[next[head]])
+            nearby(head, [&](HydrologyIndex other)
+            {
+                if (!selected[other]) return;
+                const float gap = parallelGap(head, other, true);
+                if (gap > 0.28f && gap < 1.15f) repeats = true;
+            });
+        if (repeats) continue;
+        for (auto i = head; next[i] != kNoHydrologyCell && !selected[i]; i = next[i])
+            selected[i] = 1;
+    }
+    for (HydrologyIndex i = 0; i < cells.size(); ++i)
+        if (!selected[i]) next[i] = kNoHydrologyCell;
     std::vector<HydrologyIndex> path;
     for (HydrologyIndex start = 0; start < cells.size(); ++start)
     {
@@ -123,7 +179,40 @@ bool WatershedSurface::BuildReaches(const std::atomic_bool* cancel)
             marks[i] = 2;
         }
     }
-    reachAtCell_.assign(cells.size(), kNoHydrologyCell);
+    std::vector<float> plainness(cells.size(), -1), valley(cells.size(), 0);
+    const auto shapeNode = [&](HydrologyIndex i)
+    {
+        if (plainness[i] >= 0) return true;
+        WorldPosition point;
+        if (!TryMove(analysisOrigin_, (i % side) * spacing, (i / side) * spacing, point)) return false;
+        const auto site = field_.Sample(point);
+        float grade = 0;
+        nearby(i, [&](HydrologyIndex other)
+        {
+            if (cells[other].ground > 0)
+                grade = (std::max)(grade, std::abs(cells[other].ground - cells[i].ground) / static_cast<float>(spacing));
+        });
+        plainness[i] = (1 - Smooth((grade - 0.006f) / 0.045f))
+            * (1 - 0.78f * Smooth(static_cast<float>(site.mountain) / 0.7f));
+        valley[i] = Lerp(100, 620, plainness[i]);
+        return true;
+    };
+    for (HydrologyIndex i = 0; i < cells.size(); ++i)
+    {
+        if ((i & 1023) == 0 && Canceled(cancel)) return false;
+        const auto j = next[i];
+        if (j == kNoHydrologyCell) continue;
+        if (!shapeNode(i) || !shapeNode(j)) return false;
+        nearby(i, [&](HydrologyIndex other)
+        {
+            const float gap = parallelGap(i, other, false);
+            if (gap < 0.18f) return;
+            const float halfGap = (std::max)(76.0f, gap * static_cast<float>(spacing) * 0.46f);
+            valley[i] = (std::min)(valley[i], halfGap);
+            valley[j] = (std::min)(valley[j], halfGap);
+        });
+    }
+    valleysAtCell_.resize(cells.size());
     for (HydrologyIndex i = 0; i < cells.size(); ++i)
     {
         if ((i & 1023) == 0 && Canceled(cancel)) return false;
@@ -137,6 +226,8 @@ bool WatershedSurface::BuildReaches(const std::atomic_bool* cancel)
         reach.z1 = static_cast<float>((j / side) * spacing);
         reach.startLevel = levels[i];
         reach.endLevel = levels[j];
+        reach.startValley = valley[i]; reach.endValley = valley[j];
+        reach.startPlainness = plainness[i]; reach.endPlainness = plainness[j];
         if (cells[j].ground <= 0)
         {
             float land = 0, sea = 1;
@@ -184,7 +275,12 @@ bool WatershedSurface::BuildReaches(const std::atomic_bool* cancel)
             else if (next[j] != kNoHydrologyCell && downstream >= threshold)
                 reach.endRadius[season] = Radius(downstream);
         }
-        reachAtCell_[i] = static_cast<HydrologyIndex>(reaches_.size());
+        const float padding = (std::max)(reach.startValley, reach.endValley) + std::hypot(reach.bendX, reach.bendZ);
+        const auto first = [&](float a, float b) { return (std::max)(0, static_cast<int>(std::floor(((std::min)(a, b) - padding) / spacing))); };
+        const auto last = [&](float a, float b) { return (std::min)(static_cast<int>(side) - 1, static_cast<int>(std::floor(((std::max)(a, b) + padding) / spacing))); };
+        for (int z = first(reach.z0, reach.z1); z <= last(reach.z0, reach.z1); ++z)
+            for (int x = first(reach.x0, reach.x1); x <= last(reach.x0, reach.x1); ++x)
+                valleysAtCell_[z * side + x].push_back(static_cast<HydrologyIndex>(reaches_.size()));
         reaches_.push_back(reach);
     }
     return !Canceled(cancel);
@@ -238,60 +334,93 @@ bool WatershedSurface::TrySample(WorldPosition point, WaterSeason season, Waters
             result.waterHeight = level;
         }
     };
-    const auto nx = x + (fx >= 0.5f), nz = z + (fz >= 0.5f);
-    std::array<std::pair<float, float>, 9> riverWater{};
-    std::size_t candidateCount = 0;
-    for (auto az = (std::max)(std::int64_t{0}, nz - 1); az < side && az <= nz + 1; ++az)
-        for (auto ax = (std::max)(std::int64_t{0}, nx - 1); ax < side && ax <= nx + 1; ++ax)
+    float valleyHeight = 0, valleyWeight = 0, valleyCoverage = 0;
+    float channelHeight = 0, channelWeight = 0, bankStrength = 0;
+    float wetBed = std::numeric_limits<float>::lowest();
+    float waterExtent = -1e9f, waterLevel = 0;
+    for (const auto index : valleysAtCell_[z * side + x])
+    {
+        const auto& r = reaches_[index];
+        const float dx = r.x1 - r.x0, dz = r.z1 - r.z0;
+        const float length2 = dx * dx + dz * dz;
+        if (length2 <= 0) continue;
+        const float tx = px - r.x0, tz = pz - r.z0;
+        const float straight = Clamp((tx * dx + tz * dz) / length2);
+        const float maxWidth = (std::max)(r.startValley, r.endValley);
+        if (std::hypot(tx - straight * dx, tz - straight * dz) > maxWidth + std::hypot(r.bendX, r.bendZ)) continue;
+        float distance = 1e9f, t = 0, sideOfReach = 0;
+        float fromX = 0, fromZ = 0;
+        for (int piece = 1; piece <= 4; ++piece)
         {
-            const auto index = reachAtCell_[az * side + ax];
-            if (index == kNoHydrologyCell) continue;
-            const auto& r = reaches_[index];
-            const float dx = r.x1 - r.x0, dz = r.z1 - r.z0;
-            const float length2 = dx * dx + dz * dz;
-            if (length2 <= 0) continue;
-            const float tx = px - r.x0, tz = pz - r.z0;
-            const float straight = Clamp((tx * dx + tz * dz) / length2);
-            if (std::hypot(tx - straight * dx, tz - straight * dz) > 190) continue;
-            float distance = 1e9f, t = 0, sideOfReach = 0;
-            float fromX = 0, fromZ = 0;
-            for (int piece = 1; piece <= 4; ++piece)
+            const float end = piece * 0.25f;
+            const float bend = 4 * end * (1 - end);
+            const float toX = dx * end + r.bendX * bend, toZ = dz * end + r.bendZ * bend;
+            const float vx = toX - fromX, vz = toZ - fromZ;
+            const float sx = tx - fromX, sz = tz - fromZ;
+            const float fraction = Clamp((sx * vx + sz * vz) / (vx * vx + vz * vz));
+            const float candidate = std::hypot(sx - fraction * vx, sz - fraction * vz);
+            if (candidate < distance)
             {
-                const float end = piece * 0.25f;
-                const float bend = 4 * end * (1 - end);
-                const float toX = dx * end + r.bendX * bend, toZ = dz * end + r.bendZ * bend;
-                const float vx = toX - fromX, vz = toZ - fromZ;
-                const float sx = tx - fromX, sz = tz - fromZ;
-                const float fraction = Clamp((sx * vx + sz * vz) / (vx * vx + vz * vz));
-                const float candidate = std::hypot(sx - fraction * vx, sz - fraction * vz);
-                if (candidate < distance)
-                {
-                    distance = candidate;
-                    t = (piece - 1 + fraction) * 0.25f;
-                    sideOfReach = (vx * sz - vz * sx) / std::hypot(vx, vz);
-                }
-                fromX = toX; fromZ = toZ;
+                distance = candidate;
+                t = (piece - 1 + fraction) * 0.25f;
+                sideOfReach = (vx * sz - vz * sx) / std::hypot(vx, vz);
             }
-            const float channel = (std::max)(3.0f, Lerp(r.startRadius[1], r.endRadius[1], t));
-            const float bank = 16 + channel * (2.5f + 0.5f * std::clamp(sideOfReach / channel, -1.0f, 1.0f));
-            if (distance >= channel + bank) continue;
-            const float bedLevel = Lerp(r.startLevel[0], r.endLevel[0], t);
-            const float depth = 0.7f + channel * 0.08f;
-            const float crossSection = Clamp(distance / channel);
-            const float outer = (std::max)(0.0f, distance - channel);
-            const float cut = bedLevel - depth * (1 - 0.65f * crossSection * crossSection) + outer * 0.08f;
-            result.ground = (std::min)(result.ground, Lerp(originalGround, (std::min)(originalGround, cut), 1 - Smooth(outer / bank)));
-            result.channel = result.channel || distance <= channel;
-            result.riverInfluence = (std::max)(result.riverInfluence, 1 - Smooth(distance / (channel + bank)));
-            const float highLevel = Lerp(r.startLevel[1], r.endLevel[1], t);
-            const float lowBank = Smooth((highLevel + 3 - originalGround) / 4);
-            const float floodplain = lowBank * (1 - Smooth(outer / bank)) * Smooth((distance / channel - 0.5f) * 2);
-            result.floodplain = (std::max)(result.floodplain, floodplain);
-            if (r.startRadius[s] > 0)
-                riverWater[candidateCount++] = {Lerp(r.startLevel[s], r.endLevel[s], t), Lerp(r.startRadius[s], r.endRadius[s], t) - distance};
+            fromX = toX; fromZ = toZ;
         }
+        const float highRadius = Lerp(r.startRadius[1], r.endRadius[1], t);
+        const float channel = (std::max)(3.0f, highRadius);
+        const float plain = Lerp(r.startPlainness, r.endPlainness, t);
+        const float width = Lerp(r.startValley, r.endValley, t);
+        if (distance >= width) continue;
+        const float bank = Lerp(10, 34, plain) * (1 + 0.18f * std::clamp(sideOfReach / channel, -1.0f, 1.0f));
+        const float floodWidth = (std::max)(channel + bank, width * Lerp(0.16f, 0.52f, plain));
+        const float highLevel = Lerp(r.startLevel[1], r.endLevel[1], t);
+        const float cover = 1 - Smooth((distance - floodWidth) / (std::max)(1.0f, width - floodWidth));
+        const float normalized = distance / width;
+        const float weight = cover * cover / (0.12f + normalized * normalized);
+        const float floor = highLevel + 0.8f + Lerp(4.8f, 1.25f, plain) * Smooth(distance / floodWidth);
+        valleyHeight += floor * weight;
+        valleyWeight += weight;
+        valleyCoverage = (std::max)(valleyCoverage, cover);
+        result.riverInfluence = (std::max)(result.riverInfluence, 1 - Smooth(normalized));
+        result.floodplain = (std::max)(result.floodplain,
+            plain * (1 - Smooth(distance / floodWidth)) * Smooth((distance - channel) / bank));
+        if (distance <= channel + bank)
+        {
+            const float lowLevel = Lerp(r.startLevel[0], r.endLevel[0], t);
+            const float bed = lowLevel - (0.75f + channel * 0.06f);
+            const float channelEdge = bed + 0.35f * Smooth(distance / channel);
+            const float strength = 1 - Smooth((distance - channel) / bank);
+            channelHeight += channelEdge * strength * strength;
+            channelWeight += strength * strength;
+            bankStrength = (std::max)(bankStrength, strength);
+            result.channel = result.channel || distance <= channel;
+            if (distance < highRadius) wetBed = (std::max)(wetBed, lowLevel - 0.35f);
+        }
+        if (r.startRadius[s] > 0)
+        {
+            const float extent = Lerp(r.startRadius[s], r.endRadius[s], t) - distance;
+            const float level = Lerp(r.startLevel[s], r.endLevel[s], t);
+            if ((extent > 0 && (waterExtent <= 0 || level > waterLevel))
+                || (waterExtent <= 0 && extent > waterExtent))
+            {
+                waterExtent = extent;
+                waterLevel = level;
+            }
+        }
+    }
+    if (valleyWeight > 0)
+    {
+        const float blend = valleyCoverage * (1 - Smooth(lakeInfluence)) * Smooth(static_cast<float>(continent.coastDistance) / 90);
+        const float variation = Detail(point, data_->request.seed, 192) * 0.65f;
+        result.ground = Lerp(originalGround, valleyHeight / valleyWeight + variation, blend);
+    }
+    if (channelWeight > 0)
+        result.ground = Lerp(result.ground, (std::min)(result.ground, channelHeight / channelWeight), bankStrength);
+    if (wetBed != std::numeric_limits<float>::lowest())
+        result.ground = (std::min)(result.ground, wetBed);
     result.wetMargin = -(std::max)(0.001f, originalGround);
-    for (std::size_t i = 0; i < candidateCount; ++i) offer(riverWater[i].first, riverWater[i].second);
+    if (waterExtent > -1e9f) offer(waterLevel, waterExtent);
     for (std::size_t i = 0; i < lakeWeight.size(); ++i)
     {
         if (lakeWeight[i] <= 0) continue;

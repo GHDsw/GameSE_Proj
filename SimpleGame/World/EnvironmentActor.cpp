@@ -228,7 +228,7 @@ EnvironmentActor::Sampler EnvironmentActor::CaptureSampler() const
 WorldPosition EnvironmentActor::StartPosition(std::uint64_t seed)
 {
     // Dry bank beside a generated reach for the default world.
-    if (seed == kWorldSeed) return {-11251, -25088};
+    if (seed == kWorldSeed) return {-13174, -43520};
     const ContinentField field(seed);
     for (int ring = 0; ring <= 4; ++ring)
         for (int z = -ring; z <= ring; ++z) for (int x = -ring; x <= ring; ++x)

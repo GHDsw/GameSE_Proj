@@ -17,6 +17,8 @@ struct RiverReach
     HydrologyIndex source = kNoHydrologyCell, receiver = kNoHydrologyCell;
     float x0 = 0, z0 = 0, x1 = 0, z1 = 0; // Metres relative to the analysis origin.
     float bendX = 0, bendZ = 0; // Offset at the centre of the shared reach.
+    float startValley = 0, endValley = 0; // Half-widths, independent of the wetted channel.
+    float startPlainness = 0, endPlainness = 0;
     std::array<float, 2> startLevel{}, endLevel{}, startRadius{}, endRadius{};
 };
 struct WatershedWaterVertex { float x, z, height; };
@@ -57,6 +59,6 @@ private:
     ContinentField field_;
     WorldPosition analysisOrigin_{};
     std::vector<RiverReach> reaches_;
-    std::vector<HydrologyIndex> reachAtCell_;
+    std::vector<std::vector<HydrologyIndex>> valleysAtCell_;
 };
 }

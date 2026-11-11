@@ -3,6 +3,8 @@
 2026-11-09 / `v3/water-balance` / d99a7b0에서 분기.
 소스 중간 커밋 a939820. kWaterBalanceVersion = 1.
 
+이 문서는 H2a 시점의 기록이다. 이후 계절 계산과 렌더 입력은 V3_WATERSHED_HANDOFF.md에 기록했다.
+
 ## 현재 완료 범위
 
 WaterBalance.h/.cpp에 순수 CPU 계산을 추가했다.

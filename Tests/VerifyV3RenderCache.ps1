@@ -17,13 +17,20 @@ $cacheOutput = Join-Path $cacheRoot ".build/v3-render-cache/$Configuration/$cach
 $cacheObjects = Join-Path $cacheOutput 'objects'
 New-Item -ItemType Directory -Force -Path $cacheOutput | Out-Null
 Push-Location $cacheRoot
+$previousClOptions = [Environment]::GetEnvironmentVariable('_CL_', 'Process')
 try {
+    # Keep compiler debug records in the isolated object files instead of a shared PDB server.
+    $env:_CL_ = "$previousClOptions /Z7"
     & msbuild.exe SimpleGame.sln /m /nologo /verbosity:minimal "/p:Configuration=$Configuration" /p:Platform=x64 `
         "/p:PlatformToolset=$PlatformToolset" "/p:OutDir=$cacheOutput\" "/p:IntDir=$cacheObjects\"
+    [Environment]::SetEnvironmentVariable('_CL_', $previousClOptions, 'Process')
     if ($LASTEXITCODE -ne 0) { throw 'Render cache game build failed.' }
     & (Join-Path $cacheOutput 'SimpleGame.exe') --verify-render-cache `
         "--verify-render-cache-image=$cacheOutput/verified-frame.bmp" |
         Tee-Object -FilePath (Join-Path $cacheOutput 'verification.log')
     if ($LASTEXITCODE -ne 0) { throw 'Render cache OpenGL verification failed.' }
     Write-Host "Render cache verification passed: $cacheOutput"
-} finally { Pop-Location }
+} finally {
+    [Environment]::SetEnvironmentVariable('_CL_', $previousClOptions, 'Process')
+    Pop-Location
+}

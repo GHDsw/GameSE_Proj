@@ -66,14 +66,32 @@ struct EnvironmentSurvey
     bool profileValid = false, canceled = false, profileOnly = false;
     std::size_t samples = 0;
 };
-inline EnvironmentSurvey SurveyEnvironment(std::uint64_t seed, WorldPosition center,
-    bool profileOnly, const std::shared_ptr<std::atomic_bool>& cancel)
+template<class Sample>
+EnvironmentSurvey SurveyEnvironmentSamples(std::uint64_t seed, WorldPosition center,
+    bool profileOnly, const std::shared_ptr<std::atomic_bool>& cancel, Sample sampleAt)
 {
     EnvironmentSurvey result;
     result.seed = seed; result.center = center; result.profileOnly = profileOnly;
-    EnvironmentGenerator generator(seed);
     if (cancel->load()) { result.canceled = true; return result; }
-    result.profileValid = generator.TryProfile(center, 16, 16, result.footprint);
+    result.profileValid = true;
+    auto& profile = result.footprint;
+    profile.minimumHeight = (std::numeric_limits<float>::max)();
+    profile.maximumHeight = std::numeric_limits<float>::lowest();
+    for (int z = -2; z <= 2 && result.profileValid; ++z) for (int x = -2; x <= 2; ++x)
+    {
+        WorldPosition point;
+        EnvironmentSample sample;
+        if (!TryMove(center, x * 8, z * 8, point) || !sampleAt(point, sample))
+        {
+            result.profileValid = false;
+            break;
+        }
+        profile.minimumHeight = (std::min)(profile.minimumHeight, sample.height);
+        profile.maximumHeight = (std::max)(profile.maximumHeight, sample.height);
+        profile.maximumSlope = (std::max)(profile.maximumSlope, sample.slope);
+        profile.waterFraction += sample.waterCoverage / 25;
+    }
+    profile.waterFraction = (std::min)(1.0f, profile.waterFraction);
     if (profileOnly) return result;
     std::array<bool, 4> found{};
     std::array<float, 4> scores{};
@@ -85,7 +103,8 @@ inline EnvironmentSurvey SurveyEnvironment(std::uint64_t seed, WorldPosition cen
         if (cancel->load()) { result.canceled = true; return result; }
         WorldPosition position;
         if (!TryMove(center, x * spacing, z * spacing, position)) continue;
-        const auto sample = generator.Sample(position);
+        EnvironmentSample sample;
+        if (!sampleAt(position, sample)) continue;
         ++result.samples;
         const std::array<bool, 4> eligible{
             sample.slope < 0.10f && sample.waterCoverage < 0.01f,
@@ -108,5 +127,15 @@ inline EnvironmentSurvey SurveyEnvironment(std::uint64_t seed, WorldPosition cen
     }
     for (int kind = 0; kind < 4; ++kind) if (found[kind]) result.stops.push_back(best[kind]);
     return result;
+}
+inline EnvironmentSurvey SurveyEnvironment(std::uint64_t seed, WorldPosition center,
+    bool profileOnly, const std::shared_ptr<std::atomic_bool>& cancel)
+{
+    EnvironmentGenerator generator(seed);
+    return SurveyEnvironmentSamples(seed, center, profileOnly, cancel, [&](WorldPosition point, EnvironmentSample& sample)
+    {
+        sample = generator.Sample(point);
+        return true;
+    });
 }
 }

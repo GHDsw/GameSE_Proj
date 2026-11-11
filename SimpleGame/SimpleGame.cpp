@@ -34,7 +34,6 @@ Actor* gGrid = nullptr;
 bool gShowGrid = false;
 bool gTerraced = true, gMonochrome = false;
 int gEnvironmentMode = 0;
-world::EnvironmentGenerator gInspector;
 world::FloatingOrigin gOrigin;
 world::CameraView gCamera;
 world::MovementState gMovement;
@@ -43,26 +42,35 @@ std::uint64_t gFrames = 0;
 HWND gWindow = nullptr;
 bool gVerifyRenderCache = false, gVerificationFailed = false;
 std::string gVerificationImage;
+world::WorldPosition gVerificationStart;
 void VerifyRenderCacheFrame()
 {
     if (!gVerifyRenderCache) return;
     static int stage = 0, frame = 0, warm = 0;
     static std::uint64_t builds = 0, hits = 0, startHash = 0;
+    static std::size_t bluePixels = 0;
     static bool handoffChecked = false;
     static const auto started = Clock::now();
     const auto fail = [](const char* message)
     { std::cerr << "Render cache verification failed: " << message << '\n'; gVerificationFailed = true; glutLeaveMainLoop(); };
     if (std::chrono::duration<double>(Clock::now() - started).count() > 90) { fail("timeout"); return; }
     const auto settled = [] { return !gEnvironment->Preparing() && gEnvironment->PreparedCells() == gEnvironment->RequestedCells(); };
-    const auto move = [](std::int64_t x)
+    const auto moveTo = [](world::WorldPosition point)
     {
-        gCamera.position = { x, 0 }; gCamera.offset = {}; gMovement = {};
+        gCamera.position = point; gCamera.offset = {}; gMovement = {};
         gPlayer->SetPosition(gCamera.position); gPlayer->SetOffset({}); gOrigin.Rebase(gCamera.position);
     };
+    const auto move = [&](std::int64_t x) { moveTo({gVerificationStart.x + x, gVerificationStart.z}); };
     const auto hashFrame = [](bool capture = false)
     {
         std::vector<unsigned char> pixels(static_cast<std::size_t>(gCamera.width) * gCamera.height * 4);
         glReadBuffer(GL_BACK); glReadPixels(0, 0, gCamera.width, gCamera.height, GL_BGRA, GL_UNSIGNED_BYTE, pixels.data());
+        if (capture)
+        {
+            bluePixels = 0;
+            for (std::size_t i = 0; i < pixels.size(); i += 4)
+                if (pixels[i] > pixels[i + 1] + 12 && pixels[i + 1] > pixels[i + 2] + 15) ++bluePixels;
+        }
         if (capture && !gVerificationImage.empty())
         {
             BITMAPFILEHEADER file{}; BITMAPINFOHEADER info{};
@@ -99,6 +107,10 @@ void VerifyRenderCacheFrame()
         {
             startHash = hashFrame(true);
             if (gVerificationFailed) { fail("framebuffer capture could not be saved"); return; }
+            if (!gEnvironment->WaterTriangles() || bluePixels < 4)
+            { fail("generated water was not visible in the framebuffer"); return; }
+            std::cout << "Watershed water: " << gEnvironment->WaterTriangles()
+                << " visible-chunk triangles, " << bluePixels << " blue framebuffer pixels.\n";
         }
         if (frame == 16)
         {
@@ -141,6 +153,49 @@ void VerifyRenderCacheFrame()
         if (gRenderer->FrameTerrainUploadBytes() == 0 || gEnvironment->BuildCount() != builds)
         { fail("display change did not invalidate geometry independently of terrain data"); return; }
         std::cout << "Display change: refreshed GPU geometry without rebuilding terrain data.\n";
+        gEnvironment->SetTerraced(false); stage = 6; return;
+    }
+    if (stage == 6)
+    {
+        if (gEnvironment->WallCount() || !gRenderer->FrameTerrainUploadBytes() || gEnvironment->BuildCount() != builds)
+        { fail("continuous surface did not reuse the prepared watershed"); return; }
+        std::cout << "Continuous surface: reused watershed chunks and refreshed GPU geometry.\n";
+        const world::ContinentField field(gEnvironment->Seed());
+        const auto startSlot = world::ContinentField::Owner(gVerificationStart);
+        for (int z = -2; z <= 2; ++z) for (int x = -2; x <= 2; ++x)
+        {
+            const auto slot = field.Describe({startSlot.x + x, startSlot.z + z});
+            world::WorldPosition sea;
+            if (slot.present || !slot.TryCenter(sea)) continue;
+            gEnvironment->SetTerraced(true);
+            gEnvironment->SetMonochrome(false);
+            stage = 7;
+            moveTo(sea);
+            return;
+        }
+        fail("no ocean verification slot found");
+        return;
+    }
+    if (stage == 7)
+    {
+        if (!settled() || !gEnvironment->WaterTriangles()) return;
+        world::EnvironmentSample sample;
+        if (!gEnvironment->TrySample(gCamera.position, sample) || sample.waterCoverage != 1 || sample.waterHeight != 0)
+        { fail("ocean slot did not publish sea-level water"); return; }
+        std::cout << "Ocean slot: prepared and rendered sea-level water.\n";
+        hits = gEnvironment->SampleCacheHits();
+        stage = 8;
+        move(0);
+        return;
+    }
+    if (stage == 8)
+    {
+        if (!settled() || !gEnvironment->WaterTriangles()) return;
+        world::EnvironmentSample sample;
+        if (!gEnvironment->TrySample(gCamera.position, sample) || sample.waterCoverage > 0.1f
+            || gEnvironment->SampleCacheHits() <= hits + 100)
+        { fail("return from ocean did not reuse the continental bank"); return; }
+        std::cout << "Return to continent: reused " << gEnvironment->SampleCacheHits() - hits << " cached ground cells.\n";
         std::cout << "Render cache OpenGL verification passed.\n";
         glutLeaveMainLoop();
     }
@@ -220,7 +275,7 @@ void PollInspection()
                         << " | 물 제한 " << assessment.waterLimited
                         << " | 후보 " << assessment.Suitable() << " (5x5 표본, 전체 부지 보장 아님)\n";
                 }
-                else std::cout << "좌표 범위 때문에 부지 표본을 구할 수 없습니다.\n";
+                else std::cout << "부지의 지형 표본이 아직 준비되지 않았습니다.\n";
                 if (!result.profileOnly)
                 {
                     std::cout << "환경 조사 | 표본 " << result.samples << " | 발견 유형 " << result.stops.size()
@@ -239,8 +294,8 @@ void PollInspection()
         gInspectionCancel = std::make_shared<std::atomic_bool>(false);
         const auto seed = gInspectionSeed; const auto center = gInspectionCenter;
         const auto cancel = gInspectionCancel; const bool profileOnly = gProfileOnly;
-        gInspectionJob = std::async(std::launch::async, [seed, center, profileOnly, cancel]
-        { return world::SurveyEnvironment(seed, center, profileOnly, cancel); });
+        gInspectionJob = std::async(std::launch::async, [seed, center, profileOnly, cancel, sample = gEnvironment->CaptureSampler()]
+        { return world::SurveyEnvironmentSamples(seed, center, profileOnly, cancel, sample); });
     }
 }
 
@@ -250,14 +305,17 @@ void UpdateTitle(double fps)
 {
     const auto position = gPlayer->Position();
     const auto address = world::AddressAt(position);
-    const auto sample = gInspector.Sample(position);
+    world::EnvironmentSample sample;
+    const bool hasSample = gEnvironment->TrySample(position, sample);
     constexpr const wchar_t* modes[] = { L"지표", L"고도", L"경사", L"수분", L"재질", L"부지 참고" };
     std::wostringstream title;
-    const float shownHeight = gTerraced ? world::PresentedGroundHeight(gInspector, position) : sample.height;
-    title << L"v3 지형·환경 | " << modes[gEnvironmentMode] << L" | 지면 " << shownHeight << L"m | 경사 " << sample.slope
+    title << L"v3 대륙 수계 | " << modes[gEnvironmentMode];
+    if (hasSample) title << L" | 지면 " << sample.height << L"m | 경사 " << sample.slope
+        << L" | 수분 " << sample.moisture << L" | 암반 " << sample.rock;
+    title
         << (gTerraced ? L" | 단차" : L" | 연속면")
-        << L" | 수분 " << sample.moisture << L" | 암반 " << sample.rock
-        << (gEnvironment->Preparing() ? L" | 환경 준비 중 " : L" | 준비 ")
+        << (gEnvironment->PreparationFailed() ? L" | 환경 준비 실패 "
+            : gEnvironment->Preparing() ? L" | 환경 준비 중 " : L" | 준비 ")
         << gEnvironment->PreparedCells() << L"/" << gEnvironment->RequestedCells()
         << (gEnvironment->PreparationLimited() ? L" | 근처 원본 셀 표시: 범위 한도" : L"")
         << ((gInspectionQueued || gInspectionJob.valid()) ? L" | 환경 조사 중" : L"")
@@ -285,6 +343,7 @@ void RenderScene()
             const double fps = gFrames / seconds;
             std::cout << "FPS " << fps << " | draw calls " << gRenderer->FrameDrawCallCount()
                 << " | quads " << gRenderer->FrameQuadCount()
+                << " | water triangles " << gEnvironment->WaterTriangles()
                 << " | cached terrain " << gEnvironment->PatchCount()
                 << " | prepare ms " << gEnvironment->PreparationMilliseconds()
                 << " | ready " << gEnvironment->PreparedCells() << '/' << gEnvironment->RequestedCells()
@@ -341,7 +400,7 @@ void KeyInput(unsigned char key, int, int)
         static int index = 0;
         constexpr std::uint64_t seeds[] = { world::kWorldSeed, 42, 987654321 };
         index = (index + 1) % 3;
-        gEnvironment->SetSeed(seeds[index]); gInspector = world::EnvironmentGenerator(seeds[index]);
+        gEnvironment->SetSeed(seeds[index]);
         ++gInspectionId; gInspectionQueued = false; gSurvey = {}; gNextStop = 0;
         if (gInspectionCancel) gInspectionCancel->store(true);
     }
@@ -411,7 +470,8 @@ int main(int argc, char** argv)
     gCamera.pixelsPerMeter = 1.0f;
     gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16.0f, ActorColor{ 0.1f, 0.9f, 0.95f, 1 }));
     gScene.AddRootActor(std::make_unique<PreparationIndicator>(gEnvironment));
-    gOrigin.Rebase(gPlayer->Position());
+    gVerificationStart = world::EnvironmentActor::StartPosition(gEnvironment->Seed());
+    MoveTo(gVerificationStart);
     gLastUpdate = gLastDiagnostics = Clock::now();
     UpdateTitle(0);
     glutIgnoreKeyRepeat(1);

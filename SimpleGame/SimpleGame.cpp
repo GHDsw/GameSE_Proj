@@ -5,8 +5,11 @@ Licensed under the What The Hell License.
 #include "stdafx.h"
 #include <Windows.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <sstream>
 #include "Dependencies/glew.h"
@@ -40,9 +43,148 @@ world::MovementState gMovement;
 Clock::time_point gLastUpdate = Clock::now(), gLastDiagnostics = Clock::now();
 std::uint64_t gFrames = 0;
 HWND gWindow = nullptr;
-bool gVerifyRenderCache = false, gVerificationFailed = false;
+bool gVerifyRenderCache = false, gVerifyTravel = false, gVerificationFailed = false;
 std::string gVerificationImage;
+std::filesystem::path gTravelCaptures;
 world::WorldPosition gVerificationStart;
+struct TravelLeg
+{
+    const char* label;
+    world::MovementInput input;
+    float zoom;
+    double seconds;
+};
+constexpr TravelLeg travelLegs[] = {
+    {"walk", {true, false, false, false, false}, 1, 5},
+    {"diagonal run", {true, false, false, true, true}, 1, 6},
+    {"zoomed-out run", {false, false, true, false, true}, 0.25f, 5},
+    {"wide-view walk", {false, true, false, false, false}, 0.0625f, 5},
+    {"wide-view run", {false, true, false, false, true}, 0.0625f, 5}
+};
+struct TravelRun
+{
+    int leg = -1;
+    Clock::time_point started = Clock::now(), legStarted, lastFrame;
+    world::WorldPosition previous, legOrigin;
+    std::uint64_t initialBuilds = 0, initialWatersheds = 0;
+    std::size_t frames = 0, missing = 0, blank = 0, slow = 0;
+    double distance = 0, longestFrame = 0;
+    std::size_t totalMissing = 0, totalBlank = 0;
+};
+TravelRun gTravel;
+
+bool SaveFramebuffer(const std::filesystem::path& path, const std::vector<unsigned char>& pixels)
+{
+    BITMAPFILEHEADER file{};
+    BITMAPINFOHEADER info{};
+    file.bfType = 0x4D42;
+    file.bfOffBits = sizeof(file) + sizeof(info);
+    file.bfSize = file.bfOffBits + static_cast<DWORD>(pixels.size());
+    info.biSize = sizeof(info);
+    info.biWidth = gCamera.width;
+    info.biHeight = gCamera.height;
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    info.biCompression = BI_RGB;
+    std::ofstream image(path, std::ios::binary);
+    image.write(reinterpret_cast<const char*>(&file), sizeof(file));
+    image.write(reinterpret_cast<const char*>(&info), sizeof(info));
+    image.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+    return static_cast<bool>(image);
+}
+
+bool CaptureTravelFrame(const char* fileName)
+{
+    if (gTravelCaptures.empty()) return true;
+    std::vector<unsigned char> pixels(static_cast<std::size_t>(gCamera.width) * gCamera.height * 4);
+    glReadBuffer(GL_BACK);
+    glReadPixels(0, 0, gCamera.width, gCamera.height, GL_BGRA, GL_UNSIGNED_BYTE, pixels.data());
+    return SaveFramebuffer(gTravelCaptures / fileName, pixels);
+}
+
+void VerifyTravelFrame()
+{
+    if (!gVerifyTravel) return;
+    auto& run = gTravel;
+    const auto now = Clock::now();
+    const auto position = gCamera.position;
+    const auto fail = [](const char* reason)
+    {
+        std::cerr << "Travel verification failed: " << reason << '\n';
+        gVerificationFailed = true;
+        glutLeaveMainLoop();
+    };
+    if (std::chrono::duration<double>(now - run.started).count() > 120)
+    { fail("timeout"); return; }
+    if (gEnvironment->PreparationFailed())
+    { fail("terrain preparation failed during travel"); return; }
+    const auto startLeg = [&](int index)
+    {
+        run.leg = index;
+        run.legStarted = run.lastFrame = now;
+        run.previous = run.legOrigin = position;
+        run.initialBuilds = gEnvironment->BuildCount();
+        run.initialWatersheds = gEnvironment->WatershedRequests();
+        run.frames = run.missing = run.blank = run.slow = 0;
+        run.distance = run.longestFrame = 0;
+        gCamera.pixelsPerMeter = travelLegs[index].zoom;
+    };
+    if (run.leg < 0)
+    {
+        if (!gEnvironment->Preparing() && gEnvironment->PatchCount() > 0
+            && gEnvironment->PreparedCells() == gEnvironment->RequestedCells())
+            startLeg(0);
+        return;
+    }
+    const auto& leg = travelLegs[run.leg];
+    const double frameMs = std::chrono::duration<double, std::milli>(now - run.lastFrame).count();
+    run.lastFrame = now;
+    run.longestFrame = (std::max)(run.longestFrame, frameMs);
+    if (frameMs > 50) ++run.slow;
+    run.distance += std::hypot(static_cast<double>(position.x - run.previous.x),
+        static_cast<double>(position.z - run.previous.z));
+    run.previous = position;
+    ++run.frames;
+    world::EnvironmentSample sample;
+    if (!gEnvironment->TrySample(position, sample) && ++run.missing == 1)
+        std::cout << "First missing ground during " << leg.label << " at " << position.x << ',' << position.z << '\n';
+
+    // Read a small strip above the player marker on every rendered frame.
+    // The clear color indicates the destination has no terrain in this part of the view.
+    std::array<unsigned char, 64 * 4> pixels{};
+    if (gCamera.width >= 64 && gCamera.height >= 100)
+    {
+        glReadBuffer(GL_BACK);
+        glReadPixels(gCamera.width / 2 - 32, gCamera.height / 2 + 48, 64, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        bool terrain = false;
+        for (std::size_t i = 0; i < pixels.size(); i += 4)
+            terrain |= pixels[i] > 8 || pixels[i + 1] > 9 || pixels[i + 2] > 14;
+        if (!terrain && ++run.blank == 1)
+        {
+            std::cout << "First blank strip during " << leg.label << " at " << position.x << ',' << position.z << '\n';
+            if (!run.totalBlank && !CaptureTravelFrame("travel-first-gap.bmp"))
+            { fail("framebuffer capture could not be saved"); return; }
+        }
+    }
+    const double elapsed = std::chrono::duration<double>(now - run.legStarted).count();
+    if (elapsed < leg.seconds) return;
+    std::cout << "Travel " << leg.label << " | zoom " << leg.zoom << " | " << run.legOrigin.x << ',' << run.legOrigin.z
+        << " -> " << position.x << ',' << position.z << " | distance " << run.distance << " m"
+        << " | frames " << run.frames << " | FPS " << run.frames / elapsed << " | max frame " << run.longestFrame << " ms"
+        << " | frames >50 ms " << run.slow << " | missing ground " << run.missing << " | blank strip " << run.blank
+        << " | builds " << gEnvironment->BuildCount() - run.initialBuilds
+        << " | watershed requests " << gEnvironment->WatershedRequests() - run.initialWatersheds << '\n';
+    if (run.distance < 256) { fail("movement did not advance through the terrain"); return; }
+    if (run.leg == 1 && !CaptureTravelFrame("travel-running.bmp"))
+    { fail("framebuffer capture could not be saved"); return; }
+    run.totalMissing += run.missing;
+    run.totalBlank += run.blank;
+    if (run.leg + 1 < static_cast<int>(std::size(travelLegs))) { startLeg(run.leg + 1); return; }
+    if (run.totalMissing || run.totalBlank) { fail("terrain was missing while moving"); return; }
+    std::cout << "Continuous travel OpenGL verification passed.\n";
+    glutLeaveMainLoop();
+}
+
 void VerifyRenderCacheFrame()
 {
     if (!gVerifyRenderCache) return;
@@ -73,19 +215,8 @@ void VerifyRenderCacheFrame()
             for (std::size_t i = 0; i < pixels.size(); i += 4)
                 if (pixels[i] > pixels[i + 1] + 12 && pixels[i + 1] > pixels[i + 2] + 15) ++bluePixels;
         }
-        if (capture && !gVerificationImage.empty())
-        {
-            BITMAPFILEHEADER file{}; BITMAPINFOHEADER info{};
-            file.bfType = 0x4D42; file.bfOffBits = sizeof(file) + sizeof(info);
-            file.bfSize = file.bfOffBits + static_cast<DWORD>(pixels.size());
-            info.biSize = sizeof(info); info.biWidth = gCamera.width; info.biHeight = gCamera.height;
-            info.biPlanes = 1; info.biBitCount = 32; info.biCompression = BI_RGB;
-            std::ofstream image(gVerificationImage, std::ios::binary);
-            image.write(reinterpret_cast<const char*>(&file), sizeof(file));
-            image.write(reinterpret_cast<const char*>(&info), sizeof(info));
-            image.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
-            if (!image) gVerificationFailed = true;
-        }
+        if (capture && !gVerificationImage.empty() && !SaveFramebuffer(gVerificationImage, pixels))
+            gVerificationFailed = true;
         std::uint64_t hash = 1469598103934665603ULL;
         for (const auto byte : pixels) { hash ^= byte; hash *= 1099511628211ULL; }
         return hash;
@@ -412,6 +543,7 @@ void RenderScene()
             UpdateTitle(fps); gFrames = 0; gLastDiagnostics = now;
         }
         VerifyRenderCacheFrame();
+        VerifyTravelFrame();
     }
     glutSwapBuffers();
 }
@@ -420,9 +552,11 @@ void Update(int)
     const auto now = Clock::now();
     const double seconds = std::chrono::duration<double>(now - gLastUpdate).count();
     gLastUpdate = now;
-    if (!gVerifyRenderCache && gPlayer && GetForegroundWindow() == gWindow)
+    if (!gVerifyRenderCache && gPlayer
+        && (gVerifyTravel ? gTravel.leg >= 0 : GetForegroundWindow() == gWindow))
     {
-        const world::MovementInput input{ IsHeld('W'), IsHeld('S'), IsHeld('A'), IsHeld('D'), IsHeld(VK_SHIFT) };
+        const world::MovementInput input = gVerifyTravel ? travelLegs[gTravel.leg].input
+            : world::MovementInput{IsHeld('W'), IsHeld('S'), IsHeld('A'), IsHeld('D'), IsHeld(VK_SHIFT)};
         const auto previous = gMovement;
         const auto step = world::AdvanceMovement(gMovement, input, seconds, gCamera.pixelsPerMeter);
         world::WorldPosition moved;
@@ -497,17 +631,27 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; ++i)
     {
         constexpr const char* imagePrefix = "--verify-render-cache-image=";
+        constexpr const char* travelCapturePrefix = "--verify-travel-captures=";
         const bool verify = std::strcmp(argv[i], "--verify-render-cache") == 0;
+        const bool travel = std::strcmp(argv[i], "--verify-travel") == 0;
         const bool image = std::strncmp(argv[i], imagePrefix, std::strlen(imagePrefix)) == 0;
-        if (verify || image)
+        const bool travelCapture = std::strncmp(argv[i], travelCapturePrefix, std::strlen(travelCapturePrefix)) == 0;
+        if (verify || image || travel || travelCapture)
         {
-            gVerifyRenderCache = true;
+            gVerifyRenderCache |= verify || image;
+            gVerifyTravel |= travel || travelCapture;
             if (image) gVerificationImage = argv[i] + std::strlen(imagePrefix);
+            if (travelCapture) gTravelCaptures = argv[i] + std::strlen(travelCapturePrefix);
             for (int j = i; j + 1 < argc; ++j) argv[j] = argv[j + 1];
             --argc; --i;
         }
     }
     argv[argc] = nullptr;
+    if (gVerifyRenderCache && gVerifyTravel)
+    {
+        std::cerr << "Select one terrain verification mode.\n";
+        return 1;
+    }
     SetConsoleOutputCP(CP_UTF8);
     std::cout << std::unitbuf;
     glutInit(&argc, argv);

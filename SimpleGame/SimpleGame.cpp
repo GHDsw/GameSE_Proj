@@ -48,6 +48,8 @@ void VerifyRenderCacheFrame()
     if (!gVerifyRenderCache) return;
     static int stage = 0, frame = 0, warm = 0;
     static std::uint64_t builds = 0, hits = 0, startHash = 0;
+    static std::uint64_t watershedRequests = 0;
+    static world::WorldPosition coastDestination;
     static std::size_t bluePixels = 0;
     static bool handoffChecked = false;
     static const auto started = Clock::now();
@@ -196,6 +198,61 @@ void VerifyRenderCacheFrame()
             || gEnvironment->SampleCacheHits() <= hits + 100)
         { fail("return from ocean did not reuse the continental bank"); return; }
         std::cout << "Return to continent: reused " << gEnvironment->SampleCacheHits() - hits << " cached ground cells.\n";
+        builds = gEnvironment->BuildCount();
+        gCamera.pixelsPerMeter = 0.03125f;
+        stage = 9;
+        return;
+    }
+    if (stage == 9)
+    {
+        if (!gEnvironment->PreparationLimited() || gEnvironment->BuildCount() != builds + 1)
+        { fail("zoomed-out terrain did not start its bounded window"); return; }
+        builds = gEnvironment->BuildCount();
+        move(768);
+        stage = 10;
+        return;
+    }
+    if (stage == 10)
+    {
+        if (gEnvironment->BuildCount() != builds)
+        { fail("zoomed-out movement restarted a covered terrain window"); return; }
+        std::cout << "Zoomed-out movement: crossed three tiles without restarting the bounded window.\n";
+        const world::ContinentField field(gEnvironment->Seed());
+        const auto start = world::ContinentField::Owner(gVerificationStart);
+        for (int z = -2; z <= 2; ++z) for (int x = -2; x <= 2; ++x)
+        {
+            if (!x && !z) continue;
+            auto slot = field.Describe({start.x + x, start.z + z});
+            if (!slot.present) continue;
+            slot.offsetX = slot.offsetZ = 0;
+            world::WorldPosition center;
+            if (!slot.TryCenter(center)) continue;
+            const auto edge = center.x - world::kContinentSlotMeters / 2;
+            coastDestination = {edge + 4096, center.z};
+            watershedRequests = gEnvironment->WatershedRequests();
+            gCamera.pixelsPerMeter = 1.0f;
+            stage = 11;
+            moveTo({edge - 4096, center.z});
+            return;
+        }
+        fail("no distant continental slot for boundary verification");
+        return;
+    }
+    if (stage == 11)
+    {
+        if (gEnvironment->BuildCount() == builds) return;
+        moveTo(coastDestination);
+        stage = 12;
+        return;
+    }
+    if (stage == 12)
+    {
+        if (!settled() || !gEnvironment->WaterTriangles()) return;
+        world::EnvironmentSample sample;
+        if (!gEnvironment->TrySample(coastDestination, sample) || sample.waterCoverage != 1 || sample.waterHeight != 0
+            || gEnvironment->CameraHeight() != sample.height || gEnvironment->WatershedRequests() != watershedRequests)
+        { fail("distant coastal slot did not reuse ocean-only preparation and snap to the new height"); return; }
+        std::cout << "Distant slot crossing: ocean-only chunks, no watershed requests, camera on destination height.\n";
         std::cout << "Render cache OpenGL verification passed.\n";
         glutLeaveMainLoop();
     }

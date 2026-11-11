@@ -109,7 +109,14 @@ struct EnvironmentActor::Progress
 };
 struct EnvironmentActor::ChunkSource
 {
-    explicit ChunkSource(std::uint64_t seed) : seed(seed) {}
+    explicit ChunkSource(std::uint64_t seed) : seed(seed)
+    {
+        auto data = std::make_shared<PreparedWatershed>();
+        data->request.seed = seed;
+        data->status = HydrologyStatus::Ready;
+        data->ocean = true;
+        ocean = WatershedSurface::Build(std::move(data));
+    }
     std::shared_ptr<const RenderChunk> Get(WorldPosition origin, const std::atomic_bool& cancel)
     {
         const auto key = Key(origin);
@@ -123,19 +130,30 @@ struct EnvironmentActor::ChunkSource
         const auto owner = ContinentField::Owner(origin);
         const ChunkKey slot{owner.x, owner.z};
         auto sampler = surfaces.find(slot);
-        if (sampler == surfaces.end())
-        {
-            auto data = std::make_shared<const PreparedWatershed>(
-                PrepareWatershed({seed, owner}, ".build/v3-watersheds", &cancel));
-            auto surface = WatershedSurface::Build(data, &cancel);
-            if (!surface) return {};
-            if (surfaces.size() >= 4) surfaces.erase(surfaces.begin());
-            sampler = surfaces.emplace(slot, std::move(surface)).first;
-        }
         auto chunk = std::make_shared<RenderChunk>();
         constexpr auto season = WaterSeason::High;
-        if (!sampler->second->TryBuildPatch(origin, cellsPerChunk, cellsPerChunk, season, chunk->patch, &cancel))
-            return {};
+        const WatershedSurface* surface = ocean.get();
+        // The ocean sampler checks the actual coast field at every patch and halo sample.
+        // A wholly ocean patch can be displayed before any watershed in that slot is loaded.
+        const bool oceanReady = sampler == surfaces.end()
+            && ocean->TryBuildPatch(origin, cellsPerChunk, cellsPerChunk, season, chunk->patch, &cancel);
+        if (!oceanReady)
+        {
+            if (cancel.load()) return {};
+            if (sampler == surfaces.end())
+            {
+                ++watershedRequests;
+                auto data = std::make_shared<const PreparedWatershed>(
+                    PrepareWatershed({seed, owner}, ".build/v3-watersheds", &cancel));
+                auto prepared = WatershedSurface::Build(data, &cancel);
+                if (!prepared) return {};
+                if (surfaces.size() >= 4) surfaces.erase(surfaces.begin());
+                sampler = surfaces.emplace(slot, std::move(prepared)).first;
+            }
+            surface = sampler->second.get();
+            if (!surface->TryBuildPatch(origin, cellsPerChunk, cellsPerChunk, season, chunk->patch, &cancel))
+                return {};
+        }
         chunk->bottom = (std::numeric_limits<float>::max)();
         chunk->top = std::numeric_limits<float>::lowest();
         const auto extend = [&](float height)
@@ -149,7 +167,7 @@ struct EnvironmentActor::ChunkSource
                 WorldPosition point;
                 WatershedSurfaceSample sample;
                 if (!TryMove(origin, x * kTerraceCellMeters, z * kTerraceCellMeters, point)
-                    || !sampler->second->TrySample(point, season, sample)) return {};
+                    || !surface->TrySample(point, season, sample)) return {};
                 chunk->corners[z * (cellsPerChunk + 1) + x] = sample.ground;
                 extend(sample.ground);
             }
@@ -170,6 +188,8 @@ struct EnvironmentActor::ChunkSource
     }
     std::uint64_t seed;
     std::atomic<std::uint64_t> hits{0}, misses{0};
+    std::atomic<std::uint64_t> watershedRequests{0};
+    std::unique_ptr<WatershedSurface> ocean;
     std::map<ChunkKey, std::unique_ptr<WatershedSurface>> surfaces;
     std::list<ChunkKey> recent;
     std::map<ChunkKey, std::pair<std::shared_ptr<const RenderChunk>, std::list<ChunkKey>::iterator>> chunks;
@@ -193,6 +213,7 @@ EnvironmentActor::EnvironmentActor() : Actor({}, 0, {}), source_(std::make_share
 EnvironmentActor::~EnvironmentActor() { if (cancel_) cancel_->store(true); }
 std::uint64_t EnvironmentActor::SampleCacheHits() const { return source_->hits.load() * cellsPerChunk * cellsPerChunk; }
 std::uint64_t EnvironmentActor::SampleCacheMisses() const { return source_->misses.load() * cellsPerChunk * cellsPerChunk; }
+std::uint64_t EnvironmentActor::WatershedRequests() const { return source_->watershedRequests.load(); }
 std::size_t EnvironmentActor::PatchCount() const { return active_ ? active_->chunks.size() * cellsPerChunk * cellsPerChunk : 0; }
 double EnvironmentActor::PreparationMilliseconds() const { return active_ ? active_->milliseconds : 0; }
 std::size_t EnvironmentActor::PreparedCells() const { return progress_ ? progress_->completed.load() : PatchCount(); }
@@ -290,9 +311,15 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     const auto canReuse = [&](const Request& cached)
     {
         if (cached.seed != seed_) return false;
+        const auto extent = cached.radius * chunkMeters;
         if (preparationLimited_)
-            return cached.radius == maximumRadius && TerrainWindowContains(cached.center, tileSize, camera.position, 0);
-        return TerrainWindowContains(cached.center, cached.radius * chunkMeters, camera.position, required);
+        {
+            // A capped window cannot contain the full screen. Keep preparing it
+            // while the camera is still well inside the available neighbourhood.
+            return cached.radius == maximumRadius
+                && TerrainWindowContains(cached.center, extent, camera.position, extent * 3 / 4);
+        }
+        return TerrainWindowContains(cached.center, extent, camera.position, required);
     };
     if (pending_.valid() && !cancel_->load() && canReuse(pendingRequest_)) request = pendingRequest_;
     else if (active_ && active_->complete && canReuse(active_->request)) request = active_->request;
@@ -360,8 +387,13 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
         const auto now = std::chrono::steady_clock::now();
         const float elapsed = std::chrono::duration<float>(now - lastFrame_).count();
         lastFrame_ = now;
-        if (!referenceReady_) { cameraHeight_ = atCamera.height; referenceReady_ = true; }
+        if (!referenceReady_ || !TerrainWindowContains(cameraHeightPosition_, 512, camera.position, 0))
+        {
+            cameraHeight_ = atCamera.height;
+            referenceReady_ = true;
+        }
         else cameraHeight_ += (atCamera.height - cameraHeight_) * (1 - std::exp(-(std::min)(elapsed, 0.1f) / 0.18f));
+        cameraHeightPosition_ = camera.position;
     }
     if (!active_) return;
     if (!geometry_ || geometry_->terraced != terraced_ || geometry_->view != view_ || geometry_->monochrome != monochrome_

@@ -37,6 +37,7 @@ public:
     double PreparationMilliseconds() const;
     std::uint64_t SampleCacheHits() const;
     std::uint64_t SampleCacheMisses() const;
+    std::uint64_t WatershedRequests() const;
     std::size_t WaterTriangles() const { return frameWaterTriangles_; }
     bool TrySample(WorldPosition point, EnvironmentSample& sample) const;
     using Sampler = std::function<bool(WorldPosition, EnvironmentSample&)>;
@@ -72,6 +73,7 @@ private:
     mutable std::shared_ptr<ChunkSource> source_;
     mutable std::unique_ptr<GeometryCache> geometry_;
     mutable float cameraHeight_ = 0;
+    mutable WorldPosition cameraHeightPosition_{};
     mutable bool preparationLimited_ = false;
     mutable double firstDisplayMilliseconds_ = 0;
     bool terraced_ = true, monochrome_ = false;

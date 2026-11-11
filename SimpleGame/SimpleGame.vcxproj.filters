@@ -27,6 +27,7 @@
     <ClInclude Include="World\Hydrology.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\LakeTopology.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\WaterBalance.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClInclude Include="World\WatershedPreparation.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\Continent.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\ContinentHydrology.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="Scene\Actor.h">
@@ -58,6 +59,7 @@
     <ClCompile Include="World\Hydrology.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\LakeTopology.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\WaterBalance.cpp"><Filter>소스 파일</Filter></ClCompile>
+    <ClCompile Include="World\WatershedPreparation.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\Continent.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\ContinentHydrology.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="SimpleGame.cpp">

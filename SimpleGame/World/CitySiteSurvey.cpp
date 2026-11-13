@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <queue>
 
 namespace world
 {
@@ -17,6 +18,7 @@ constexpr std::size_t minimumSitePlots = 16, maximumSites = 12;
 constexpr float maximumPlotRelief = 4;
 constexpr float maximumRoadGrade = 0.04f, maximumRampGrade = 0.10f;
 constexpr float maximumBridgeSpan = 192, bridgeClearance = 3, approachLength = 32;
+constexpr float rampCostMultiplier = 1.35f, bridgeFixedCost = 96, bridgeCostPerMeter = 2;
 constexpr int profileStep = 8;
 
 bool ValidSample(const EnvironmentSample& sample)
@@ -60,9 +62,8 @@ bool DryApproach(const std::vector<ProfilePoint>& profile, int bank, int directi
     }
     return false;
 }
-}
-
-CityConnection AssessCityConnection(WorldPosition from, WorldPosition to, const TerrainSampler& sampleAt)
+CityConnection AssessConnection(WorldPosition from, WorldPosition to, const TerrainSampler& sampleAt,
+    bool allowBridge)
 {
     CityConnection result;
     result.from = from;
@@ -83,7 +84,6 @@ CityConnection AssessCityConnection(WorldPosition from, WorldPosition to, const 
         ProfilePoint point;
         if (!TryMove(from, std::llround(dx * t), std::llround(dz * t), point.position)
             || !sampleAt(point.position, point.sample) || !ValidSample(point.sample)) return result;
-        point.distance = static_cast<float>(length * t);
         if (point.sample.waterCoverage > 0)
         {
             firstObstacle = (std::min)(firstObstacle, i);
@@ -91,8 +91,12 @@ CityConnection AssessCityConnection(WorldPosition from, WorldPosition to, const 
         }
         if (!profile.empty())
         {
-            const float grade = std::abs(point.sample.height - profile.back().sample.height)
-                / (point.distance - profile.back().distance);
+            const auto& previous = profile.back();
+            const auto segmentLength = static_cast<float>(std::hypot(
+                Difference(point.position.x, previous.position.x), Difference(point.position.z, previous.position.z)));
+            if (segmentLength <= 0) return result;
+            point.distance = previous.distance + segmentLength;
+            const float grade = std::abs(point.sample.height - previous.sample.height) / segmentLength;
             needsRamp |= grade > maximumRoadGrade;
             if (grade > maximumRampGrade)
             {
@@ -109,6 +113,7 @@ CityConnection AssessCityConnection(WorldPosition from, WorldPosition to, const 
     }
 
     result.kind = CityConnectionKind::Blocked;
+    if (!allowBridge) return result;
     for (int left = firstObstacle; left >= 0; --left)
     {
         const auto& start = profile[left];
@@ -145,6 +150,213 @@ CityConnection AssessCityConnection(WorldPosition from, WorldPosition to, const 
         }
     }
     return result;
+}
+
+struct RoadEdge
+{
+    int target;
+    float cost;
+    CityConnectionKind kind;
+};
+struct BridgeEdge
+{
+    int from, to;
+    float cost;
+    CityConnection crossing;
+};
+using RoadGraph = std::vector<std::vector<RoadEdge>>;
+constexpr float unreachable = (std::numeric_limits<float>::infinity)();
+struct RoadPath
+{
+    float cost = unreachable;
+    int previous = -1;
+    CityConnectionKind kind = CityConnectionKind::Road;
+};
+
+std::vector<RoadPath> FindGroundPaths(const RoadGraph& roads, const std::vector<int>& entrances,
+    const std::atomic_bool& cancel)
+{
+    using Entry = std::pair<float, int>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> frontier;
+    std::vector<RoadPath> paths(roads.size());
+    for (const int entry : entrances)
+    {
+        paths[entry].cost = 0;
+        frontier.emplace(0.0f, entry);
+    }
+    while (!frontier.empty() && !cancel.load())
+    {
+        const auto [cost, current] = frontier.top();
+        frontier.pop();
+        if (cost != paths[current].cost) continue;
+        for (const auto& edge : roads[current])
+        {
+            const float nextCost = cost + edge.cost;
+            if (nextCost >= paths[edge.target].cost) continue;
+            paths[edge.target] = {nextCost, current, edge.kind};
+            frontier.emplace(nextCost, edge.target);
+        }
+    }
+    return paths;
+}
+
+constexpr int Neighbor(int node, int dx, int dz)
+{
+    const int x = node % plotWidth + dx, z = node / plotWidth + dz;
+    return x >= 0 && x < plotWidth && z >= 0 && z < plotWidth ? z * plotWidth + x : -1;
+}
+
+bool RouteCitySites(CitySiteSurvey& survey, const std::vector<WorldPosition>& nodes,
+    const std::vector<std::vector<int>>& entrances, const TerrainSampler& sampleAt, const std::atomic_bool& cancel)
+{
+    if (entrances.size() < 2) return true;
+    constexpr std::array<std::pair<int, int>, 4> axes{{{1, 0}, {0, 1}, {1, 1}, {-1, 1}}};
+    constexpr int directions = static_cast<int>(axes.size());
+    RoadGraph roads(plotCount);
+    std::vector<BridgeEdge> bridges;
+    std::vector<std::array<CityConnectionKind, directions>> segments(plotCount);
+    for (auto& segment : segments) segment.fill(CityConnectionKind::Unavailable);
+    bool missingTerrain = false;
+    const auto passable = [](CityConnectionKind kind)
+    { return kind == CityConnectionKind::Road || kind == CityConnectionKind::Ramp; };
+    for (int node = 0; node < plotCount; ++node)
+    {
+        if (cancel.load()) return false;
+        for (int axis = 0; axis < directions; ++axis)
+        {
+            const auto [dx, dz] = axes[axis];
+            const int next = Neighbor(node, dx, dz);
+            if (next < 0) continue;
+            const auto kind = AssessConnection(nodes[node], nodes[next], sampleAt, false).kind;
+            segments[node][axis] = kind;
+            missingTerrain |= kind == CityConnectionKind::Unavailable;
+            if (!passable(kind)) continue;
+            const float length = kCityPlotMeters * (dx && dz ? std::sqrt(2.0f) : 1.0f);
+            const float cost = length * (kind == CityConnectionKind::Ramp ? rampCostMultiplier : 1.0f);
+            roads[node].push_back({next, cost, kind});
+            roads[next].push_back({node, cost, kind});
+        }
+    }
+    for (int bank = 0; bank < plotCount; ++bank)
+    {
+        if (cancel.load()) return false;
+        for (int axis = 0; axis < directions; ++axis)
+        {
+            const auto [dx, dz] = axes[axis];
+            const int start = Neighbor(bank, -dx, -dz);
+            if (start < 0 || !passable(segments[start][axis])
+                || segments[bank][axis] != CityConnectionKind::Blocked) continue;
+            const float step = kCityPlotMeters * (dx && dz ? std::sqrt(2.0f) : 1.0f);
+            for (int offset = 1; (offset - 1) * step <= maximumBridgeSpan; ++offset)
+            {
+                const int otherBank = Neighbor(bank, dx * offset, dz * offset);
+                if (otherBank < 0 || segments[otherBank][axis] == CityConnectionKind::Unavailable) break;
+                if (!passable(segments[otherBank][axis])) continue;
+                const int end = Neighbor(otherBank, dx, dz);
+                // Reserve a dry segment beyond each bank for the bridge approaches.
+                auto crossing = AssessConnection(nodes[start], nodes[end], sampleAt, true);
+                missingTerrain |= crossing.kind == CityConnectionKind::Unavailable;
+                if (crossing.kind == CityConnectionKind::Bridge)
+                {
+                    const float length = step * (offset + 2);
+                    const float cost = length + bridgeFixedCost + bridgeCostPerMeter * crossing.bridgeSpan;
+                    bridges.push_back({start, end, cost, std::move(crossing)});
+                }
+            }
+        }
+    }
+
+    std::vector<std::vector<RoadPath>> paths;
+    for (const auto& gates : entrances)
+    {
+        paths.push_back(FindGroundPaths(roads, gates, cancel));
+        if (cancel.load()) return false;
+    }
+    for (std::size_t from = 0; from < paths.size(); ++from)
+        for (std::size_t to = from + 1; to < paths.size(); ++to)
+        {
+            if (cancel.load()) return false;
+            int roadEnd = -1, bridgeStart = -1, bridgeEnd = -1;
+            float groundCost = unreachable, bridgeCost = unreachable;
+            const CityConnection* crossing = nullptr;
+            for (const int end : entrances[to])
+            {
+                if (paths[from][end].cost >= groundCost) continue;
+                groundCost = paths[from][end].cost;
+                roadEnd = end;
+            }
+            for (const auto& bridge : bridges)
+            {
+                const auto consider = [&](int start, int end)
+                {
+                    const float cost = paths[from][start].cost + bridge.cost + paths[to][end].cost;
+                    if (cost >= bridgeCost) return;
+                    bridgeCost = cost;
+                    crossing = &bridge.crossing;
+                    bridgeStart = start;
+                    bridgeEnd = end;
+                };
+                consider(bridge.from, bridge.to);
+                consider(bridge.to, bridge.from);
+            }
+            CityConnection result;
+            if (crossing && bridgeCost < groundCost)
+            {
+                result = *crossing;
+                if (nodes[bridgeStart].x != result.from.x || nodes[bridgeStart].z != result.from.z)
+                {
+                    std::swap(result.bridgeFrom, result.bridgeTo);
+                    std::swap(result.deckStartHeight, result.deckEndHeight);
+                }
+            }
+            else result.kind = missingTerrain ? CityConnectionKind::Unavailable : CityConnectionKind::Blocked;
+            result.fromSite = from;
+            result.toSite = to;
+            if (roadEnd >= 0) result.groundRouteCost = groundCost;
+            if (crossing) result.bridgeRouteCost = bridgeCost;
+
+            const auto addPoint = [&](WorldPosition point)
+            {
+                if (result.waypoints.empty() || result.waypoints.back().x != point.x
+                    || result.waypoints.back().z != point.z) result.waypoints.push_back(point);
+            };
+            const auto append = [&](int start, const std::vector<RoadPath>& path)
+            {
+                for (int node = start; node >= 0; node = path[node].previous)
+                {
+                    addPoint(nodes[node]);
+                    if (result.kind == CityConnectionKind::Road && path[node].kind == CityConnectionKind::Ramp)
+                        result.kind = CityConnectionKind::Ramp;
+                }
+            };
+            if (result.kind == CityConnectionKind::Bridge)
+            {
+                append(bridgeStart, paths[from]);
+                std::reverse(result.waypoints.begin(), result.waypoints.end());
+                addPoint(result.bridgeFrom);
+                addPoint(result.bridgeTo);
+                append(bridgeEnd, paths[to]);
+            }
+            else if (roadEnd >= 0)
+            {
+                result.kind = CityConnectionKind::Road;
+                append(roadEnd, paths[from]);
+                std::reverse(result.waypoints.begin(), result.waypoints.end());
+            }
+            if (!result.waypoints.empty())
+            {
+                result.from = result.waypoints.front();
+                result.to = result.waypoints.back();
+            }
+            survey.connections.push_back(std::move(result));
+        }
+    return true;
+}
+}
+
+CityConnection AssessCityConnection(WorldPosition from, WorldPosition to, const TerrainSampler& sampleAt)
+{
+    return AssessConnection(from, to, sampleAt, true);
 }
 
 CitySiteSurvey SurveyCitySites(WorldPosition center, const TerrainSampler& sampleAt, const std::atomic_bool& cancel)
@@ -237,9 +449,15 @@ CitySiteSurvey SurveyCitySites(WorldPosition center, const TerrainSampler& sampl
 
     CitySiteSurvey result;
     result.status = CitySurveyStatus::Ready;
+    std::vector<int> owners(plotCount, -1);
+    for (int site = 0; site < static_cast<int>(regions.size()); ++site)
+        for (const int plot : regions[site]) owners[plot] = site;
+    std::vector<std::vector<int>> entrances;
+    entrances.reserve(regions.size());
     for (const auto& region : regions)
     {
         CitySite site;
+        auto& gates = entrances.emplace_back();
         site.plots.reserve(region.size());
         int sumX = 0, sumZ = 0;
         for (const int cell : region)
@@ -247,6 +465,14 @@ CitySiteSurvey SurveyCitySites(WorldPosition center, const TerrainSampler& sampl
             sumX += cell % plotWidth;
             sumZ += cell / plotWidth;
             site.plots.push_back(plots[cell].position);
+            for (const auto& direction : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}})
+            {
+                const int neighbour = Neighbor(cell, direction.first, direction.second);
+                if (neighbour < 0 || owners[neighbour] == owners[cell]) continue;
+                gates.push_back(cell);
+                site.entrances.push_back(plots[cell].position);
+                break;
+            }
         }
         const double x = static_cast<double>(sumX) / region.size(), z = static_cast<double>(sumZ) / region.size();
         const auto distanceSquared = [&](int cell)
@@ -259,16 +485,10 @@ CitySiteSurvey SurveyCitySites(WorldPosition center, const TerrainSampler& sampl
         site.center = plots[*closest].position;
         result.sites.push_back(std::move(site));
     }
-    // Start inside each site so that the profile includes its approaches to a crossing.
-    for (std::size_t i = 0; i < result.sites.size(); ++i)
-        for (std::size_t j = i + 1; j < result.sites.size(); ++j)
-        {
-            if (cancel.load()) return {CitySurveyStatus::Canceled, {}, {}};
-            auto connection = AssessCityConnection(result.sites[i].center, result.sites[j].center, sampleAt);
-            connection.fromSite = i;
-            connection.toSite = j;
-            result.connections.push_back(connection);
-        }
+    std::vector<WorldPosition> nodes;
+    nodes.reserve(plots.size());
+    for (const auto& plot : plots) nodes.push_back(plot.position);
+    if (!RouteCitySites(result, nodes, entrances, sampleAt, cancel)) return {CitySurveyStatus::Canceled, {}, {}};
     return result;
 }
 }

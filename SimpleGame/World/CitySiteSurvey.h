@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <vector>
 #include "Environment.h"
 
@@ -16,6 +17,7 @@ struct CitySite
 {
     WorldPosition center;
     std::vector<WorldPosition> plots;
+    std::vector<WorldPosition> entrances;
 };
 
 enum class CityConnectionKind { Road, Ramp, Bridge, Blocked, Unavailable };
@@ -26,6 +28,8 @@ struct CityConnection
     CityConnectionKind kind = CityConnectionKind::Unavailable;
     WorldPosition bridgeFrom, bridgeTo;
     float bridgeSpan = 0, deckStartHeight = 0, deckEndHeight = 0;
+    std::vector<WorldPosition> waypoints;
+    std::optional<float> groundRouteCost, bridgeRouteCost;
 };
 
 enum class CitySurveyStatus { Ready, TerrainUnavailable, Canceled };

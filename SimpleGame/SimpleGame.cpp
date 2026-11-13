@@ -466,13 +466,18 @@ void ReportCitySites(const world::CitySiteSurvey& survey)
         const auto& site = survey.sites[i];
         const auto area = site.plots.size() * world::kCityPlotMeters * world::kCityPlotMeters;
         std::cout << "부지 " << i + 1 << " | 위치 " << site.center.x << ',' << site.center.z
-            << " | 건축 후보 면적 " << area << "m²\n";
+            << " | 건축 후보 면적 " << area << "m² | 경계 진입점 " << site.entrances.size() << "개\n";
     }
     for (const auto& connection : survey.connections)
     {
-        constexpr const char* names[] = {"도로", "경사로", "교량", "직선 연결 제한", "지형 자료 부족"};
+        constexpr const char* names[] = {"도로", "경사로", "교량", "연결 경로 없음", "지형 자료 부족"};
         std::cout << "부지 " << connection.fromSite + 1 << " → " << connection.toSite + 1
             << " | " << names[static_cast<int>(connection.kind)];
+        if (!connection.waypoints.empty())
+            std::cout << " | 진입점 " << connection.from.x << ',' << connection.from.z << " → "
+                << connection.to.x << ',' << connection.to.z << " | 경유점 " << connection.waypoints.size() << "개";
+        if (connection.groundRouteCost) std::cout << " | 지상 비용 " << *connection.groundRouteCost;
+        if (connection.bridgeRouteCost) std::cout << " | 교량 비용 " << *connection.bridgeRouteCost;
         if (connection.kind == world::CityConnectionKind::Bridge)
             std::cout << " | 경간 " << connection.bridgeSpan << "m | 교대 "
                 << connection.bridgeFrom.x << ',' << connection.bridgeFrom.z << " → "

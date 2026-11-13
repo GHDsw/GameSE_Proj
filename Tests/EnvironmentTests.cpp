@@ -166,12 +166,20 @@ void TestCitySites()
     const auto survey = SurveyCitySites({}, river, active);
     Check(survey.status == CitySurveyStatus::Ready && survey.sites.size() == 2
         && survey.connections.size() == 1, "a river splits contiguous city sites");
-    if (survey.connections.size() == 1)
+    if (survey.sites.size() == 2 && survey.connections.size() == 1)
     {
         const auto& bridge = survey.connections.front();
         Check(bridge.kind == CityConnectionKind::Bridge && bridge.bridgeSpan > 64
             && bridge.bridgeSpan <= 192 && bridge.deckStartHeight >= 3 && bridge.deckEndHeight >= 3,
             "bridge has dry approaches, a bounded span and clearance");
+        const auto isEntrance = [](const CitySite& site, WorldPosition point)
+        {
+            return std::any_of(site.entrances.begin(), site.entrances.end(),
+                [&](WorldPosition gate) { return gate.x == point.x && gate.z == point.z; });
+        };
+        Check(bridge.bridgeRouteCost && !bridge.groundRouteCost && bridge.waypoints.size() >= 4
+            && isEntrance(survey.sites[0], bridge.from) && isEntrance(survey.sites[1], bridge.to),
+            "chosen bridge route connects two boundary entrances and keeps its waypoints");
     }
     const auto cliff = [](WorldPosition position, EnvironmentSample& sample)
     {
@@ -181,7 +189,29 @@ void TestCitySites()
     const auto separated = SurveyCitySites({-1, -1}, cliff, active);
     Check(separated.sites.size() == 2 && separated.connections.size() == 1
         && separated.connections.front().kind == CityConnectionKind::Blocked,
-        "high terrain step divides sites and blocks the straight crossing");
+        "high terrain step divides sites and blocks crossing throughout the survey");
+    const auto ford = [&](WorldPosition position, EnvironmentSample& sample)
+    {
+        river(position, sample);
+        if (position.x >= -32 && position.x < 32 && position.z >= 128 && position.z < 224)
+        {
+            sample.height = 3;
+            sample.waterCoverage = 0;
+            sample.slope = 0.20f;
+        }
+        return true;
+    };
+    const auto detour = SurveyCitySites({}, ford, active);
+    Check(detour.sites.size() == 2 && detour.connections.size() == 1, "dry corridor preserves distinct buildable sites");
+    if (detour.connections.size() == 1)
+    {
+        const auto& route = detour.connections.front();
+        Check(route.kind == CityConnectionKind::Road && route.groundRouteCost && route.bridgeRouteCost
+            && *route.groundRouteCost < *route.bridgeRouteCost
+            && std::any_of(route.waypoints.begin(), route.waypoints.end(), [](WorldPosition point)
+                { return point.x >= -32 && point.x < 32 && point.z >= 128 && point.z < 224; }),
+            "a ground route through a dry corridor beats an available bridge");
+    }
     const auto grade = [](float slope)
     {
         return [slope](WorldPosition position, EnvironmentSample& sample)

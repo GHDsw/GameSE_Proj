@@ -12,6 +12,7 @@ namespace world
 void CityRouteOverlay::SetSurvey(const CitySiteSurvey& survey)
 {
     lines_.clear();
+    strips_.clear();
     using PlotKey = std::pair<std::int64_t, std::int64_t>;
     constexpr ActorColor boundary{0.30f, 0.95f, 0.46f, 1};
     constexpr int half = kCityPlotMeters / 2;
@@ -39,45 +40,83 @@ void CityRouteOverlay::SetSurvey(const CitySiteSurvey& survey)
         }
     }
     for (const auto& connection : survey.connections)
-        for (const auto& segment : connection.segments)
+    {
+        const auto& segments = connection.segments;
+        const auto normal = [](const CityRouteSegment& segment)
         {
+            const float x = LocalDifference(segment.to.x, segment.from.x);
+            const float z = LocalDifference(segment.to.z, segment.from.z);
+            const float length = std::hypot(x, z);
+            return GroundOffset{-z / length, x / length};
+        };
+        const auto joint = [](GroundOffset a, GroundOffset b)
+        {
+            const float x = a.x + b.x, z = a.z + b.z;
+            const float length = std::hypot(x, z);
+            return length > 0.001f ? GroundOffset{x / length, z / length} : a;
+        };
+        for (std::size_t i = 0; i < segments.size(); ++i)
+        {
+            const auto& segment = segments[i];
             const bool bridge = segment.kind == CityConnectionKind::Bridge;
             constexpr ActorColor road{0.23f, 0.86f, 1, 1}, ramp{1, 0.53f, 0.24f, 1}, deck{1, 0.86f, 0.28f, 1};
-            AddLine({segment.from, segment.to, bridge ? deck : segment.kind == CityConnectionKind::Ramp ? ramp : road,
-                bridge ? connection.deckStartHeight : segment.startLift,
-                bridge ? connection.deckEndHeight : segment.endLift, bridge ? 5.0f : 3.0f, bridge});
+            const auto color = bridge ? deck : segment.kind == CityConnectionKind::Ramp ? ramp : road;
+            const auto side = normal(segment);
+            const auto first = i ? joint(normal(segments[i - 1]), side) : side;
+            const auto last = i + 1 < segments.size() ? joint(side, normal(segments[i + 1])) : side;
+            const auto dx = segment.to.x - segment.from.x, dz = segment.to.z - segment.from.z;
+            const int steps = bridge ? 1 : static_cast<int>(std::ceil(std::hypot(dx, dz) / 4));
+            const auto crossSection = [&](int step, std::array<WorldPosition, 2>& edges)
+            {
+                const double t = static_cast<double>(step) / steps;
+                const auto offset = step == 0 ? first : step == steps ? last : side;
+                constexpr float halfWidth = kCityRoadWidth * 0.5f;
+                const auto x = std::llround(dx * t), z = std::llround(dz * t);
+                const auto acrossX = std::llround(offset.x * halfWidth), acrossZ = std::llround(offset.z * halfWidth);
+                return TryMove(segment.from, x + acrossX, z + acrossZ, edges[0])
+                    && TryMove(segment.from, x - acrossX, z - acrossZ, edges[1]);
+            };
+            const float start = bridge ? connection.deckStartHeight : segment.startLift;
+            const float end = bridge ? connection.deckEndHeight : segment.endLift;
+            std::array<WorldPosition, 2> a, b;
+            if (!crossSection(0, a)) continue;
+            for (int step = 1; step <= steps; ++step)
+            {
+                if (!crossSection(step, b)) break;
+                const auto height = [&](int point) { return start + (end - start) * point / steps; };
+                strips_.push_back({{a[0], b[0], b[1], a[1]}, {height(step - 1), height(step)}, color, bridge});
+                a = b;
+            }
         }
+    }
 }
 
 void CityRouteOverlay::AddLine(Line line)
 {
-    if (!line.fixedHeight)
+    const auto dx = line.to.x - line.from.x, dz = line.to.z - line.from.z;
+    line.cuts = {0, 1};
+    // Split at cell edges and at the diagonal between the two ground triangles.
+    for (const auto& [start, delta] : {std::pair{line.from.x, dx}, std::pair{line.from.z, dz},
+        std::pair{FloorMod(line.from.x, kTerraceCellMeters) - FloorMod(line.from.z, kTerraceCellMeters), dx - dz}})
     {
-        const auto dx = line.to.x - line.from.x, dz = line.to.z - line.from.z;
-        line.cuts = {0, 1};
-        // Split at cell edges and at the diagonal between the two ground triangles.
-        for (const auto& [start, delta] : {std::pair{line.from.x, dx}, std::pair{line.from.z, dz},
-            std::pair{FloorMod(line.from.x, kTerraceCellMeters) - FloorMod(line.from.z, kTerraceCellMeters), dx - dz}})
+        if (!delta) continue;
+        const auto low = delta > 0 ? start : start + delta;
+        const auto span = std::abs(delta);
+        for (auto distance = kTerraceCellMeters - FloorMod(low, kTerraceCellMeters);
+            distance < span; distance += kTerraceCellMeters)
         {
-            if (!delta) continue;
-            const auto low = delta > 0 ? start : start + delta;
-            const auto span = std::abs(delta);
-            for (auto distance = kTerraceCellMeters - FloorMod(low, kTerraceCellMeters);
-                distance < span; distance += kTerraceCellMeters)
-            {
-                const auto along = static_cast<double>(distance) / span;
-                line.cuts.push_back(delta > 0 ? along : 1 - along);
-            }
+            const auto along = static_cast<double>(distance) / span;
+            line.cuts.push_back(delta > 0 ? along : 1 - along);
         }
-        std::sort(line.cuts.begin(), line.cuts.end());
-        line.cuts.erase(std::unique(line.cuts.begin(), line.cuts.end()), line.cuts.end());
     }
+    std::sort(line.cuts.begin(), line.cuts.end());
+    line.cuts.erase(std::unique(line.cuts.begin(), line.cuts.end()), line.cuts.end());
     lines_.push_back(std::move(line));
 }
 
 void CityRouteOverlay::Render(Renderer& renderer, const FloatingOrigin&, const CameraView& camera) const
 {
-    if (!environment_.Visible() || lines_.empty()) return;
+    if (!environment_.Visible() || (lines_.empty() && strips_.empty())) return;
     const auto transform = environment_.SurfaceTransform(camera.position, camera);
     const float cameraHeight = environment_.CameraHeight();
     const auto vertex = [&](WorldPosition position, float elevation, ActorColor color)
@@ -107,26 +146,36 @@ void CityRouteOverlay::Render(Renderer& renderer, const FloatingOrigin&, const C
 
     const auto range = static_cast<std::int64_t>(
         (camera.width + camera.height) / camera.pixelsPerMeter + 1152);
+    for (const auto& strip : strips_)
+    {
+        if (!TerrainWindowContains(camera.position, range, strip.corners.front(), 0)
+            && !TerrainWindowContains(camera.position, range, strip.corners[1], 0)) continue;
+        std::array<Renderer::SurfaceVertex, 4> vertices;
+        bool loaded = true;
+        for (std::size_t i = 0; i < vertices.size(); ++i)
+        {
+            EnvironmentSample ground;
+            if (!environment_.TrySample(strip.corners[i], ground))
+            {
+                loaded = false;
+                break;
+            }
+            const float height = strip.heights[i == 1 || i == 2] + (strip.deck ? 0 : ground.height);
+            vertices[i] = vertex(strip.corners[i], height, strip.color);
+        }
+        if (!loaded) continue;
+        const ScreenPoint bounds[]{vertices[0].point, vertices[1].point, vertices[2].point, vertices[3].point};
+        if (IntersectsView(bounds, camera)) renderer.DrawSurfaceQuad(vertices);
+    }
     for (const auto& line : lines_)
     {
         if (!TerrainWindowContains(camera.position, range, line.from, 0)
             && !TerrainWindowContains(camera.position, range, line.to, 0)) continue;
-        if (line.fixedHeight)
-        {
-            EnvironmentSample ground;
-            if (environment_.TrySample(line.from, ground) && environment_.TrySample(line.to, ground))
-                draw(vertex(line.from, line.startHeight, line.color),
-                    vertex(line.to, line.endHeight, line.color), line.width);
-            continue;
-        }
-
         // Split at cell boundaries so an annotation follows each flat terrace independently.
         const auto dx = line.to.x - line.from.x, dz = line.to.z - line.from.z;
         const auto& cuts = line.cuts;
         const auto pointAt = [&](double t)
         { return WorldPosition{line.from.x + std::llround(dx * t), line.from.z + std::llround(dz * t)}; };
-        const auto liftAt = [&](double t)
-        { return line.startHeight + (line.endHeight - line.startHeight) * static_cast<float>(t); };
         for (std::size_t i = 1; i < cuts.size(); ++i)
         {
             const auto from = pointAt(cuts[i - 1]), to = pointAt(cuts[i]);
@@ -137,8 +186,7 @@ void CityRouteOverlay::Render(Renderer& renderer, const FloatingOrigin&, const C
                 b = a;
             }
             else if (!environment_.TrySample(from, a) || !environment_.TrySample(to, b)) continue;
-            draw(vertex(from, a.height + liftAt(cuts[i - 1]), line.color),
-                vertex(to, b.height + liftAt(cuts[i]), line.color), line.width);
+            draw(vertex(from, a.height, line.color), vertex(to, b.height, line.color), line.width);
         }
     }
 }

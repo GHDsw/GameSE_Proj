@@ -238,6 +238,46 @@ void TestCitySites()
     Check(AssessCityConnection({-128, 0}, {128, 0}, grade(0.02f)).kind == CityConnectionKind::Road
         && AssessCityConnection({-128, 0}, {128, 0}, grade(0.07f)).kind == CityConnectionKind::Ramp,
         "dry road and ramp use the sampled grade");
+    const auto wetShoulder = [](WorldPosition position, EnvironmentSample& sample)
+    {
+        sample.waterCoverage = position.z >= 4 ? 1.0f : 0.0f;
+        return true;
+    };
+    Check(AssessCityConnection({-128, 0}, {128, 0}, wetShoulder).kind == CityConnectionKind::Blocked,
+        "a dry centerline cannot hide water along the road edge");
+    const auto sideSlope = [](WorldPosition position, EnvironmentSample& sample)
+    {
+        sample.height = static_cast<float>(position.z) * 0.25f;
+        return true;
+    };
+    Check(AssessCityConnection({-128, 0}, {128, 0}, sideSlope).kind == CityConnectionKind::Blocked,
+        "excessive cross slope blocks a flat centerline");
+    const auto highWaterAtEdge = [](WorldPosition position, EnvironmentSample& sample)
+    {
+        const bool wet = std::abs(position.x) < 24;
+        sample.height = wet ? -2.0f : 3.0f;
+        sample.waterCoverage = wet ? 1.0f : 0.0f;
+        sample.waterHeight = position.z >= 4 ? 1.0f : 0.0f;
+        return true;
+    };
+    const auto fullDeck = AssessCityConnection({-128, 0}, {128, 0}, highWaterAtEdge);
+    Check(fullDeck.kind == CityConnectionKind::Bridge && fullDeck.deckStartHeight >= 4
+        && fullDeck.deckEndHeight >= 4, "bridge clearance uses the water level at the deck edge");
+    const auto bendTerrain = [](WorldPosition point, EnvironmentSample& sample)
+    {
+        const bool site = std::abs(point.x) >= 256 && std::abs(point.x) < 480 && std::abs(point.z) < 96;
+        const bool wet = std::abs(point.x) < 192 && std::abs(point.z) < 224;
+        sample.slope = site ? 0.0f : 0.20f;
+        sample.waterCoverage = wet ? 1.0f : 0.0f;
+        return true;
+    };
+    const auto bend = SurveyCitySites({}, bendTerrain, active);
+    Check(bend.connections.size() == 1 && bend.connections.front().kind == CityConnectionKind::Road
+        && std::any_of(bend.connections.front().segments.begin(), bend.connections.front().segments.end(),
+            [](const CityRouteSegment& segment)
+            {
+                return std::hypot(segment.to.x - segment.from.x, segment.to.z - segment.from.z) < 8;
+            }), "a wide obstacle is bypassed with sampled curves");
     const auto shallowRiver = [&](WorldPosition position, EnvironmentSample& sample)
     {
         river(position, sample);

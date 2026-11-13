@@ -19,7 +19,10 @@ constexpr float maximumPlotRelief = 4;
 constexpr float maximumRoadGrade = 0.04f, maximumRampGrade = 0.10f;
 constexpr float maximumBridgeSpan = 192, bridgeClearance = 3, approachLength = 32;
 constexpr float rampCostMultiplier = 1.35f, bridgeFixedCost = 96, bridgeCostPerMeter = 2;
-constexpr int profileStep = 8;
+constexpr int profileStep = 4;
+constexpr float maximumCrossGrade = 0.12f;
+constexpr std::size_t sectionSamples = 5;
+constexpr float sectionSpacing = kCityRoadWidth / (sectionSamples - 1);
 
 bool ValidSample(const EnvironmentSample& sample)
 {
@@ -37,26 +40,41 @@ double Difference(std::int64_t a, std::int64_t b)
 struct ProfilePoint
 {
     WorldPosition position;
-    EnvironmentSample sample;
+    std::array<EnvironmentSample, sectionSamples> section;
     float distance = 0;
+    const EnvironmentSample& Center() const { return section[sectionSamples / 2]; }
+    bool Wet() const
+    {
+        return std::any_of(section.begin(), section.end(), [](const auto& sample) { return sample.waterCoverage > 0; });
+    }
+    bool CrossSloped() const
+    {
+        for (std::size_t i = 1; i < section.size(); ++i)
+            if (std::abs(section[i].height - section[i - 1].height) > maximumCrossGrade * sectionSpacing)
+                return true;
+        return false;
+    }
 };
 
 bool DryApproach(const std::vector<ProfilePoint>& profile, int bank, int direction, float deckLift)
 {
-    const auto height = [&](int index)
+    const auto lift = [&](int index)
     {
         const float distance = std::abs(profile[index].distance - profile[bank].distance);
-        return profile[index].sample.height + deckLift * (std::max)(0.0f, 1 - distance / approachLength);
+        return deckLift * (std::max)(0.0f, 1 - distance / approachLength);
     };
     for (int index = bank; index >= 0 && index < static_cast<int>(profile.size()); index += direction)
     {
         const auto& point = profile[index];
-        if (point.sample.waterCoverage > 0) return false;
+        if (point.Wet() || point.CrossSloped()) return false;
         if (index != bank)
         {
             const auto& previous = profile[index - direction];
-            if (std::abs(height(index) - height(index - direction))
-                > maximumRampGrade * std::abs(point.distance - previous.distance)) return false;
+            for (std::size_t i = 0; i < sectionSamples; ++i)
+            {
+                const float rise = point.section[i].height - previous.section[i].height + lift(index) - lift(index - direction);
+                if (std::abs(rise) > maximumRampGrade * std::abs(point.distance - previous.distance)) return false;
+            }
         }
         if (std::abs(point.distance - profile[bank].distance) >= approachLength) return true;
     }
@@ -82,9 +100,15 @@ CityConnection AssessConnection(WorldPosition from, WorldPosition to, const Terr
     {
         const double t = static_cast<double>(i) / steps;
         ProfilePoint point;
-        if (!TryMove(from, std::llround(dx * t), std::llround(dz * t), point.position)
-            || !sampleAt(point.position, point.sample) || !ValidSample(point.sample)) return result;
-        if (point.sample.waterCoverage > 0)
+        if (!TryMove(from, std::llround(dx * t), std::llround(dz * t), point.position)) return result;
+        for (std::size_t lane = 0; lane < sectionSamples; ++lane)
+        {
+            const double offset = static_cast<double>(lane) * sectionSpacing - kCityRoadWidth * 0.5;
+            WorldPosition position;
+            if (!TryMove(point.position, std::llround(-dz / length * offset), std::llround(dx / length * offset), position)
+                || !sampleAt(position, point.section[lane]) || !ValidSample(point.section[lane])) return result;
+        }
+        if (point.Wet() || point.CrossSloped())
         {
             firstObstacle = (std::min)(firstObstacle, i);
             lastObstacle = i;
@@ -96,7 +120,9 @@ CityConnection AssessConnection(WorldPosition from, WorldPosition to, const Terr
                 Difference(point.position.x, previous.position.x), Difference(point.position.z, previous.position.z)));
             if (segmentLength <= 0) return result;
             point.distance = previous.distance + segmentLength;
-            const float grade = std::abs(point.sample.height - previous.sample.height) / segmentLength;
+            float grade = 0;
+            for (std::size_t lane = 0; lane < sectionSamples; ++lane)
+                grade = (std::max)(grade, std::abs(point.section[lane].height - previous.section[lane].height) / segmentLength);
             needsRamp |= grade > maximumRoadGrade;
             if (grade > maximumRampGrade)
             {
@@ -118,35 +144,38 @@ CityConnection AssessConnection(WorldPosition from, WorldPosition to, const Terr
     {
         const auto& start = profile[left];
         if (profile[lastObstacle].distance - start.distance > maximumBridgeSpan) break;
-        if (start.sample.waterCoverage > 0) continue;
+        if (start.Wet() || start.CrossSloped()) continue;
         for (int right = (std::max)(lastObstacle, left + 1); right <= steps; ++right)
         {
             const auto& end = profile[right];
             const float span = end.distance - start.distance;
             if (span > maximumBridgeSpan || (result.bridgeSpan > 0 && span >= result.bridgeSpan)) break;
-            if (end.sample.waterCoverage > 0) continue;
-            const float rise = end.sample.height - start.sample.height;
+            if (end.Wet() || end.CrossSloped()) continue;
+            const float rise = end.Center().height - start.Center().height;
             if (std::abs(rise) > maximumRampGrade * span) continue;
 
             float lift = 0;
             bool crossesGap = false;
-            for (int i = left + 1; i < right; ++i)
+            for (int i = left; i <= right; ++i)
             {
                 const auto& point = profile[i];
-                const float deck = start.sample.height + rise * (point.distance - start.distance) / span;
-                const bool wet = point.sample.waterCoverage > 0;
-                const float minimum = wet ? (std::max)(point.sample.height, point.sample.waterHeight + bridgeClearance)
-                    : point.sample.height;
-                lift = (std::max)(lift, minimum - deck);
-                crossesGap |= wet || deck - point.sample.height >= bridgeClearance;
+                const float deck = start.Center().height + rise * (point.distance - start.distance) / span;
+                for (const auto& sample : point.section)
+                {
+                    const bool wet = sample.waterCoverage > 0;
+                    const float minimum = wet ? (std::max)(sample.height, sample.waterHeight + bridgeClearance)
+                        : sample.height;
+                    lift = (std::max)(lift, minimum - deck);
+                    crossesGap |= wet || deck - sample.height >= bridgeClearance;
+                }
             }
             if (!crossesGap || !DryApproach(profile, left, -1, lift) || !DryApproach(profile, right, 1, lift)) continue;
             result.kind = CityConnectionKind::Bridge;
             result.bridgeFrom = start.position;
             result.bridgeTo = end.position;
             result.bridgeSpan = span;
-            result.deckStartHeight = start.sample.height + lift;
-            result.deckEndHeight = end.sample.height + lift;
+            result.deckStartHeight = start.Center().height + lift;
+            result.deckEndHeight = end.Center().height + lift;
             result.segments.clear();
             const auto approach = [&](int first, int last, int bank)
             {
@@ -159,10 +188,13 @@ CityConnection AssessConnection(WorldPosition from, WorldPosition to, const Terr
                 {
                     const auto& a = profile[i];
                     const auto& b = profile[i + 1];
-                    const float rise = b.sample.height + liftAt(i + 1) - a.sample.height - liftAt(i);
-                    const auto kind = std::abs(rise) > maximumRoadGrade * (b.distance - a.distance)
+                    float rise = 0;
+                    for (std::size_t lane = 0; lane < sectionSamples; ++lane)
+                        rise = (std::max)(rise, std::abs(b.section[lane].height - a.section[lane].height
+                            + liftAt(i + 1) - liftAt(i)));
+                    const auto kind = rise > maximumRoadGrade * (b.distance - a.distance)
                         ? CityConnectionKind::Ramp : CityConnectionKind::Road;
-                    result.segments.push_back({a.position, b.position, kind, liftAt(i), liftAt(i + 1)});
+                    result.segments.push_back({a.position, b.position, kind, liftAt(i), liftAt(i + 1), true});
                 }
             };
             approach(0, left, left);
@@ -225,6 +257,70 @@ constexpr int Neighbor(int node, int dx, int dz)
 {
     const int x = node % plotWidth + dx, z = node / plotWidth + dz;
     return x >= 0 && x < plotWidth && z >= 0 && z < plotWidth ? z * plotWidth + x : -1;
+}
+
+void RoundRoadCorners(std::vector<CityRouteSegment>& segments, const TerrainSampler& sampleAt)
+{
+    if (segments.size() < 2) return;
+    std::vector<CityRouteSegment> rounded;
+    rounded.reserve(segments.size());
+    auto incoming = segments.front();
+    for (std::size_t i = 1; i < segments.size(); ++i)
+    {
+        auto outgoing = segments[i];
+        const auto corner = incoming.to;
+        const double ax = Difference(incoming.from.x, corner.x), az = Difference(incoming.from.z, corner.z);
+        const double bx = Difference(outgoing.to.x, corner.x), bz = Difference(outgoing.to.z, corner.z);
+        const auto a = std::hypot(ax, az), b = std::hypot(bx, bz);
+        constexpr double turnTrim = 12;
+        // Retain the checked straight geometry of bridge decks and approaches.
+        if (incoming.kind != CityConnectionKind::Bridge && outgoing.kind != CityConnectionKind::Bridge
+            && !incoming.bridgeApproach && !outgoing.bridgeApproach
+            && a >= 2 * turnTrim && b >= 2 * turnTrim && std::abs(ax * bz - az * bx) > 1)
+        {
+            std::vector<CityRouteSegment> curve;
+            WorldPosition start, previous;
+            bool valid = true;
+            constexpr int curveSteps = 6;
+            for (int step = 0; step <= curveSteps; ++step)
+            {
+                const double t = static_cast<double>(step) / curveSteps;
+                const double u = 1 - t;
+                WorldPosition point;
+                if (!TryMove(corner, std::llround(turnTrim * (ax / a * u * u + bx / b * t * t)),
+                    std::llround(turnTrim * (az / a * u * u + bz / b * t * t)), point))
+                {
+                    valid = false;
+                    break;
+                }
+                if (step == 0) start = point;
+                else if (point.x != previous.x || point.z != previous.z)
+                {
+                    const auto kind = AssessConnection(previous, point, sampleAt, false).kind;
+                    if (kind != CityConnectionKind::Road && kind != CityConnectionKind::Ramp)
+                    {
+                        valid = false;
+                        break;
+                    }
+                    curve.push_back({previous, point, kind});
+                }
+                previous = point;
+            }
+            if (valid && !curve.empty())
+            {
+                incoming.to = start;
+                outgoing.from = previous;
+                rounded.push_back(incoming);
+                rounded.insert(rounded.end(), curve.begin(), curve.end());
+                incoming = outgoing;
+                continue;
+            }
+        }
+        rounded.push_back(incoming);
+        incoming = outgoing;
+    }
+    rounded.push_back(incoming);
+    segments = std::move(rounded);
 }
 
 bool RouteCitySites(CitySiteSurvey& survey, const std::vector<WorldPosition>& nodes,
@@ -376,6 +472,10 @@ bool RouteCitySites(CitySiteSurvey& survey, const std::vector<WorldPosition>& no
             }
             if (!result.segments.empty())
             {
+                RoundRoadCorners(result.segments, sampleAt);
+                if (result.kind == CityConnectionKind::Road && std::any_of(result.segments.begin(), result.segments.end(),
+                    [](const auto& segment) { return segment.kind == CityConnectionKind::Ramp; }))
+                    result.kind = CityConnectionKind::Ramp;
                 result.waypoints.push_back(result.segments.front().from);
                 for (const auto& segment : result.segments) result.waypoints.push_back(segment.to);
                 result.from = result.waypoints.front();

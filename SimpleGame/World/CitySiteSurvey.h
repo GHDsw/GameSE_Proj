@@ -10,6 +10,7 @@ namespace world
 {
 constexpr int kCityPlotMeters = 32;
 constexpr int kCitySurveyWidth = 64;
+constexpr float kCityRoadWidth = 8;
 
 using TerrainSampler = std::function<bool(WorldPosition, EnvironmentSample&)>;
 
@@ -27,6 +28,7 @@ struct CityRouteSegment
     CityConnectionKind kind;
     // Only the bridge deck has fixed elevations. Its approaches follow the ground plus lift.
     float startLift = 0, endLift = 0;
+    bool bridgeApproach = false;
 };
 struct CityConnection
 {

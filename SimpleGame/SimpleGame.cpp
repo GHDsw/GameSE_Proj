@@ -20,9 +20,11 @@ Licensed under the What The Hell License.
 #include "World/PlayerMovement.h"
 #include "World/EnvironmentActor.h"
 #include "World/EnvironmentInspection.h"
+#include "World/CitySiteSurvey.h"
 #include "World/TerrainPresentation.h"
 #include <cstring>
 #include <fstream>
+#include <variant>
 
 namespace
 {
@@ -410,13 +412,18 @@ public:
 private:
     const world::EnvironmentActor* environment_;
 };
-std::future<world::EnvironmentSurvey> gInspectionJob;
+enum class InspectionRequest { Profile, Environment, CitySites };
+using InspectionResult = std::variant<world::EnvironmentSurvey, world::CitySiteSurvey>;
+std::future<InspectionResult> gInspectionJob;
 std::shared_ptr<std::atomic_bool> gInspectionCancel;
 world::EnvironmentSurvey gSurvey;
+world::CitySiteSurvey gCitySurvey;
 world::WorldPosition gInspectionCenter;
 std::uint64_t gInspectionId = 0, gPendingInspectionId = 0, gInspectionSeed = 0;
 std::size_t gNextStop = 0;
-bool gInspectionQueued = false, gProfileOnly = false, gJumpAfterSurvey = false;
+std::size_t gNextCitySite = 0;
+InspectionRequest gInspectionType = InspectionRequest::Profile;
+bool gInspectionQueued = false;
 
 void MoveTo(world::WorldPosition position)
 {
@@ -435,13 +442,43 @@ void VisitNextStop()
     std::cout << names[static_cast<int>(stop.kind)] << " | 위치 " << stop.position.x << ',' << stop.position.z
         << " | 높이 " << stop.sample.height << "m | 경사 " << stop.sample.slope << '\n';
 }
-void RequestInspection(bool profileOnly)
+void RequestInspection(InspectionRequest type)
 {
     ++gInspectionId;
     if (gInspectionCancel) gInspectionCancel->store(true);
     gInspectionCenter = gCamera.position; gInspectionSeed = gEnvironment->Seed();
-    gProfileOnly = profileOnly; gInspectionQueued = true; gJumpAfterSurvey = !profileOnly;
-    if (!profileOnly) { gSurvey = {}; gNextStop = 0; }
+    gInspectionType = type; gInspectionQueued = true;
+    if (type == InspectionRequest::Environment) { gSurvey = {}; gNextStop = 0; }
+    if (type == InspectionRequest::CitySites) { gCitySurvey = {}; gNextCitySite = 0; }
+}
+void ReportCitySites(const world::CitySiteSurvey& survey)
+{
+    if (survey.status == world::CitySurveyStatus::Canceled) return;
+    if (survey.status == world::CitySurveyStatus::TerrainUnavailable)
+    {
+        std::cout << "도시 부지 조사에 필요한 지형이 준비되지 않았습니다. 주변 지형이 준비된 뒤 F7을 다시 누르세요.\n";
+        return;
+    }
+    std::cout << "도시 부지 조사 | 후보 " << survey.sites.size() << "개 | 연결 후보 "
+        << survey.connections.size() << "개\n";
+    for (std::size_t i = 0; i < survey.sites.size(); ++i)
+    {
+        const auto& site = survey.sites[i];
+        const auto area = site.plots.size() * world::kCityPlotMeters * world::kCityPlotMeters;
+        std::cout << "부지 " << i + 1 << " | 위치 " << site.center.x << ',' << site.center.z
+            << " | 건축 후보 면적 " << area << "m²\n";
+    }
+    for (const auto& connection : survey.connections)
+    {
+        constexpr const char* names[] = {"도로", "경사로", "교량", "직선 연결 제한", "지형 자료 부족"};
+        std::cout << "부지 " << connection.fromSite + 1 << " → " << connection.toSite + 1
+            << " | " << names[static_cast<int>(connection.kind)];
+        if (connection.kind == world::CityConnectionKind::Bridge)
+            std::cout << " | 경간 " << connection.bridgeSpan << "m | 교대 "
+                << connection.bridgeFrom.x << ',' << connection.bridgeFrom.z << " → "
+                << connection.bridgeTo.x << ',' << connection.bridgeTo.z;
+        std::cout << '\n';
+    }
 }
 void PollInspection()
 {
@@ -449,8 +486,16 @@ void PollInspection()
     {
         try
         {
-            auto result = gInspectionJob.get();
-            if (!result.canceled && gPendingInspectionId == gInspectionId && result.seed == gEnvironment->Seed())
+            auto inspection = gInspectionJob.get();
+            if (gPendingInspectionId != gInspectionId) return;
+            if (auto* citySites = std::get_if<world::CitySiteSurvey>(&inspection))
+            {
+                ReportCitySites(*citySites);
+                gCitySurvey = std::move(*citySites);
+                return;
+            }
+            auto& result = std::get<world::EnvironmentSurvey>(inspection);
+            if (!result.canceled && result.seed == gEnvironment->Seed())
             {
                 if (result.profileValid)
                 {
@@ -469,8 +514,7 @@ void PollInspection()
                     std::cout << "환경 조사 | 표본 " << result.samples << " | 발견 유형 " << result.stops.size()
                         << "/4 (없는 유형은 강제로 만들지 않음)\n";
                     gSurvey = std::move(result);
-                    if (gJumpAfterSurvey) VisitNextStop();
-                    gJumpAfterSurvey = false;
+                    VisitNextStop();
                 }
             }
         }
@@ -481,9 +525,14 @@ void PollInspection()
         gPendingInspectionId = gInspectionId; gInspectionQueued = false;
         gInspectionCancel = std::make_shared<std::atomic_bool>(false);
         const auto seed = gInspectionSeed; const auto center = gInspectionCenter;
-        const auto cancel = gInspectionCancel; const bool profileOnly = gProfileOnly;
-        gInspectionJob = std::async(std::launch::async, [seed, center, profileOnly, cancel, sample = gEnvironment->CaptureSampler()]
-        { return world::SurveyEnvironmentSamples(seed, center, profileOnly, cancel, sample); });
+        const auto cancel = gInspectionCancel; const auto type = gInspectionType;
+        const bool terraced = type != InspectionRequest::CitySites && gTerraced;
+        gInspectionJob = std::async(std::launch::async,
+            [seed, center, type, cancel, sample = gEnvironment->CaptureSampler(terraced)]() -> InspectionResult
+            {
+                if (type == InspectionRequest::CitySites) return world::SurveyCitySites(center, sample, *cancel);
+                return world::SurveyEnvironmentSamples(seed, center, type == InspectionRequest::Profile, cancel, sample);
+            });
     }
 }
 
@@ -596,9 +645,10 @@ void KeyInput(unsigned char key, int, int)
         index = (index + 1) % 3;
         gEnvironment->SetSeed(seeds[index]);
         ++gInspectionId; gInspectionQueued = false; gSurvey = {}; gNextStop = 0;
+        gCitySurvey = {}; gNextCitySite = 0;
         if (gInspectionCancel) gInspectionCancel->store(true);
     }
-    if (key == 'p' || key == 'P') RequestInspection(true);
+    if (key == 'p' || key == 'P') RequestInspection(InspectionRequest::Profile);
     if (key == 'v' || key == 'V') { gTerraced = !gTerraced; gEnvironment->SetTerraced(gTerraced); }
     if (key == 't' || key == 'T') { gMonochrome = !gMonochrome; gEnvironment->SetMonochrome(gMonochrome); }
 }
@@ -606,8 +656,17 @@ void SpecialInput(int key, int, int)
 {
     if (key == GLUT_KEY_F6)
     {
-        if ((glutGetModifiers() & GLUT_ACTIVE_SHIFT) || gSurvey.stops.empty()) RequestInspection(false);
+        if ((glutGetModifiers() & GLUT_ACTIVE_SHIFT) || gSurvey.stops.empty()) RequestInspection(InspectionRequest::Environment);
         else VisitNextStop();
+        return;
+    }
+    if (key == GLUT_KEY_F7) { RequestInspection(InspectionRequest::CitySites); return; }
+    if (key == GLUT_KEY_F8)
+    {
+        if (gCitySurvey.sites.empty()) return;
+        const auto index = gNextCitySite++ % gCitySurvey.sites.size();
+        MoveTo(gCitySurvey.sites[index].center);
+        std::cout << "도시 부지 " << index + 1 << " 방문\n";
         return;
     }
     if (key != GLUT_KEY_PAGE_UP && key != GLUT_KEY_PAGE_DOWN) return;

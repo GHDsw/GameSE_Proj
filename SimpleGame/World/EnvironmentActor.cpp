@@ -242,11 +242,11 @@ bool EnvironmentActor::TrySample(WorldPosition point, EnvironmentSample& sample)
     return (active_ && ReadChunkSample(active_->chunks, point, terraced_, sample))
         || (previous_ && ReadChunkSample(previous_->chunks, point, terraced_, sample));
 }
-EnvironmentActor::Sampler EnvironmentActor::CaptureSampler() const
+EnvironmentActor::Sampler EnvironmentActor::CaptureSampler(bool terraced) const
 {
     ChunkMap chunks = previous_ ? previous_->chunks : ChunkMap{};
     if (active_) for (const auto& entry : active_->chunks) chunks[entry.first] = entry.second;
-    return [chunks = std::move(chunks), terraced = terraced_](WorldPosition point, EnvironmentSample& sample)
+    return [chunks = std::move(chunks), terraced](WorldPosition point, EnvironmentSample& sample)
     { return ReadChunkSample(chunks, point, terraced, sample); };
 }
 WorldPosition EnvironmentActor::StartPosition(std::uint64_t seed)

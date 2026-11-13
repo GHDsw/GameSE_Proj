@@ -164,6 +164,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="World\EnvironmentInspection.h" />
+    <ClInclude Include="World\CitySiteSurvey.h" />
     <ClInclude Include="World\Hydrology.h" />
     <ClInclude Include="World\LakeTopology.h" />
     <ClInclude Include="World\WaterBalance.h" />
@@ -198,6 +199,7 @@
     <ClCompile Include="World\Continent.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\ContinentHydrology.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\EnvironmentActor.cpp" />
+    <ClCompile Include="World\CitySiteSurvey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Renderer.cpp" />
     <ClCompile Include="RendererQuad.cpp" />
     <ClCompile Include="SimpleGame.cpp" />

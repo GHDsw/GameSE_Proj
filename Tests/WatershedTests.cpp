@@ -1,6 +1,7 @@
 #include "../SimpleGame/World/Continent.h"
 #include "../SimpleGame/World/WatershedPreparation.h"
 #include "../SimpleGame/World/WatershedSurface.h"
+#include "../SimpleGame/World/CitySiteSurvey.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -72,6 +73,40 @@ int main(int argc, char** argv)
     }
     const auto surface = WatershedSurface::Build(std::make_shared<const PreparedWatershed>(recovered));
     check(surface && !surface->Reaches().empty(), "prepared continental data yields river geometry");
+    if (surface && !surface->Reaches().empty())
+    {
+        const auto& reach = surface->Reaches()[surface->Reaches().size() / 2];
+        WorldPosition center;
+        const std::atomic_bool running{false};
+        const auto sampler = [&](WorldPosition point, EnvironmentSample& sample)
+        {
+            WatershedSurfaceSample ground, west, east, north, south;
+            if (!surface->TrySample(point, WaterSeason::High, ground)
+                || !surface->TrySample({point.x - 4, point.z}, WaterSeason::High, west)
+                || !surface->TrySample({point.x + 4, point.z}, WaterSeason::High, east)
+                || !surface->TrySample({point.x, point.z - 4}, WaterSeason::High, north)
+                || !surface->TrySample({point.x, point.z + 4}, WaterSeason::High, south)) return false;
+            sample.height = ground.ground;
+            sample.waterHeight = ground.waterHeight;
+            sample.waterCoverage = ground.wetMargin >= 0 ? 1.0f : 0.0f;
+            sample.slope = std::hypot(east.ground - west.ground, south.ground - north.ground) / 8;
+            return true;
+        };
+        if (TryMove(surface->AnalysisOrigin(), std::llround((reach.x0 + reach.x1) / 2),
+            std::llround((reach.z0 + reach.z1) / 2), center))
+        {
+            const auto survey = SurveyCitySites(center, sampler, running);
+            check(survey.status == CitySurveyStatus::Ready && !survey.sites.empty(),
+                "real watershed provides a buildable city site");
+            for (const auto& site : survey.sites)
+            {
+                EnvironmentSample sample;
+                check(sampler(site.center, sample) && sample.waterCoverage == 0, "watershed city centers stay dry");
+            }
+            std::cout << "Watershed city survey: " << survey.sites.size() << " sites, "
+                << survey.connections.size() << " connections\n";
+        }
+    }
     {
         auto paired = std::make_shared<PreparedWatershed>(recovered);
         for (auto& cell : paired->cells)

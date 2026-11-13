@@ -24,6 +24,7 @@ try {
         else { $v3Flags += '/O2' }
         $v3Sources = @("Tests/$v3Test.cpp")
         if ($v3Test -in @('EnvironmentTests','TerrainPresentationTests','TerrainCacheTests')) { $v3Sources += 'SimpleGame/World/Environment.cpp' }
+        if ($v3Test -in @('EnvironmentTests','WatershedTests')) { $v3Sources += 'SimpleGame/World/CitySiteSurvey.cpp' }
         if ($v3Test -eq 'HydrologyTests') { $v3Sources += @('SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }
         if ($v3Test -eq 'ContinentTests') { $v3Sources += @('SimpleGame/World/Continent.cpp','SimpleGame/World/ContinentHydrology.cpp','SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }
         if ($v3Test -in @('WaterBalanceTests','WatershedTests')) { $v3Sources += @('SimpleGame/World/WaterBalance.cpp','SimpleGame/World/Continent.cpp','SimpleGame/World/ContinentHydrology.cpp','SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }

@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include "../SimpleGame/World/Environment.h"
 #include "../SimpleGame/World/EnvironmentInspection.h"
+#include "../SimpleGame/World/CitySiteSurvey.h"
 
 namespace
 {
@@ -150,9 +151,79 @@ void TestDirectionAndBoundaries()
     Check(ratio > 0.4 && ratio < 2.5, "broad multi-seed sample has no former fixed eight-to-one stretch");
 }
 }
+void TestCitySites()
+{
+    using namespace world;
+    const std::atomic_bool active{false}, canceled{true};
+    const auto river = [](WorldPosition position, EnvironmentSample& sample)
+    {
+        const bool wet = position.x >= -32 && position.x < 32;
+        sample.height = wet ? -2.0f : 3.0f;
+        sample.waterHeight = 0;
+        sample.waterCoverage = wet ? 1.0f : 0.0f;
+        return true;
+    };
+    const auto survey = SurveyCitySites({}, river, active);
+    Check(survey.status == CitySurveyStatus::Ready && survey.sites.size() == 2
+        && survey.connections.size() == 1, "a river splits contiguous city sites");
+    if (survey.connections.size() == 1)
+    {
+        const auto& bridge = survey.connections.front();
+        Check(bridge.kind == CityConnectionKind::Bridge && bridge.bridgeSpan > 64
+            && bridge.bridgeSpan <= 192 && bridge.deckStartHeight >= 3 && bridge.deckEndHeight >= 3,
+            "bridge has dry approaches, a bounded span and clearance");
+    }
+    const auto cliff = [](WorldPosition position, EnvironmentSample& sample)
+    {
+        sample.height = position.x < 0 ? 0.0f : 40.0f;
+        return true;
+    };
+    const auto separated = SurveyCitySites({-1, -1}, cliff, active);
+    Check(separated.sites.size() == 2 && separated.connections.size() == 1
+        && separated.connections.front().kind == CityConnectionKind::Blocked,
+        "high terrain step divides sites and blocks the straight crossing");
+    const auto grade = [](float slope)
+    {
+        return [slope](WorldPosition position, EnvironmentSample& sample)
+        {
+            sample.height = slope * static_cast<float>(position.x);
+            return true;
+        };
+    };
+    Check(AssessCityConnection({-128, 0}, {128, 0}, grade(0.02f)).kind == CityConnectionKind::Road
+        && AssessCityConnection({-128, 0}, {128, 0}, grade(0.07f)).kind == CityConnectionKind::Ramp,
+        "dry road and ramp use the sampled grade");
+    const auto shallowRiver = [&](WorldPosition position, EnvironmentSample& sample)
+    {
+        river(position, sample);
+        if (sample.waterCoverage == 0) sample.height = 1;
+        return true;
+    };
+    const auto raised = AssessCityConnection({-128, 0}, {128, 0}, shallowRiver);
+    Check(raised.kind == CityConnectionKind::Bridge && raised.deckStartHeight >= 3,
+        "a feasible approach can lift the deck above a low bank");
+    const auto ravine = [](WorldPosition position, EnvironmentSample& sample)
+    {
+        sample.height = std::abs(position.x) <= 24 ? -12.0f : 0.0f;
+        return true;
+    };
+    Check(AssessCityConnection({-128, 0}, {128, 0}, ravine).kind == CityConnectionKind::Bridge,
+        "a dry ravine can also require a bridge");
+    const auto narrow = [](WorldPosition position, EnvironmentSample& sample)
+    {
+        sample.waterCoverage = position.z >= 0 && position.z < 32 ? 0.0f : 1.0f;
+        return true;
+    };
+    Check(SurveyCitySites({}, narrow, active).sites.empty(), "a one-plot-wide strip is not a city site");
+    const auto missing = [](WorldPosition, EnvironmentSample&) { return false; };
+    Check(SurveyCitySites({}, missing, active).status == CitySurveyStatus::TerrainUnavailable
+        && SurveyCitySites({}, river, canceled).status == CitySurveyStatus::Canceled,
+        "missing terrain and cancellation do not publish partial sites");
+}
+
 int main()
 {
-    TestInspection(); TestDeterminismAndEnvironment(); TestControlsAndProfiles(); TestDirectionAndBoundaries();
+    TestInspection(); TestDeterminismAndEnvironment(); TestControlsAndProfiles(); TestDirectionAndBoundaries(); TestCitySites();
     if (failures == 0) std::cout << "Environment tests passed.\n";
     return failures != 0;
 }

@@ -1,0 +1,41 @@
+#pragma once
+
+#include <atomic>
+#include <functional>
+#include <vector>
+#include "Environment.h"
+
+namespace world
+{
+constexpr int kCityPlotMeters = 32;
+constexpr int kCitySurveyWidth = 64;
+
+using TerrainSampler = std::function<bool(WorldPosition, EnvironmentSample&)>;
+
+struct CitySite
+{
+    WorldPosition center;
+    std::vector<WorldPosition> plots;
+};
+
+enum class CityConnectionKind { Road, Ramp, Bridge, Blocked, Unavailable };
+struct CityConnection
+{
+    std::size_t fromSite = 0, toSite = 0;
+    WorldPosition from, to;
+    CityConnectionKind kind = CityConnectionKind::Unavailable;
+    WorldPosition bridgeFrom, bridgeTo;
+    float bridgeSpan = 0, deckStartHeight = 0, deckEndHeight = 0;
+};
+
+enum class CitySurveyStatus { Ready, TerrainUnavailable, Canceled };
+struct CitySiteSurvey
+{
+    CitySurveyStatus status = CitySurveyStatus::TerrainUnavailable;
+    std::vector<CitySite> sites;
+    std::vector<CityConnection> connections;
+};
+
+CityConnection AssessCityConnection(WorldPosition from, WorldPosition to, const TerrainSampler& sampleAt);
+CitySiteSurvey SurveyCitySites(WorldPosition center, const TerrainSampler& sampleAt, const std::atomic_bool& cancel);
+}

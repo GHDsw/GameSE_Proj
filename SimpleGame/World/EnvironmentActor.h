@@ -41,7 +41,7 @@ public:
     std::size_t WaterTriangles() const { return frameWaterTriangles_; }
     bool TrySample(WorldPosition point, EnvironmentSample& sample) const;
     using Sampler = std::function<bool(WorldPosition, EnvironmentSample&)>;
-    Sampler CaptureSampler() const;
+    Sampler CaptureSampler(bool terraced) const;
     static WorldPosition StartPosition(std::uint64_t seed);
     std::uint64_t BuildCount() const { return nextGeneration_; }
     void Render(Renderer& renderer, const FloatingOrigin&, const CameraView& camera) const override;

@@ -147,6 +147,27 @@ CityConnection AssessConnection(WorldPosition from, WorldPosition to, const Terr
             result.bridgeSpan = span;
             result.deckStartHeight = start.sample.height + lift;
             result.deckEndHeight = end.sample.height + lift;
+            result.segments.clear();
+            const auto approach = [&](int first, int last, int bank)
+            {
+                const auto liftAt = [&](int point)
+                {
+                    const float distance = std::abs(profile[point].distance - profile[bank].distance);
+                    return lift * (std::max)(0.0f, 1 - distance / approachLength);
+                };
+                for (int i = first; i < last; ++i)
+                {
+                    const auto& a = profile[i];
+                    const auto& b = profile[i + 1];
+                    const float rise = b.sample.height + liftAt(i + 1) - a.sample.height - liftAt(i);
+                    const auto kind = std::abs(rise) > maximumRoadGrade * (b.distance - a.distance)
+                        ? CityConnectionKind::Ramp : CityConnectionKind::Road;
+                    result.segments.push_back({a.position, b.position, kind, liftAt(i), liftAt(i + 1)});
+                }
+            };
+            approach(0, left, left);
+            result.segments.push_back({start.position, end.position, CityConnectionKind::Bridge});
+            approach(right, steps, right);
         }
     }
     return result;
@@ -302,11 +323,24 @@ bool RouteCitySites(CitySiteSurvey& survey, const std::vector<WorldPosition>& no
             CityConnection result;
             if (crossing && bridgeCost < groundCost)
             {
-                result = *crossing;
-                if (nodes[bridgeStart].x != result.from.x || nodes[bridgeStart].z != result.from.z)
+                result.kind = crossing->kind;
+                result.bridgeFrom = crossing->bridgeFrom;
+                result.bridgeTo = crossing->bridgeTo;
+                result.bridgeSpan = crossing->bridgeSpan;
+                result.deckStartHeight = crossing->deckStartHeight;
+                result.deckEndHeight = crossing->deckEndHeight;
+                result.segments = crossing->segments;
+                if (bridgeStart != -1 && (nodes[bridgeStart].x != crossing->from.x
+                    || nodes[bridgeStart].z != crossing->from.z))
                 {
                     std::swap(result.bridgeFrom, result.bridgeTo);
                     std::swap(result.deckStartHeight, result.deckEndHeight);
+                    std::reverse(result.segments.begin(), result.segments.end());
+                    for (auto& segment : result.segments)
+                    {
+                        std::swap(segment.from, segment.to);
+                        std::swap(segment.startLift, segment.endLift);
+                    }
                 }
             }
             else result.kind = missingTerrain ? CityConnectionKind::Unavailable : CityConnectionKind::Blocked;
@@ -315,36 +349,35 @@ bool RouteCitySites(CitySiteSurvey& survey, const std::vector<WorldPosition>& no
             if (roadEnd >= 0) result.groundRouteCost = groundCost;
             if (crossing) result.bridgeRouteCost = bridgeCost;
 
-            const auto addPoint = [&](WorldPosition point)
+            const auto append = [&](int start, const std::vector<RoadPath>& path, bool forward)
             {
-                if (result.waypoints.empty() || result.waypoints.back().x != point.x
-                    || result.waypoints.back().z != point.z) result.waypoints.push_back(point);
-            };
-            const auto append = [&](int start, const std::vector<RoadPath>& path)
-            {
-                for (int node = start; node >= 0; node = path[node].previous)
+                std::vector<CityRouteSegment> segments;
+                for (int node = start; path[node].previous >= 0; node = path[node].previous)
                 {
-                    addPoint(nodes[node]);
-                    if (result.kind == CityConnectionKind::Road && path[node].kind == CityConnectionKind::Ramp)
+                    const int previous = path[node].previous;
+                    const auto kind = path[node].kind;
+                    segments.push_back(forward ? CityRouteSegment{nodes[previous], nodes[node], kind}
+                        : CityRouteSegment{nodes[node], nodes[previous], kind});
+                    if (result.kind == CityConnectionKind::Road && kind == CityConnectionKind::Ramp)
                         result.kind = CityConnectionKind::Ramp;
                 }
+                if (forward) result.segments.insert(result.segments.begin(), segments.rbegin(), segments.rend());
+                else result.segments.insert(result.segments.end(), segments.begin(), segments.end());
             };
             if (result.kind == CityConnectionKind::Bridge)
             {
-                append(bridgeStart, paths[from]);
-                std::reverse(result.waypoints.begin(), result.waypoints.end());
-                addPoint(result.bridgeFrom);
-                addPoint(result.bridgeTo);
-                append(bridgeEnd, paths[to]);
+                append(bridgeStart, paths[from], true);
+                append(bridgeEnd, paths[to], false);
             }
             else if (roadEnd >= 0)
             {
                 result.kind = CityConnectionKind::Road;
-                append(roadEnd, paths[from]);
-                std::reverse(result.waypoints.begin(), result.waypoints.end());
+                append(roadEnd, paths[from], true);
             }
-            if (!result.waypoints.empty())
+            if (!result.segments.empty())
             {
+                result.waypoints.push_back(result.segments.front().from);
+                for (const auto& segment : result.segments) result.waypoints.push_back(segment.to);
                 result.from = result.waypoints.front();
                 result.to = result.waypoints.back();
             }

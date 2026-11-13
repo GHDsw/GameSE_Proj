@@ -21,6 +21,7 @@ Licensed under the What The Hell License.
 #include "World/EnvironmentActor.h"
 #include "World/EnvironmentInspection.h"
 #include "World/CitySiteSurvey.h"
+#include "World/CityRouteOverlay.h"
 #include "World/TerrainPresentation.h"
 #include <cstring>
 #include <fstream>
@@ -418,6 +419,7 @@ std::future<InspectionResult> gInspectionJob;
 std::shared_ptr<std::atomic_bool> gInspectionCancel;
 world::EnvironmentSurvey gSurvey;
 world::CitySiteSurvey gCitySurvey;
+world::CityRouteOverlay* gCityOverlay = nullptr;
 world::WorldPosition gInspectionCenter;
 std::uint64_t gInspectionId = 0, gPendingInspectionId = 0, gInspectionSeed = 0;
 std::size_t gNextStop = 0;
@@ -449,7 +451,11 @@ void RequestInspection(InspectionRequest type)
     gInspectionCenter = gCamera.position; gInspectionSeed = gEnvironment->Seed();
     gInspectionType = type; gInspectionQueued = true;
     if (type == InspectionRequest::Environment) { gSurvey = {}; gNextStop = 0; }
-    if (type == InspectionRequest::CitySites) { gCitySurvey = {}; gNextCitySite = 0; }
+    if (type == InspectionRequest::CitySites)
+    {
+        gCitySurvey = {}; gNextCitySite = 0;
+        gCityOverlay->SetSurvey(gCitySurvey);
+    }
 }
 void ReportCitySites(const world::CitySiteSurvey& survey)
 {
@@ -497,6 +503,8 @@ void PollInspection()
             {
                 ReportCitySites(*citySites);
                 gCitySurvey = std::move(*citySites);
+                gCityOverlay->SetSurvey(gCitySurvey);
+                gCityOverlay->SetVisible(true);
                 return;
             }
             auto& result = std::get<world::EnvironmentSurvey>(inspection);
@@ -651,6 +659,7 @@ void KeyInput(unsigned char key, int, int)
         gEnvironment->SetSeed(seeds[index]);
         ++gInspectionId; gInspectionQueued = false; gSurvey = {}; gNextStop = 0;
         gCitySurvey = {}; gNextCitySite = 0;
+        gCityOverlay->SetSurvey(gCitySurvey);
         if (gInspectionCancel) gInspectionCancel->store(true);
     }
     if (key == 'p' || key == 'P') RequestInspection(InspectionRequest::Profile);
@@ -666,6 +675,7 @@ void SpecialInput(int key, int, int)
         return;
     }
     if (key == GLUT_KEY_F7) { RequestInspection(InspectionRequest::CitySites); return; }
+    if (key == GLUT_KEY_F9) { gCityOverlay->SetVisible(!gCityOverlay->Visible()); return; }
     if (key == GLUT_KEY_F8)
     {
         if (gCitySurvey.sites.empty()) return;
@@ -735,6 +745,9 @@ int main(int argc, char** argv)
     auto environment = std::make_unique<world::EnvironmentActor>();
     gEnvironment = environment.get(); gScene.AddRootActor(std::move(environment));
     gGrid = &gScene.AddRootActor(std::make_unique<CoordinateGridActor>()); gGrid->SetVisible(false);
+    auto cityOverlay = std::make_unique<world::CityRouteOverlay>(*gEnvironment);
+    gCityOverlay = cityOverlay.get();
+    gScene.AddRootActor(std::move(cityOverlay));
     gCamera.pixelsPerMeter = 1.0f;
     gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16.0f, ActorColor{ 0.1f, 0.9f, 0.95f, 1 }));
     gScene.AddRootActor(std::make_unique<PreparationIndicator>(gEnvironment));

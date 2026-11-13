@@ -21,6 +21,13 @@ struct CitySite
 };
 
 enum class CityConnectionKind { Road, Ramp, Bridge, Blocked, Unavailable };
+struct CityRouteSegment
+{
+    WorldPosition from, to;
+    CityConnectionKind kind;
+    // Only the bridge deck has fixed elevations. Its approaches follow the ground plus lift.
+    float startLift = 0, endLift = 0;
+};
 struct CityConnection
 {
     std::size_t fromSite = 0, toSite = 0;
@@ -29,6 +36,7 @@ struct CityConnection
     WorldPosition bridgeFrom, bridgeTo;
     float bridgeSpan = 0, deckStartHeight = 0, deckEndHeight = 0;
     std::vector<WorldPosition> waypoints;
+    std::vector<CityRouteSegment> segments;
     std::optional<float> groundRouteCost, bridgeRouteCost;
 };
 

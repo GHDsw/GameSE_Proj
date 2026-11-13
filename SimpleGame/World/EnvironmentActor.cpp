@@ -59,6 +59,7 @@ namespace
 {
 constexpr int cellsPerChunk = 8;
 constexpr std::int64_t chunkMeters = cellsPerChunk * kTerraceCellMeters;
+constexpr float heightMargin = 1152;
 using ChunkKey = std::pair<std::int64_t, std::int64_t>;
 ChunkKey Key(WorldPosition point)
 {
@@ -219,6 +220,11 @@ std::uint64_t EnvironmentActor::SampleCacheMisses() const { return source_->miss
 std::uint64_t EnvironmentActor::WatershedRequests() const { return source_->watershedRequests.load(); }
 std::size_t EnvironmentActor::PatchCount() const { return active_ ? active_->chunks.size() * cellsPerChunk * cellsPerChunk : 0; }
 double EnvironmentActor::PreparationMilliseconds() const { return active_ ? active_->milliseconds : 0; }
+TerrainViewTransform EnvironmentActor::SurfaceTransform(WorldPosition anchor, const CameraView& camera) const
+{
+    const auto radius = active_ ? active_->request.radius : 0;
+    return MakeTerrainViewTransform(anchor, camera, cameraHeight_, 8 * (radius * chunkMeters + heightMargin));
+}
 std::size_t EnvironmentActor::PreparedCells() const { return progress_ ? progress_->completed.load() : PatchCount(); }
 std::size_t EnvironmentActor::RequestedCells() const
 {
@@ -348,7 +354,6 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
 {
     frameWalls_ = frameWaterTriangles_ = 0;
     constexpr std::int64_t tileSize = 256;
-    constexpr double heightMargin = 1152;
     const double groundRadius = camera.width / (3.4641016 * camera.pixelsPerMeter)
         + camera.height / (2.0 * camera.pixelsPerMeter);
     const auto required = static_cast<std::int64_t>(std::ceil(groundRadius + heightMargin));
@@ -617,8 +622,7 @@ void EnvironmentActor::Render(Renderer& renderer, const FloatingOrigin&, const C
     drawChunks(active_->chunks, false);
     std::stable_sort(water.begin(), water.end(), [](const WaterDraw& a, const WaterDraw& b) { return a.depth > b.depth; });
     for (const auto& draw : water) { waterStarts.push_back(draw.range.first); waterCounts.push_back(draw.range.count); }
-    const auto transform = MakeTerrainViewTransform(cache.anchor, camera, cameraHeight_,
-        8 * (active_->request.radius * chunkMeters + static_cast<float>(heightMargin)));
+    const auto transform = SurfaceTransform(cache.anchor, camera);
     renderer.DrawRetainedSurface(cache.surface, opaqueStarts, opaqueCounts, transform, false);
     renderer.DrawRetainedSurface(cache.surface, waterStarts, waterCounts, transform, true);
 }

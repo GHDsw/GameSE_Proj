@@ -180,6 +180,21 @@ void TestCitySites()
         Check(bridge.bridgeRouteCost && !bridge.groundRouteCost && bridge.waypoints.size() >= 4
             && isEntrance(survey.sites[0], bridge.from) && isEntrance(survey.sites[1], bridge.to),
             "chosen bridge route connects two boundary entrances and keeps its waypoints");
+        bool ordered = bridge.waypoints.size() == bridge.segments.size() + 1;
+        std::size_t decks = 0;
+        for (std::size_t i = 0; ordered && i < bridge.segments.size(); ++i)
+        {
+            const auto& segment = bridge.segments[i];
+            ordered = segment.from.x == bridge.waypoints[i].x && segment.from.z == bridge.waypoints[i].z
+                && segment.to.x == bridge.waypoints[i + 1].x && segment.to.z == bridge.waypoints[i + 1].z;
+            if (segment.kind == CityConnectionKind::Bridge)
+            {
+                ++decks;
+                ordered &= segment.from.x == bridge.bridgeFrom.x && segment.from.z == bridge.bridgeFrom.z
+                    && segment.to.x == bridge.bridgeTo.x && segment.to.z == bridge.bridgeTo.z;
+            }
+        }
+        Check(ordered && decks == 1, "the selected route preserves one deck and ordered approach segments");
     }
     const auto cliff = [](WorldPosition position, EnvironmentSample& sample)
     {

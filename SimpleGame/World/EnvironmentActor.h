@@ -34,6 +34,8 @@ public:
     double FirstDisplayMilliseconds() const { return firstDisplayMilliseconds_; }
     std::size_t PatchCount() const;
     float CameraHeight() const { return cameraHeight_; }
+    bool Terraced() const { return terraced_; }
+    TerrainViewTransform SurfaceTransform(WorldPosition anchor, const CameraView& camera) const;
     double PreparationMilliseconds() const;
     std::uint64_t SampleCacheHits() const;
     std::uint64_t SampleCacheMisses() const;

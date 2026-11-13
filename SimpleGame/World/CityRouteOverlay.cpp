@@ -15,10 +15,21 @@ void CityRouteOverlay::SetSurvey(const CitySiteSurvey& survey)
     strips_.clear();
     using PlotKey = std::pair<std::int64_t, std::int64_t>;
     constexpr ActorColor boundary{0.30f, 0.95f, 0.46f, 1};
+    constexpr ActorColor lotBoundary{0.84f, 0.54f, 1, 1};
     constexpr int half = kCityPlotMeters / 2;
     constexpr int inset = half - 1;
     for (const auto& site : survey.sites)
     {
+        for (const auto& lot : site.lots)
+        {
+            const auto a = lot.minimum;
+            const WorldPosition c{lot.maximum.x - 1, lot.maximum.z - 1};
+            const WorldPosition b{c.x, a.z}, d{a.x, c.z};
+            AddLine({a, b, lotBoundary});
+            AddLine({b, c, lotBoundary});
+            AddLine({c, d, lotBoundary});
+            AddLine({d, a, lotBoundary});
+        }
         std::set<PlotKey> plots;
         for (const auto point : site.plots)
         {
@@ -41,53 +52,8 @@ void CityRouteOverlay::SetSurvey(const CitySiteSurvey& survey)
     }
     for (const auto& connection : survey.connections)
     {
-        const auto& segments = connection.segments;
-        const auto normal = [](const CityRouteSegment& segment)
-        {
-            const float x = LocalDifference(segment.to.x, segment.from.x);
-            const float z = LocalDifference(segment.to.z, segment.from.z);
-            const float length = std::hypot(x, z);
-            return GroundOffset{-z / length, x / length};
-        };
-        const auto joint = [](GroundOffset a, GroundOffset b)
-        {
-            const float x = a.x + b.x, z = a.z + b.z;
-            const float length = std::hypot(x, z);
-            return length > 0.001f ? GroundOffset{x / length, z / length} : a;
-        };
-        for (std::size_t i = 0; i < segments.size(); ++i)
-        {
-            const auto& segment = segments[i];
-            const bool bridge = segment.kind == CityConnectionKind::Bridge;
-            constexpr ActorColor road{0.23f, 0.86f, 1, 1}, ramp{1, 0.53f, 0.24f, 1}, deck{1, 0.86f, 0.28f, 1};
-            const auto color = bridge ? deck : segment.kind == CityConnectionKind::Ramp ? ramp : road;
-            const auto side = normal(segment);
-            const auto first = i ? joint(normal(segments[i - 1]), side) : side;
-            const auto last = i + 1 < segments.size() ? joint(side, normal(segments[i + 1])) : side;
-            const auto dx = segment.to.x - segment.from.x, dz = segment.to.z - segment.from.z;
-            const int steps = bridge ? 1 : static_cast<int>(std::ceil(std::hypot(dx, dz) / 4));
-            const auto crossSection = [&](int step, std::array<WorldPosition, 2>& edges)
-            {
-                const double t = static_cast<double>(step) / steps;
-                const auto offset = step == 0 ? first : step == steps ? last : side;
-                constexpr float halfWidth = kCityRoadWidth * 0.5f;
-                const auto x = std::llround(dx * t), z = std::llround(dz * t);
-                const auto acrossX = std::llround(offset.x * halfWidth), acrossZ = std::llround(offset.z * halfWidth);
-                return TryMove(segment.from, x + acrossX, z + acrossZ, edges[0])
-                    && TryMove(segment.from, x - acrossX, z - acrossZ, edges[1]);
-            };
-            const float start = bridge ? connection.deckStartHeight : segment.startLift;
-            const float end = bridge ? connection.deckEndHeight : segment.endLift;
-            std::array<WorldPosition, 2> a, b;
-            if (!crossSection(0, a)) continue;
-            for (int step = 1; step <= steps; ++step)
-            {
-                if (!crossSection(step, b)) break;
-                const auto height = [&](int point) { return start + (end - start) * point / steps; };
-                strips_.push_back({{a[0], b[0], b[1], a[1]}, {height(step - 1), height(step)}, color, bridge});
-                a = b;
-            }
-        }
+        auto strips = BuildCityRoadStrips(connection);
+        strips_.insert(strips_.end(), strips.begin(), strips.end());
     }
 }
 
@@ -151,6 +117,9 @@ void CityRouteOverlay::Render(Renderer& renderer, const FloatingOrigin&, const C
         if (!TerrainWindowContains(camera.position, range, strip.corners.front(), 0)
             && !TerrainWindowContains(camera.position, range, strip.corners[1], 0)) continue;
         std::array<Renderer::SurfaceVertex, 4> vertices;
+        constexpr ActorColor road{0.23f, 0.86f, 1, 1}, ramp{1, 0.53f, 0.24f, 1}, deck{1, 0.86f, 0.28f, 1};
+        const bool bridge = strip.kind == CityConnectionKind::Bridge;
+        const auto color = bridge ? deck : strip.kind == CityConnectionKind::Ramp ? ramp : road;
         bool loaded = true;
         for (std::size_t i = 0; i < vertices.size(); ++i)
         {
@@ -160,8 +129,8 @@ void CityRouteOverlay::Render(Renderer& renderer, const FloatingOrigin&, const C
                 loaded = false;
                 break;
             }
-            const float height = strip.heights[i == 1 || i == 2] + (strip.deck ? 0 : ground.height);
-            vertices[i] = vertex(strip.corners[i], height, strip.color);
+            const float height = strip.heights[i == 1 || i == 2] + (bridge ? 0 : ground.height);
+            vertices[i] = vertex(strip.corners[i], height, color);
         }
         if (!loaded) continue;
         const ScreenPoint bounds[]{vertices[0].point, vertices[1].point, vertices[2].point, vertices[3].point};

@@ -20,16 +20,9 @@ private:
         float width = 2;
         std::vector<double> cuts{};
     };
-    struct RoadStrip
-    {
-        std::array<WorldPosition, 4> corners;
-        std::array<float, 2> heights;
-        ActorColor color;
-        bool deck;
-    };
     void AddLine(Line line);
     const EnvironmentActor& environment_;
     std::vector<Line> lines_;
-    std::vector<RoadStrip> strips_;
+    std::vector<CityRoadStrip> strips_;
 };
 }

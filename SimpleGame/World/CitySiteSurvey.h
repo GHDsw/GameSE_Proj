@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <array>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -11,14 +12,23 @@ namespace world
 constexpr int kCityPlotMeters = 32;
 constexpr int kCitySurveyWidth = 64;
 constexpr float kCityRoadWidth = 8;
+constexpr int kCityLotCellMeters = 8;
 
 using TerrainSampler = std::function<bool(WorldPosition, EnvironmentSample&)>;
+
+struct CityBuildingLot
+{
+    WorldPosition minimum, maximum; // Half-open bounds in world coordinates.
+    int frontageMeters = 0;
+};
 
 struct CitySite
 {
     WorldPosition center;
     std::vector<WorldPosition> plots;
     std::vector<WorldPosition> entrances;
+    std::vector<CityBuildingLot> lots;
+    std::size_t roadReservedArea = 0, lotArea = 0;
 };
 
 enum class CityConnectionKind { Road, Ramp, Bridge, Blocked, Unavailable };
@@ -41,6 +51,14 @@ struct CityConnection
     std::vector<CityRouteSegment> segments;
     std::optional<float> groundRouteCost, bridgeRouteCost;
 };
+
+struct CityRoadStrip
+{
+    std::array<WorldPosition, 4> corners;
+    std::array<float, 2> heights;
+    CityConnectionKind kind;
+};
+std::vector<CityRoadStrip> BuildCityRoadStrips(const CityConnection& connection);
 
 enum class CitySurveyStatus { Ready, TerrainUnavailable, Canceled };
 struct CitySiteSurvey

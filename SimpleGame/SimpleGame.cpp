@@ -472,7 +472,10 @@ void ReportCitySites(const world::CitySiteSurvey& survey)
         const auto& site = survey.sites[i];
         const auto area = site.plots.size() * world::kCityPlotMeters * world::kCityPlotMeters;
         std::cout << "부지 " << i + 1 << " | 위치 " << site.center.x << ',' << site.center.z
-            << " | 건축 후보 면적 " << area << "m² | 경계 진입점 " << site.entrances.size() << "개\n";
+            << " | 기존 후보 " << area << "m² | 도로 확보 " << site.roadReservedArea
+            << "m² | 남은 면적 " << area - site.roadReservedArea
+            << "m² | 도로변 구획 " << site.lots.size() << "개 (" << site.lotArea << "m²)"
+            << " | 경계 진입점 " << site.entrances.size() << "개\n";
     }
     for (const auto& connection : survey.connections)
     {

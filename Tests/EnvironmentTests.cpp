@@ -195,6 +195,31 @@ void TestCitySites()
             }
         }
         Check(ordered && decks == 1, "the selected route preserves one deck and ordered approach segments");
+        for (const auto& site : survey.sites)
+        {
+            const auto candidateArea = site.plots.size() * kCityPlotMeters * kCityPlotMeters;
+            Check(site.roadReservedArea > 0 && site.lotArea > 0
+                && site.roadReservedArea + site.lotArea <= candidateArea,
+                "a routed site reserves road space and produces roadside lots");
+            std::size_t measuredArea = 0;
+            for (std::size_t i = 0; i < site.lots.size(); ++i)
+            {
+                const auto& lot = site.lots[i];
+                const auto width = lot.maximum.x - lot.minimum.x, depth = lot.maximum.z - lot.minimum.z;
+                measuredArea += static_cast<std::size_t>(width * depth);
+                Check(width >= 16 && width <= 32 && depth >= 16 && depth <= 32
+                    && (lot.frontageMeters == width || lot.frontageMeters == depth),
+                    "roadside lots fit the frontage and depth limits");
+                for (std::size_t j = 0; j < i; ++j)
+                {
+                    const auto& other = site.lots[j];
+                    Check(lot.maximum.x <= other.minimum.x || other.maximum.x <= lot.minimum.x
+                        || lot.maximum.z <= other.minimum.z || other.maximum.z <= lot.minimum.z,
+                        "assigned lots never overlap");
+                }
+            }
+            Check(measuredArea == site.lotArea, "reported lot area equals the sum of actual bounds");
+        }
     }
     const auto cliff = [](WorldPosition position, EnvironmentSample& sample)
     {
@@ -299,6 +324,10 @@ void TestCitySites()
         sample.waterCoverage = position.z >= 0 && position.z < 32 ? 0.0f : 1.0f;
         return true;
     };
+    const auto flat = [](WorldPosition, EnvironmentSample&) { return true; };
+    const auto isolated = SurveyCitySites({}, flat, active);
+    Check(isolated.sites.size() == 1 && isolated.sites.front().lots.empty()
+        && isolated.sites.front().roadReservedArea == 0, "sites with no route retain their full candidate area");
     Check(SurveyCitySites({}, narrow, active).sites.empty(), "a one-plot-wide strip is not a city site");
     const auto missing = [](WorldPosition, EnvironmentSample&) { return false; };
     Check(SurveyCitySites({}, missing, active).status == CitySurveyStatus::TerrainUnavailable

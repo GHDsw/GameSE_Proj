@@ -1,6 +1,7 @@
 #include "CitySiteSurvey.h"
 #include "EnvironmentInspection.h"
 #include "TerrainPresentation.h"
+#include "ViewProjection.h"
 
 #include <algorithm>
 #include <array>
@@ -492,6 +493,194 @@ CityConnection AssessCityConnection(WorldPosition from, WorldPosition to, const 
     return AssessConnection(from, to, sampleAt, true);
 }
 
+std::vector<CityRoadStrip> BuildCityRoadStrips(const CityConnection& connection)
+{
+    std::vector<CityRoadStrip> strips;
+    const auto& segments = connection.segments;
+    const auto normal = [](const CityRouteSegment& segment)
+    {
+        const double x = Difference(segment.to.x, segment.from.x), z = Difference(segment.to.z, segment.from.z);
+        const double length = std::hypot(x, z);
+        return length > 0 ? GroundOffset{static_cast<float>(-z / length), static_cast<float>(x / length)} : GroundOffset{};
+    };
+    const auto joint = [](GroundOffset a, GroundOffset b)
+    {
+        const float x = a.x + b.x, z = a.z + b.z;
+        const float length = std::hypot(x, z);
+        return length > 0.001f ? GroundOffset{x / length, z / length} : a;
+    };
+    for (std::size_t i = 0; i < segments.size(); ++i)
+    {
+        const auto& segment = segments[i];
+        const bool bridge = segment.kind == CityConnectionKind::Bridge;
+        const auto side = normal(segment);
+        if (side.x == 0 && side.z == 0) continue;
+        const auto first = i ? joint(normal(segments[i - 1]), side) : side;
+        const auto last = i + 1 < segments.size() ? joint(side, normal(segments[i + 1])) : side;
+        const auto dx = Difference(segment.to.x, segment.from.x), dz = Difference(segment.to.z, segment.from.z);
+        const int steps = bridge ? 1 : static_cast<int>(std::ceil(std::hypot(dx, dz) / profileStep));
+        const auto crossSection = [&](int step, std::array<WorldPosition, 2>& edges)
+        {
+            const double t = static_cast<double>(step) / steps;
+            const auto offset = step == 0 ? first : step == steps ? last : side;
+            constexpr float halfWidth = kCityRoadWidth * 0.5f;
+            const auto x = std::llround(dx * t), z = std::llround(dz * t);
+            const auto acrossX = std::llround(offset.x * halfWidth), acrossZ = std::llround(offset.z * halfWidth);
+            return TryMove(segment.from, x + acrossX, z + acrossZ, edges[0])
+                && TryMove(segment.from, x - acrossX, z - acrossZ, edges[1]);
+        };
+        const float start = bridge ? connection.deckStartHeight : segment.startLift;
+        const float end = bridge ? connection.deckEndHeight : segment.endLift;
+        const auto height = [&](int point) { return start + (end - start) * point / steps; };
+        std::array<WorldPosition, 2> a, b;
+        if (!crossSection(0, a)) continue;
+        for (int step = 1; step <= steps; ++step)
+        {
+            if (!crossSection(step, b)) break;
+            strips.push_back({{a[0], b[0], b[1], a[1]}, {height(step - 1), height(step)}, segment.kind});
+            a = b;
+        }
+    }
+    return strips;
+}
+
+namespace
+{
+constexpr int lotCell = kCityLotCellMeters;
+constexpr int cellsPerPlot = kCityPlotMeters / lotCell;
+constexpr int lotGridWidth = plotWidth * cellsPerPlot;
+constexpr int lotCellArea = lotCell * lotCell;
+
+// Test each rendered triangle against the cell using separating axes.
+bool OverlapsCell(const std::array<GroundOffset, 3>& triangle, int x, int z)
+{
+    const GroundOffset center{(x + 0.5f) * lotCell, (z + 0.5f) * lotCell};
+    const auto overlaps = [&](float dx, float dz)
+    {
+        const float middle = center.x * dx + center.z * dz;
+        const float extent = (std::abs(dx) + std::abs(dz)) * (lotCell * 0.5f);
+        const auto projection = [&](GroundOffset point) { return point.x * dx + point.z * dz; };
+        const auto [low, high] = std::minmax({projection(triangle[0]), projection(triangle[1]), projection(triangle[2])});
+        return low < middle + extent && high > middle - extent;
+    };
+    const auto a = triangle[0], b = triangle[1], c = triangle[2];
+    if ((b.x - a.x) * (c.z - a.z) == (b.z - a.z) * (c.x - a.x)) return false;
+    return overlaps(1, 0) && overlaps(0, 1)
+        && overlaps(a.z - b.z, b.x - a.x) && overlaps(b.z - c.z, c.x - b.x)
+        && overlaps(c.z - a.z, a.x - c.x);
+}
+
+bool PlanBuildingLots(CitySiteSurvey& survey, WorldPosition origin, const std::vector<int>& plotOwners,
+    const TerrainSampler& sampleAt, const std::atomic_bool& cancel)
+{
+    if (std::none_of(survey.connections.begin(), survey.connections.end(),
+        [](const auto& connection) { return !connection.segments.empty(); })) return !cancel.load();
+    struct Cell { bool reserved = false, groundRoad = false, assigned = false; };
+    std::vector<Cell> cells(lotGridWidth * lotGridWidth);
+    const auto inside = [](int x, int z)
+    { return x >= 0 && x < lotGridWidth && z >= 0 && z < lotGridWidth; };
+    const auto at = [&](int x, int z) -> Cell& { return cells[z * lotGridWidth + x]; };
+    const auto owner = [&](int x, int z) { return plotOwners[(z / cellsPerPlot) * plotWidth + x / cellsPerPlot]; };
+    for (const auto& connection : survey.connections)
+    {
+        if (cancel.load()) return false;
+        for (const auto& strip : BuildCityRoadStrips(connection))
+        {
+            std::array<GroundOffset, 4> points;
+            int minX = lotGridWidth, minZ = lotGridWidth, maxX = -1, maxZ = -1;
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                const auto x = static_cast<int>(Difference(strip.corners[i].x, origin.x));
+                const auto z = static_cast<int>(Difference(strip.corners[i].z, origin.z));
+                points[i] = {static_cast<float>(x), static_cast<float>(z)};
+                minX = (std::min)(minX, static_cast<int>(FloorDiv(x, lotCell)));
+                minZ = (std::min)(minZ, static_cast<int>(FloorDiv(z, lotCell)));
+                maxX = (std::max)(maxX, static_cast<int>(FloorDiv(x, lotCell)));
+                maxZ = (std::max)(maxZ, static_cast<int>(FloorDiv(z, lotCell)));
+            }
+            for (int z = (std::max)(0, minZ); z <= (std::min)(lotGridWidth - 1, maxZ); ++z)
+                for (int x = (std::max)(0, minX); x <= (std::min)(lotGridWidth - 1, maxX); ++x)
+                    if (OverlapsCell({points[0], points[1], points[2]}, x, z)
+                        || OverlapsCell({points[0], points[2], points[3]}, x, z))
+                    {
+                        at(x, z).reserved = true;
+                        at(x, z).groundRoad |= strip.kind != CityConnectionKind::Bridge;
+                    }
+        }
+    }
+
+    constexpr int minimum = 2, maximum = 4;
+    constexpr std::array<std::pair<int, int>, 4> directions{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+    for (int z = 0; z < lotGridWidth; ++z)
+    {
+        if (cancel.load()) return false;
+        for (int x = 0; x < lotGridWidth; ++x)
+        {
+            const int siteIndex = owner(x, z);
+            if (siteIndex < 0) continue;
+            auto& site = survey.sites[siteIndex];
+            if (at(x, z).reserved)
+            {
+                site.roadReservedArea += lotCellArea;
+                continue;
+            }
+            if (at(x, z).assigned) continue;
+
+            int bestWidth = 0, bestDepth = 0, bestX = 0, bestZ = 0;
+            const auto buildable = [&](int px, int pz)
+            { return inside(px, pz) && owner(px, pz) == siteIndex && !at(px, pz).reserved && !at(px, pz).assigned; };
+            for (const auto& [dx, dz] : directions)
+            {
+                if (!inside(x - dx, z - dz) || !at(x - dx, z - dz).groundRoad) continue;
+                const int alongX = std::abs(dz), alongZ = std::abs(dx);
+                for (int width = minimum; width <= maximum; ++width)
+                    for (int depth = minimum; depth <= maximum; ++depth)
+                    {
+                        if (width * depth <= bestWidth * bestDepth) continue;
+                        bool valid = true;
+                        float low = (std::numeric_limits<float>::max)(), high = std::numeric_limits<float>::lowest();
+                        for (int w = 0; w < width && valid; ++w)
+                        {
+                            const int frontX = x + w * alongX, frontZ = z + w * alongZ;
+                            if (!inside(frontX - dx, frontZ - dz) || !at(frontX - dx, frontZ - dz).groundRoad)
+                            { valid = false; break; }
+                            for (int d = 0; d < depth; ++d)
+                            {
+                                const int px = frontX + d * dx, pz = frontZ + d * dz;
+                                WorldPosition point;
+                                EnvironmentSample sample;
+                                if (!buildable(px, pz)
+                                    || !TryMove(origin, px * lotCell + lotCell / 2, pz * lotCell + lotCell / 2, point)
+                                    || !sampleAt(point, sample) || !ValidSample(sample)
+                                    || sample.waterCoverage > 0 || sample.slope > SiteConstraints{}.maximumSlope)
+                                { valid = false; break; }
+                                low = (std::min)(low, sample.height);
+                                high = (std::max)(high, sample.height);
+                            }
+                        }
+                        if (!valid || high - low > maximumPlotRelief) continue;
+                        bestWidth = width; bestDepth = depth; bestX = dx; bestZ = dz;
+                    }
+            }
+            if (!bestWidth) continue;
+            const int farX = x + (bestWidth - 1) * std::abs(bestZ) + (bestDepth - 1) * bestX;
+            const int farZ = z + (bestWidth - 1) * std::abs(bestX) + (bestDepth - 1) * bestZ;
+            const int minX = (std::min)(x, farX), minZ = (std::min)(z, farZ);
+            const int maxX = (std::max)(x, farX), maxZ = (std::max)(z, farZ);
+            CityBuildingLot lot;
+            if (!TryMove(origin, minX * lotCell, minZ * lotCell, lot.minimum)
+                || !TryMove(origin, (maxX + 1) * lotCell, (maxZ + 1) * lotCell, lot.maximum)) continue;
+            lot.frontageMeters = bestWidth * lotCell;
+            for (int pz = minZ; pz <= maxZ; ++pz)
+                for (int px = minX; px <= maxX; ++px) at(px, pz).assigned = true;
+            site.lotArea += bestWidth * bestDepth * lotCellArea;
+            site.lots.push_back(lot);
+        }
+    }
+    return true;
+}
+}
+
 CitySiteSurvey SurveyCitySites(WorldPosition center, const TerrainSampler& sampleAt, const std::atomic_bool& cancel)
 {
     constexpr int halfWidth = plotWidth * kCityPlotMeters / 2;
@@ -622,6 +811,7 @@ CitySiteSurvey SurveyCitySites(WorldPosition center, const TerrainSampler& sampl
     nodes.reserve(plots.size());
     for (const auto& plot : plots) nodes.push_back(plot.position);
     if (!RouteCitySites(result, nodes, entrances, sampleAt, cancel)) return {CitySurveyStatus::Canceled, {}, {}};
+    if (!PlanBuildingLots(result, origin, owners, sampleAt, cancel)) return {CitySurveyStatus::Canceled, {}, {}};
     return result;
 }
 }

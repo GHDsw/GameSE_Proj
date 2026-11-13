@@ -2,7 +2,7 @@
 
 2026-11-04 사용자 지시. 이전 Phase 운영 지침보다 우선한다.
 
-- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/forward-terrain-streaming`이며 연속 이동 검사를 추가한 `36f8c19`에서 분기했다. 이전 작업은 각 v3 브랜치에 보존한다. main 병합은 사용자가 결정한다.
+- 작업마다 `v3/<작업명>` 브랜치를 만든다. 현재 작업은 `v3/terrain-city-sites`이며 이동 방향 우선 준비를 검증한 `898afda`에서 분기했다. 이전 작업은 각 v3 브랜치에 보존한다. main 병합은 사용자가 결정한다.
 - 첫 기준은 `c08cd8c`다. 지형 생성 최초 커밋 `50d1711` 직전이며 쿼터뷰·월드 좌표·Actor/Scene Graph를 보존한다.
 - `codex/phase6`, `codex/terrain-rebuild`, `codex/terrain-elevation`은 과거 결과 비교용으로 남긴다.
 - 코드·테스트·문서를 작은 단위로 커밋한다. IDE 상태·빌드 산출물은 커밋하지 않는다.
@@ -38,3 +38,5 @@ H1b 중첩 분지/축약 그래프와 대륙 버전 2의 배치 보완은 V3_LAK
 H2a의 유한 기간 계산 기록은 V3_WATER_BALANCE_STATUS.md에 있다. 이전 저장량 연결, 대륙별 백그라운드 준비, 지형·수면 메시의 현재 상태와 화면 연결 방법은 V3_WATERSHED_HANDOFF.md를 따른다.
 
 대륙 수계의 게임 화면 적용과 OpenGL 실행 검사 결과는 V3_WATERSHED_RENDER_STATUS.md에 기록했다.
+
+연속된 도시 부지와 부지 사이 도로·교량 후보 조사는 V3_CITY_SITE_STATUS.md를 따른다.

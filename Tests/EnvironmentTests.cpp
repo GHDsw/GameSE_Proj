@@ -1,6 +1,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <vector>
 #include <stdexcept>
 #include "../SimpleGame/World/Environment.h"
@@ -220,6 +221,25 @@ void TestCitySites()
             }
             Check(measuredArea == site.lotArea, "reported lot area equals the sum of actual bounds");
         }
+        const auto key = [](WorldPosition point) { return std::make_pair(point.x, point.z); };
+        std::set<std::pair<std::int64_t, std::int64_t>> external{key(bridge.from), key(bridge.to)};
+        for (const auto& segment : bridge.segments)
+            if (!segment.bridgeApproach && segment.kind != CityConnectionKind::Bridge)
+            {
+                external.insert(key(segment.from));
+                external.insert(key(segment.to));
+            }
+        for (const auto& site : survey.sites)
+        {
+            auto junctions = external;
+            Check(!site.internalRoads.empty(), "linked sites grow internal roads");
+            for (const auto& road : site.internalRoads)
+            {
+                Check(junctions.count(key(road.from)) == 1 && !road.segments.empty(),
+                    "internal branches attach to an external road or an existing junction");
+                for (const auto& segment : road.segments) junctions.insert(key(segment.to));
+            }
+        }
     }
     const auto cliff = [](WorldPosition position, EnvironmentSample& sample)
     {
@@ -326,8 +346,31 @@ void TestCitySites()
     };
     const auto flat = [](WorldPosition, EnvironmentSample&) { return true; };
     const auto isolated = SurveyCitySites({}, flat, active);
-    Check(isolated.sites.size() == 1 && isolated.sites.front().lots.empty()
-        && isolated.sites.front().roadReservedArea == 0, "sites with no route retain their full candidate area");
+    Check(isolated.sites.size() == 1 && isolated.connections.empty(), "a flat survey forms one standalone site");
+    if (isolated.sites.size() == 1)
+    {
+        const auto& site = isolated.sites.front();
+        Check(!site.internalRoads.empty() && site.roadReservedArea > 0 && !site.lots.empty(),
+            "a standalone site can serve lots with an internal network");
+        const auto key = [](WorldPosition point) { return std::make_pair(point.x, point.z); };
+        std::set<std::pair<std::int64_t, std::int64_t>> junctions{key(site.center)};
+        for (const auto& road : site.internalRoads)
+        {
+            Check(junctions.count(key(road.from)) == 1 && !road.segments.empty(),
+                "every internal branch starts at the site center or an existing junction");
+            for (const auto& segment : road.segments)
+            {
+                Check(junctions.count(key(segment.from)) == 1
+                    && AssessCityConnection(segment.from, segment.to, flat).kind == segment.kind,
+                    "internal segments connect to the network and pass corridor validation");
+                junctions.insert(key(segment.to));
+            }
+        }
+        Check(std::any_of(site.lots.begin(), site.lots.end(), [&](const CityBuildingLot& lot)
+        {
+            return std::hypot(lot.minimum.x - site.center.x, lot.minimum.z - site.center.z) > 96;
+        }), "internal branches create roadside lots well beyond the starting junction");
+    }
     Check(SurveyCitySites({}, narrow, active).sites.empty(), "a one-plot-wide strip is not a city site");
     const auto missing = [](WorldPosition, EnvironmentSample&) { return false; };
     Check(SurveyCitySites({}, missing, active).status == CitySurveyStatus::TerrainUnavailable

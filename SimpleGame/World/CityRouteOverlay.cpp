@@ -50,11 +50,14 @@ void CityRouteOverlay::SetSurvey(const CitySiteSurvey& survey)
             }
         }
     }
-    for (const auto& connection : survey.connections)
+    const auto addRoad = [&](const CityConnection& connection)
     {
         auto strips = BuildCityRoadStrips(connection);
         strips_.insert(strips_.end(), strips.begin(), strips.end());
-    }
+    };
+    for (const auto& connection : survey.connections) addRoad(connection);
+    for (const auto& site : survey.sites)
+        for (const auto& road : site.internalRoads) addRoad(road);
 }
 
 void CityRouteOverlay::AddLine(Line line)

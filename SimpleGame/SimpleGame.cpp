@@ -475,7 +475,8 @@ void ReportCitySites(const world::CitySiteSurvey& survey)
             << " | 기존 후보 " << area << "m² | 도로 확보 " << site.roadReservedArea
             << "m² | 남은 면적 " << area - site.roadReservedArea
             << "m² | 도로변 구획 " << site.lots.size() << "개 (" << site.lotArea << "m²)"
-            << " | 경계 진입점 " << site.entrances.size() << "개\n";
+            << " | 내부 도로 " << site.internalRoads.size()
+            << "개 | 경계 진입점 " << site.entrances.size() << "개\n";
     }
     for (const auto& connection : survey.connections)
     {

@@ -22,15 +22,6 @@ struct CityBuildingLot
     int frontageMeters = 0;
 };
 
-struct CitySite
-{
-    WorldPosition center;
-    std::vector<WorldPosition> plots;
-    std::vector<WorldPosition> entrances;
-    std::vector<CityBuildingLot> lots;
-    std::size_t roadReservedArea = 0, lotArea = 0;
-};
-
 enum class CityConnectionKind { Road, Ramp, Bridge, Blocked, Unavailable };
 struct CityRouteSegment
 {
@@ -50,6 +41,16 @@ struct CityConnection
     std::vector<WorldPosition> waypoints;
     std::vector<CityRouteSegment> segments;
     std::optional<float> groundRouteCost, bridgeRouteCost;
+};
+
+struct CitySite
+{
+    WorldPosition center;
+    std::vector<WorldPosition> plots;
+    std::vector<WorldPosition> entrances;
+    std::vector<CityConnection> internalRoads;
+    std::vector<CityBuildingLot> lots;
+    std::size_t roadReservedArea = 0, lotArea = 0;
 };
 
 struct CityRoadStrip

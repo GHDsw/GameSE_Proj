@@ -219,6 +219,17 @@ struct BridgeEdge
     CityConnection crossing;
 };
 using RoadGraph = std::vector<std::vector<RoadEdge>>;
+constexpr std::array<std::pair<int, int>, 4> roadAxes{{{1, 0}, {0, 1}, {1, 1}, {-1, 1}}};
+
+void AddGroundEdge(RoadGraph& roads, int from, int to, int dx, int dz, CityConnectionKind kind)
+{
+    if (kind != CityConnectionKind::Road && kind != CityConnectionKind::Ramp) return;
+    const float length = kCityPlotMeters * (dx && dz ? std::sqrt(2.0f) : 1.0f);
+    const float cost = length * (kind == CityConnectionKind::Ramp ? rampCostMultiplier : 1.0f);
+    roads[from].push_back({to, cost, kind});
+    roads[to].push_back({from, cost, kind});
+}
+
 constexpr float unreachable = (std::numeric_limits<float>::infinity)();
 struct RoadPath
 {
@@ -328,8 +339,7 @@ bool RouteCitySites(CitySiteSurvey& survey, const std::vector<WorldPosition>& no
     const std::vector<std::vector<int>>& entrances, const TerrainSampler& sampleAt, const std::atomic_bool& cancel)
 {
     if (entrances.size() < 2) return true;
-    constexpr std::array<std::pair<int, int>, 4> axes{{{1, 0}, {0, 1}, {1, 1}, {-1, 1}}};
-    constexpr int directions = static_cast<int>(axes.size());
+    constexpr int directions = static_cast<int>(roadAxes.size());
     RoadGraph roads(plotCount);
     std::vector<BridgeEdge> bridges;
     std::vector<std::array<CityConnectionKind, directions>> segments(plotCount);
@@ -342,17 +352,13 @@ bool RouteCitySites(CitySiteSurvey& survey, const std::vector<WorldPosition>& no
         if (cancel.load()) return false;
         for (int axis = 0; axis < directions; ++axis)
         {
-            const auto [dx, dz] = axes[axis];
+            const auto [dx, dz] = roadAxes[axis];
             const int next = Neighbor(node, dx, dz);
             if (next < 0) continue;
             const auto kind = AssessConnection(nodes[node], nodes[next], sampleAt, false).kind;
             segments[node][axis] = kind;
             missingTerrain |= kind == CityConnectionKind::Unavailable;
-            if (!passable(kind)) continue;
-            const float length = kCityPlotMeters * (dx && dz ? std::sqrt(2.0f) : 1.0f);
-            const float cost = length * (kind == CityConnectionKind::Ramp ? rampCostMultiplier : 1.0f);
-            roads[node].push_back({next, cost, kind});
-            roads[next].push_back({node, cost, kind});
+            AddGroundEdge(roads, node, next, dx, dz, kind);
         }
     }
     for (int bank = 0; bank < plotCount; ++bank)
@@ -360,7 +366,7 @@ bool RouteCitySites(CitySiteSurvey& survey, const std::vector<WorldPosition>& no
         if (cancel.load()) return false;
         for (int axis = 0; axis < directions; ++axis)
         {
-            const auto [dx, dz] = axes[axis];
+            const auto [dx, dz] = roadAxes[axis];
             const int start = Neighbor(bank, -dx, -dz);
             if (start < 0 || !passable(segments[start][axis])
                 || segments[bank][axis] != CityConnectionKind::Blocked) continue;
@@ -486,6 +492,117 @@ bool RouteCitySites(CitySiteSurvey& survey, const std::vector<WorldPosition>& no
         }
     return true;
 }
+
+bool PlanInternalRoads(CitySiteSurvey& survey, WorldPosition origin, const std::vector<WorldPosition>& nodes,
+    const std::vector<int>& owners, const TerrainSampler& sampleAt, const std::atomic_bool& cancel)
+{
+    if (survey.sites.empty()) return !cancel.load();
+    RoadGraph roads(plotCount);
+    for (int node = 0; node < plotCount; ++node)
+    {
+        if (cancel.load()) return false;
+        const int owner = owners[node];
+        if (owner < 0) continue;
+        for (const auto& [dx, dz] : roadAxes)
+        {
+            const int next = Neighbor(node, dx, dz);
+            if (next < 0 || owners[next] != owner) continue;
+            if (dx && dz && (owners[Neighbor(node, dx, 0)] != owner || owners[Neighbor(node, 0, dz)] != owner)) continue;
+            const auto kind = AssessConnection(nodes[node], nodes[next], sampleAt, false).kind;
+            AddGroundEdge(roads, node, next, dx, dz, kind);
+        }
+    }
+    const auto indexAt = [&](WorldPosition position)
+    {
+        const auto x = static_cast<int>(Difference(position.x, origin.x)) / kCityPlotMeters;
+        const auto z = static_cast<int>(Difference(position.z, origin.z)) / kCityPlotMeters;
+        return z * plotWidth + x;
+    };
+    std::vector<bool> externalNodes(plotCount);
+    for (const auto& connection : survey.connections)
+        for (const auto& segment : connection.segments)
+        {
+            if (segment.kind == CityConnectionKind::Bridge || segment.bridgeApproach) continue;
+            for (const auto point : {segment.from, segment.to})
+            {
+                const auto index = indexAt(point);
+                if (index >= 0 && index < plotCount && nodes[index].x == point.x && nodes[index].z == point.z)
+                    externalNodes[index] = true;
+            }
+        }
+    // Bridge approaches can begin at a gate. Use the selected gates even when the
+    // adjoining external path has no unraised road segment inside this site.
+    for (const auto& connection : survey.connections)
+        if (!connection.segments.empty())
+            for (const auto point : {connection.from, connection.to}) externalNodes[indexAt(point)] = true;
+
+    constexpr float minimumBranchCost = 96, maximumBranchCost = 256;
+    constexpr std::size_t maximumBranches = 16, plotsPerBranch = 24;
+    for (std::size_t siteIndex = 0; siteIndex < survey.sites.size(); ++siteIndex)
+    {
+        auto& site = survey.sites[siteIndex];
+        std::vector<int> junctions;
+        for (const auto position : site.plots)
+        {
+            const int node = indexAt(position);
+            if (externalNodes[node]) junctions.push_back(node);
+        }
+        const bool hasExternalRoad = !junctions.empty();
+        if (!hasExternalRoad)
+        {
+            int start = -1;
+            double distance = unreachable;
+            for (const auto position : site.plots)
+            {
+                const int node = indexAt(position);
+                if (roads[node].empty()) continue;
+                const auto candidate = std::hypot(Difference(position.x, site.center.x), Difference(position.z, site.center.z));
+                if (candidate >= distance) continue;
+                start = node;
+                distance = candidate;
+            }
+            if (start < 0) continue;
+            junctions.push_back(start);
+        }
+        const auto budget = (std::min)(maximumBranches, (site.plots.size() + plotsPerBranch - 1) / plotsPerBranch);
+        for (std::size_t branch = 0; branch < budget; ++branch)
+        {
+            const auto paths = FindGroundPaths(roads, junctions, cancel);
+            if (cancel.load()) return false;
+            int target = -1;
+            float furthest = branch == 0 && !hasExternalRoad ? 0.0f : minimumBranchCost;
+            for (const auto position : site.plots)
+            {
+                const int node = indexAt(position);
+                const auto cost = paths[node].cost;
+                if (cost <= furthest || cost == unreachable) continue;
+                target = node;
+                furthest = cost;
+            }
+            if (target < 0) break;
+            while (paths[target].cost > maximumBranchCost) target = paths[target].previous;
+
+            CityConnection road;
+            road.fromSite = road.toSite = siteIndex;
+            road.kind = CityConnectionKind::Road;
+            road.to = nodes[target];
+            road.groundRouteCost = paths[target].cost;
+            int node = target;
+            for (; paths[node].previous >= 0; node = paths[node].previous)
+            {
+                const auto& path = paths[node];
+                road.segments.push_back({nodes[path.previous], nodes[node], path.kind});
+                if (path.kind == CityConnectionKind::Ramp) road.kind = path.kind;
+            }
+            road.from = nodes[node];
+            std::reverse(road.segments.begin(), road.segments.end());
+            // Keep every graph junction on the centerline for later branches.
+            site.internalRoads.push_back(std::move(road));
+            for (node = target; paths[node].previous >= 0; node = paths[node].previous) junctions.push_back(node);
+        }
+    }
+    return true;
+}
 }
 
 CityConnection AssessCityConnection(WorldPosition from, WorldPosition to, const TerrainSampler& sampleAt)
@@ -573,15 +690,14 @@ bool OverlapsCell(const std::array<GroundOffset, 3>& triangle, int x, int z)
 bool PlanBuildingLots(CitySiteSurvey& survey, WorldPosition origin, const std::vector<int>& plotOwners,
     const TerrainSampler& sampleAt, const std::atomic_bool& cancel)
 {
-    if (std::none_of(survey.connections.begin(), survey.connections.end(),
-        [](const auto& connection) { return !connection.segments.empty(); })) return !cancel.load();
+    if (survey.sites.empty()) return !cancel.load();
     struct Cell { bool reserved = false, groundRoad = false, assigned = false; };
     std::vector<Cell> cells(lotGridWidth * lotGridWidth);
     const auto inside = [](int x, int z)
     { return x >= 0 && x < lotGridWidth && z >= 0 && z < lotGridWidth; };
     const auto at = [&](int x, int z) -> Cell& { return cells[z * lotGridWidth + x]; };
     const auto owner = [&](int x, int z) { return plotOwners[(z / cellsPerPlot) * plotWidth + x / cellsPerPlot]; };
-    for (const auto& connection : survey.connections)
+    const auto reserveRoad = [&](const CityConnection& connection)
     {
         if (cancel.load()) return false;
         for (const auto& strip : BuildCityRoadStrips(connection))
@@ -607,7 +723,13 @@ bool PlanBuildingLots(CitySiteSurvey& survey, WorldPosition origin, const std::v
                         at(x, z).groundRoad |= strip.kind != CityConnectionKind::Bridge;
                     }
         }
-    }
+        return true;
+    };
+    for (const auto& connection : survey.connections)
+        if (!reserveRoad(connection)) return false;
+    for (const auto& site : survey.sites)
+        for (const auto& road : site.internalRoads)
+            if (!reserveRoad(road)) return false;
 
     constexpr int minimum = 2, maximum = 4;
     constexpr std::array<std::pair<int, int>, 4> directions{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
@@ -811,6 +933,7 @@ CitySiteSurvey SurveyCitySites(WorldPosition center, const TerrainSampler& sampl
     nodes.reserve(plots.size());
     for (const auto& plot : plots) nodes.push_back(plot.position);
     if (!RouteCitySites(result, nodes, entrances, sampleAt, cancel)) return {CitySurveyStatus::Canceled, {}, {}};
+    if (!PlanInternalRoads(result, origin, nodes, owners, sampleAt, cancel)) return {CitySurveyStatus::Canceled, {}, {}};
     if (!PlanBuildingLots(result, origin, owners, sampleAt, cancel)) return {CitySurveyStatus::Canceled, {}, {}};
     return result;
 }

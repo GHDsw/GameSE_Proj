@@ -44,6 +44,7 @@ public:
             const int value = bytes[0] + bytes[1] * 256;
             height = value < 32768 ? value : value - 65536;
             if (height < -500 || height > 9000) throw std::runtime_error("Wuyi elevation outside supported range");
+            highest_ = (std::max)(highest_, static_cast<float>(height));
         }
         if (input.peek() != std::char_traits<char>::eof()) throw std::runtime_error("Unexpected Wuyi elevation data");
     }
@@ -65,6 +66,28 @@ public:
 
     float Height(WorldPosition point) const { return Height(static_cast<float>(point.x), static_cast<float>(point.z)); }
 
+    bool GroundOccluded(float x, float z, float groundHeight) const
+    {
+        // Toward the quarter-view camera, x and z decrease together. At the same
+        // screen position the sight line rises by the distance moved along either axis.
+        constexpr float clearance = 2;
+        const float rayStart = groundHeight + clearance;
+        const float limit = (std::min)({x, z, highest_ - rayStart});
+        if (limit <= 0) return false;
+        const auto covered = [&](float distance)
+        { return Height(x - distance, z - distance) > rayStart + distance; };
+        // The ray is parallel to the diagonal inside each cell. Its height
+        // difference from terrain is linear between the X/Z cell boundaries.
+        for (const float axis : {x, z})
+        {
+            float distance = std::fmod(axis, static_cast<float>(spacing));
+            if (distance == 0) distance = spacing;
+            for (; distance < limit; distance += spacing)
+                if (covered(distance)) return true;
+        }
+        return covered(limit);
+    }
+
     template<std::size_t N>
     static float DistanceSquared(float x, float z, const std::array<WorldPosition, N>& line)
     {
@@ -82,5 +105,6 @@ public:
 private:
     float Elevation(int x, int z) const { return static_cast<float>(heights_[z * side + x]); }
     std::vector<int> heights_;
+    float highest_ = -500;
 };
 }

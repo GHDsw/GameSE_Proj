@@ -422,15 +422,32 @@ private:
 class WuyiTraveler final : public Actor
 {
 public:
-    WuyiTraveler() : Actor({}, 0, {}) {}
-    void Render(Renderer& renderer, const world::FloatingOrigin&, const world::CameraView&) const override
+    explicit WuyiTraveler(const world::WuyiLandscape& landscape) : Actor({}, 0, {}), landscape_(landscape) {}
+    void Render(Renderer& renderer, const world::FloatingOrigin&, const world::CameraView& camera) const override
     {
         const world::ScreenPoint robe[]{{-7, 1}, {7, 1}, {4, 14}, {-4, 14}};
         const world::ScreenPoint hat[]{{-8, 17}, {8, 17}, {3, 21}, {-3, 21}};
+        const bool hidden = landscape_.GroundOccluded(camera);
+        // The camera follows the fractional player position at ground height.
+        // Therefore the projected point at the feet is the centre of the view.
+        const world::ScreenPoint rim[]{{-12, 0}, {0, 6}, {12, 0}, {0, -6}};
+        const world::ScreenPoint center[]{{-8, 0}, {0, 3}, {8, 0}, {0, -3}};
+        renderer.DrawSolidQuad(rim, 0.07f, 0.13f, 0.15f, 1);
+        if (hidden)
+        {
+            renderer.DrawSolidQuad(center, 0.49f, 0.97f, 0.96f, 1);
+            renderer.DrawSolidQuad(robe, 0.49f, 0.97f, 0.96f, 0.48f);
+            renderer.DrawSolidRect(0, 15, 0, 6, 0.49f, 0.97f, 0.96f, 0.6f);
+            renderer.DrawSolidQuad(hat, 0.49f, 0.97f, 0.96f, 0.72f);
+            return;
+        }
+        renderer.DrawSolidQuad(center, 0.90f, 0.91f, 0.80f, 1);
         renderer.DrawSolidQuad(robe, 0.76f, 0.79f, 0.66f, 1);
         renderer.DrawSolidRect(0, 15, 0, 6, 0.73f, 0.53f, 0.39f, 1);
         renderer.DrawSolidQuad(hat, 0.37f, 0.26f, 0.19f, 1);
     }
+private:
+    const world::WuyiLandscape& landscape_;
 };
 enum class InspectionRequest { Profile, Environment, CitySites };
 using InspectionResult = std::variant<world::EnvironmentSurvey, world::CitySiteSurvey>;
@@ -581,6 +598,8 @@ void UpdateTitle(double fps)
     {
         std::wostringstream title;
         title << L"무이산 · 강호 여정 | " << wuyiObjectives[gWuyiCheckpoint];
+        if (gWuyiLandscape->GroundOccluded(gCamera)) title << L" | 산에 가려짐";
+        title << L" | 고도 " << static_cast<int>(std::lround(gWuyiLandscape->GroundHeight(gCamera))) << L"m";
         if (gWuyiCheckpoint < wuyiCheckpoints.size())
         {
             const auto target = wuyiCheckpoints[gWuyiCheckpoint];
@@ -844,7 +863,7 @@ int main(int argc, char** argv)
     gCityOverlay = cityOverlay.get();
     gScene.AddRootActor(std::move(cityOverlay));
     gCamera.pixelsPerMeter = gWuyiLandscape ? 0.65f : 1.0f;
-    if (gWuyiLandscape) gPlayer = &gScene.AddRootActor(std::make_unique<WuyiTraveler>());
+    if (gWuyiLandscape) gPlayer = &gScene.AddRootActor(std::make_unique<WuyiTraveler>(*gWuyiLandscape));
     else gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16.0f, ActorColor{0.1f, 0.9f, 0.95f, 1}));
     if (!gWuyiLandscape) gScene.AddRootActor(std::make_unique<PreparationIndicator>(gEnvironment));
     gVerificationStart = gWuyiLandscape ? world::WuyiMap::village : world::EnvironmentActor::StartPosition(gEnvironment->Seed());

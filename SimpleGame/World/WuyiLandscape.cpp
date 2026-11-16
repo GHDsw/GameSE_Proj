@@ -83,19 +83,30 @@ WuyiLandscape::WuyiLandscape(const std::filesystem::path& asset) : Actor({}, 0, 
     counts_.push_back(static_cast<GLsizei>(surface_.vertices.size()));
 }
 
+float WuyiLandscape::GroundHeight(const CameraView& camera) const
+{
+    return map_.Height(static_cast<float>(camera.position.x) + camera.offset.x,
+        static_cast<float>(camera.position.z) + camera.offset.z);
+}
+
+bool WuyiLandscape::GroundOccluded(const CameraView& camera) const
+{
+    return map_.GroundOccluded(static_cast<float>(camera.position.x) + camera.offset.x,
+        static_cast<float>(camera.position.z) + camera.offset.z, GroundHeight(camera));
+}
+
 void WuyiLandscape::Render(Renderer& renderer, const FloatingOrigin&, const CameraView& camera) const
 {
-    const float height = map_.Height(static_cast<float>(camera.position.x) + camera.offset.x,
-        static_cast<float>(camera.position.z) + camera.offset.z);
+    const float height = GroundHeight(camera);
     renderer.DrawRetainedSurface(surface_, starts_, counts_, MakeTerrainViewTransform({}, camera, height, 16384), false);
 
     if (!destination_) return;
     const float x = LocalDifference(destination_->x, camera.position.x) - camera.offset.x;
     const float z = LocalDifference(destination_->z, camera.position.z) - camera.offset.z;
     const auto target = ProjectElevated(x, z, map_.Height(*destination_) - height, camera.pixelsPerMeter);
-    const float mx = (std::max)(8.0f, camera.width * 0.5f - 24), my = (std::max)(8.0f, camera.height * 0.5f - 30);
+    const float mx = (std::max)(8.0f, camera.width * 0.5f - 24), my = (std::max)(8.0f, camera.height * 0.5f - 48);
     const float scale = (std::max)({1.0f, std::abs(target.x) / mx, std::abs(target.y) / my});
-    const float px = target.x / scale, py = target.y / scale + 16;
+    const float px = target.x / scale, py = target.y / scale + 32;
     const ScreenPoint marker[]{{px - 7, py}, {px, py + 7}, {px + 7, py}, {px, py - 7}};
     renderer.DrawSolidQuad(marker, 1, 0.77f, 0.33f, 1);
 }

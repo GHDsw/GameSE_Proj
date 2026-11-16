@@ -1,0 +1,37 @@
+#pragma once
+
+#include "ModuleMap.h"
+#include <functional>
+
+namespace wuxia
+{
+struct MacroSettings
+{
+    int width = 64, depth = 64;
+    double horizontalScale = 2, verticalScale = 0.28, compression = 0.35, smoothing = 0.55;
+    std::optional<double> datum;
+};
+struct MacroCell
+{
+    double rawHeight = 0, targetHeight = 0, slope = 0;
+    std::int64_t terrace = 0;
+    TerrainKind kind = TerrainKind::Plain;
+};
+struct MacroTerrain
+{
+    MacroSettings settings;
+    double minimum = 0, maximum = 0, datum = 0;
+    std::vector<MacroCell> cells;
+};
+using ElevationSource = std::function<double(double, double)>;
+MacroTerrain GenerateMacroTerrain(MacroSettings settings, const ElevationSource& elevation);
+double SyntheticElevation(double x, double y);
+
+struct TerrainPreview
+{
+    ModuleMap map;
+    int x = 0, y = 0;
+    std::vector<std::vector<std::size_t>> routes;
+};
+TerrainPreview GenerateTerrainPreview(const MacroTerrain& terrain, int x, int y, MapSettings settings, std::uint64_t seed);
+}

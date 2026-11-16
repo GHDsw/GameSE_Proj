@@ -1,6 +1,7 @@
 """Create the prototype's metre-grid asset from the public N27 E117 GLO-30 tile."""
 
 import argparse
+import json
 from pathlib import Path
 import struct
 
@@ -14,12 +15,15 @@ SOURCE_SPACING = 24
 LATITUDE = 27.648
 LONGITUDE = 117.926
 TILE_NAME = "Copernicus_DSM_COG_10_N27_00_E117_00_DEM"
+TILE_URL = f"https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/{TILE_NAME}/{TILE_NAME}.tif"
 
 
 def convert(source, destination):
     with Image.open(source) as raster:
         if raster.size != (3600, 3600) or raster.tag_v2.get(33922) != (0, 0, 0, 117, 28, 0):
             raise ValueError(f"Expected the original {TILE_NAME} GeoTIFF")
+        nodata_tag = raster.tag_v2.get(42113)
+        nodata = float(nodata_tag) if nodata_tag is not None else None
         elevation = np.asarray(raster, dtype=np.float64)
 
     # WGS84 local east/north metre scales around the centre of this crop.
@@ -35,8 +39,13 @@ def convert(source, destination):
     if x.min() < 0 or z.min() < 0 or x.max() + 1 >= 3600 or z.max() + 1 >= 3600:
         raise ValueError("Crop lies outside the source tile")
     fx, fz = east - x, (north - z)[:, None]
-    top = (1 - fx) * elevation[z[:, None], x] + fx * elevation[z[:, None], x + 1]
-    bottom = (1 - fx) * elevation[z[:, None] + 1, x] + fx * elevation[z[:, None] + 1, x + 1]
+    corners = [elevation[z[:, None] + dy, x + dx] for dy, dx in ((0, 0), (0, 1), (1, 0), (1, 1))]
+    for values in corners:
+        if (not np.isfinite(values).all() or (values < -500).any() or (values > 9000).any()
+                or (nodata is not None and (values == nodata).any())):
+            raise ValueError("Crop contains missing or invalid samples; select a complete source crop")
+    top = (1 - fx) * corners[0] + fx * corners[1]
+    bottom = (1 - fx) * corners[2] + fx * corners[3]
     heights = (1 - fz) * top + fz * bottom
     if not np.isfinite(heights).all() or (heights < -500).any() or (heights > 9000).any():
         raise ValueError("Crop contains invalid elevation samples")
@@ -44,6 +53,27 @@ def convert(source, destination):
     encoded = np.rint(heights).astype("<i2")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(struct.pack("<4sHH", b"WUY1", SIDE, GAME_SPACING) + encoded.tobytes())
+    metadata = {
+        "id": "wuyi-glo30",
+        "conversionVersion": 2,
+        "binaryFormat": "WUY1, little-endian signed 16-bit metres",
+        "width": SIDE,
+        "height": SIDE,
+        "sampleSpacingGameMeters": GAME_SPACING,
+        "sampleSpacingSourceMeters": SOURCE_SPACING,
+        "minimumMeters": int(encoded.min()),
+        "maximumMeters": int(encoded.max()),
+        "centerLatitude": LATITUDE,
+        "centerLongitude": LONGITUDE,
+        "source": "Copernicus GLO-30 Public, N27 E117",
+        "sourceUrl": TILE_URL,
+        "horizontalReference": "WGS 84 (EPSG:4326)",
+        "verticalReference": "EGM2008 (EPSG:3855), metres",
+        "rows": "north to south",
+        "noDataPolicy": "reject a crop if any contributing source sample is missing or invalid",
+        "attribution": "WuyiElevation.txt",
+    }
+    destination.with_suffix(".json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"{SIDE} x {SIDE} | {encoded.min()} to {encoded.max()} m | {destination}")
 
 

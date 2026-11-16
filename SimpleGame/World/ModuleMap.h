@@ -13,6 +13,7 @@ constexpr double characterRadius = 0.42;
 constexpr double boundaryWallThickness = 0.45;
 enum Direction { North, East, South, West };
 enum class SeamKind { Closed, Flat, Ramp };
+enum class TerrainKind { Plain, Hill, Mountain, Gorge, Cliff };
 inline constexpr std::array<int, 4> directionX{0, 1, 0, -1}, directionY{1, 0, -1, 0};
 inline constexpr unsigned Port(int direction) { return 1u << direction; }
 inline constexpr int Opposite(int direction) { return (direction + 2) % 4; }
@@ -31,6 +32,7 @@ struct ModuleInstance
     std::int64_t x, y, heightLevel;
     unsigned templateId, rotation, ports;
     std::uint64_t decorationSeed;
+    TerrainKind terrain = TerrainKind::Plain;
 };
 struct MapSettings
 {
@@ -44,16 +46,25 @@ struct Ground
     double elevation = 0; // Relative to the map origin's base level.
     int ramp = -1;
 };
+struct TerrainPlacement
+{
+    std::int64_t level = 0; // Relative to MapSettings::baseLevel.
+    unsigned ramps = 0;
+    TerrainKind terrain = TerrainKind::Plain;
+};
 class ModuleMap
 {
 public:
     static ModuleMap Generate(MapSettings settings, std::uint64_t seed);
+    static ModuleMap FromTerrain(MapSettings settings, const std::vector<TerrainPlacement>& cells,
+        std::size_t start, std::uint64_t seed);
     static const ModuleTemplate& Template(unsigned id);
     static unsigned RotatePorts(unsigned ports, unsigned turns);
     static Rect Rotate(Rect rectangle, unsigned turns);
     const MapSettings& Settings() const { return settings_; }
     const std::vector<ModuleInstance>& Modules() const { return modules_; }
     std::size_t Start() const { return start_; }
+    bool TerrainDriven() const { return terrainDriven_; }
     Point Center(std::size_t index) const;
     Point Edge(std::size_t index, int direction, double inward = 0) const;
     std::optional<std::size_t> Neighbor(std::size_t index, int direction) const;
@@ -69,6 +80,7 @@ private:
     MapSettings settings_;
     std::vector<ModuleInstance> modules_;
     std::size_t start_ = 0;
+    bool terrainDriven_ = false;
 };
 
 enum class Strike { Slash, Pierce, Hit };

@@ -188,6 +188,41 @@ ModuleMap ModuleMap::Generate(MapSettings settings, std::uint64_t seed)
     return map;
 }
 
+ModuleMap ModuleMap::FromTerrain(MapSettings settings, const std::vector<TerrainPlacement>& cells,
+    std::size_t start, std::uint64_t seed)
+{
+    if (settings.width <= 0 || settings.depth <= 0 || cells.empty() || start >= cells.size()
+        || cells.size() / settings.width != static_cast<std::size_t>(settings.depth)
+        || cells.size() % settings.width != 0) throw std::invalid_argument("invalid terrain placement dimensions");
+    ModuleMap map;
+    map.settings_ = settings;
+    map.start_ = start;
+    map.terrainDriven_ = true;
+    for (std::size_t i = 0; i < cells.size(); ++i)
+    {
+        const auto& cell = cells[i];
+        if (cell.level < 0 || settings.baseLevel > (std::numeric_limits<std::int64_t>::max)() - cell.level
+            || cell.ramps > 15) throw std::invalid_argument("invalid terrain placement cell");
+        const auto decoration = Random(seed);
+        const bool useGrove = cell.terrain == TerrainKind::Plain || cell.terrain == TerrainKind::Hill;
+        map.modules_.push_back({static_cast<std::int64_t>(i % settings.width), static_cast<std::int64_t>(i / settings.width),
+            settings.baseLevel + cell.level, useGrove ? 10u : 5u, static_cast<unsigned>(decoration % 4),
+            cell.ramps, decoration, cell.terrain});
+    }
+    for (std::size_t i = 0; i < cells.size(); ++i)
+        for (int d = 0; d < 4; ++d)
+        {
+            const auto next = map.Neighbor(i, d);
+            const bool ramp = (cells[i].ramps & Port(d)) != 0;
+            if (ramp && (!next || !(cells[*next].ramps & Port(Opposite(d)))
+                || std::abs(cells[i].level - cells[*next].level) != 1))
+                throw std::invalid_argument("invalid terrain ramp");
+            if (map.Seam(i, d) == SeamKind::Flat) map.modules_[i].ports |= Port(d);
+        }
+    if (!map.Validate()) throw std::runtime_error("terrain module placement is not traversable");
+    return map;
+}
+
 std::optional<Ground> ModuleMap::Sample(Point point, double radius) const
 {
     if (!std::isfinite(point.x) || !std::isfinite(point.y) || point.x < 0 || point.y < 0
@@ -274,7 +309,7 @@ bool ModuleMap::Validate() const
         const auto cell = queue[i];
         const auto& module = modules_[cell];
         const auto& model = Template(module.templateId);
-        if (RotatePorts(model.ports, module.rotation) != module.ports || (modules_.size() > 1 && !module.ports)
+        if ((!terrainDriven_ && RotatePorts(model.ports, module.rotation) != module.ports) || (modules_.size() > 1 && !module.ports)
             || !Sample(Center(cell))) return false;
         const auto combat = Placed(cell, model.arena);
         if (combat.right - combat.left < 18 || combat.top - combat.bottom < 18) return false;
@@ -315,7 +350,7 @@ bool ModuleMap::Validate() const
             if (!visited[*next]) { visited[*next] = true; queue.push_back(*next); }
         }
     }
-    return queue.size() == modules_.size() && (modules_.size() == 1 || settings_.heightBands == 1u || hasRamp);
+    return queue.size() == modules_.size() && (terrainDriven_ || modules_.size() == 1 || settings_.heightBands == 1u || hasRamp);
 }
 
 bool StrikeContains(Strike kind, Point origin, Point facing, Point target)

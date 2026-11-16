@@ -59,6 +59,9 @@ void VerifyMovement(const ModuleMap& map)
         {
             const auto next = map.Neighbor(i, d);
             const auto x = directionX[d], y = directionY[d];
+            if (next && map.Level(*next) == map.Level(i))
+                Require(map.Seam(i, d) == SeamKind::Flat && (module.ports & Port(d)),
+                    "all adjacent equal elevations become reciprocal flat seams");
             if (!(module.ports & Port(d)))
             {
                 const auto blocked = map.Move(c, {x * moduleSize, y * moduleSize});
@@ -71,12 +74,22 @@ void VerifyMovement(const ModuleMap& map)
             const auto target = map.Center(*next);
             Require(Near(map.Move(c, {target.x - c.x, target.y - c.y}), target), "open portal remains traversable");
             const auto edge = map.Edge(i, d);
-            const auto outsideDoor = Point{edge.x + y * 5 - x * 2, edge.y - x * 5 - y * 2};
-            Require(map.Sample(outsideDoor) && map.Sample(map.Move(outsideDoor, {x * 5.0, y * 5.0}))->module == i,
-                "movement cannot cross outside the portal width");
-            if (map.Level(*next) == map.Level(i)) flat = true;
+            if (map.Seam(i, d) == SeamKind::Flat)
+            {
+                for (double lateral : {-14.5, -7.0, 0.0, 7.0, 14.5})
+                {
+                    const Point start{edge.x + y * lateral - x, edge.y - x * lateral - y};
+                    const Point end{start.x + x * 2.0, start.y + y * 2.0};
+                    Require(Near(map.Move(start, {x * 2.0, y * 2.0}), end),
+                        "same-height seam is open across its width");
+                }
+                flat = true;
+            }
             else
             {
+                const auto outsideDoor = Point{edge.x + y * 5 - x * 2, edge.y - x * 5 - y * 2};
+                Require(map.Sample(outsideDoor) && map.Sample(map.Move(outsideDoor, {x * 5.0, y * 5.0}))->module == i,
+                    "height change cannot be crossed outside the ramp width");
                 const auto mid = map.Sample(edge);
                 Require(mid && std::abs(mid->elevation - (map.Level(i) + map.Level(*next)) * 0.5) < tolerance,
                     "both ramp halves agree at the seam");
@@ -117,6 +130,8 @@ int main()
             && std::any_of(expanded.Modules().begin(), expanded.Modules().end(),
                 [](const auto& m) { return m.heightLevel > 8000000001LL; }), "dimensions and levels are data-driven");
         Require(ModuleMap::Generate({1, 1, -45, 1}, 1).Validate(), "single-cell negative elevation");
+        const auto plaza = ModuleMap::Generate({2, 2, 0, 1}, 7);
+        Require(Near(plaza.Move({31, 31}, {2, 2}), {33, 33}), "four connected flat modules share a traversable corner");
         Require(StrikeContains(Strike::Slash, {}, {1, 0}, {2, 1})
             && !StrikeContains(Strike::Slash, {}, {1, 0}, {-2, 1})
             && StrikeContains(Strike::Pierce, {}, {1, 0}, {6, 0.5})

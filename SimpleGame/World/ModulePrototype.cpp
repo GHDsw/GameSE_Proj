@@ -114,11 +114,10 @@ void ModulePrototype::BuildGeometry()
                 const Point mid{(r.left + r.right) / 2, (r.bottom + r.top) / 2};
                 for (int d = 0; d < 4; ++d)
                 {
-                    if (!(instance.ports & Port(d))) continue;
-                    const auto next = *map_.Neighbor(cell, d);
+                    if (map_.Seam(cell, d) != SeamKind::Ramp) continue;
                     const double along = (mid.x - center.x) * directionY[d] - (mid.y - center.y) * directionX[d];
                     const double inward = 16 - (mid.x - center.x) * directionX[d] - (mid.y - center.y) * directionY[d];
-                    ramp |= std::abs(along) < portalHalfWidth && inward < rampDepth && map_.Level(next) != level;
+                    ramp |= std::abs(along) < portalHalfWidth && inward < rampDepth;
                 }
                 const bool inArena = mid.x > arena.left && mid.x < arena.right && mid.y > arena.bottom && mid.y < arena.top;
                 if (!ramp) Plate(r, level, Shade(ground, inArena ? 1.10f : 1.0f), draw);
@@ -135,7 +134,9 @@ void ModulePrototype::BuildGeometry()
                     (std::max)({a.x,b.x,c.x,e.x}), (std::max)({a.y,b.y,c.y,e.y})};
                 Box(top, -1.2, level + 0.5, border, draw);
             };
-            if (!(instance.ports & Port(d))) { barrier(-16, 16); continue; }
+            const auto seamKind = map_.Seam(cell, d);
+            if (seamKind == SeamKind::Flat) continue;
+            if (seamKind == SeamKind::Closed) { barrier(-16, 16); continue; }
             barrier(-16, -portalHalfWidth); barrier(portalHalfWidth, 16);
             const double other = map_.Level(*map_.Neighbor(cell, d));
             const double seam = (level + other) * 0.5;
@@ -143,25 +144,17 @@ void ModulePrototype::BuildGeometry()
             const Point b = portalPoint(cell, d, rampDepth, portalHalfWidth);
             const Point c = portalPoint(cell, d, 0, portalHalfWidth);
             const Point e = portalPoint(cell, d, 0, -portalHalfWidth);
-            if (other != level)
+            draw({{{a, level}, {b, level}, {c, seam}, {e, seam}}}, rampColor);
+            const auto side = Shade(rampColor, 0.68f);
+            Wall(a, e, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
+            Wall(b, c, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
+            for (int stripe = 1; stripe < 5; ++stripe)
             {
-                draw({{{a, level}, {b, level}, {c, seam}, {e, seam}}}, rampColor);
-                const auto side = Shade(rampColor, 0.68f);
-                Wall(a, e, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
-                Wall(b, c, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
-                for (int stripe = 1; stripe < 5; ++stripe)
-                {
-                    const double near = stripe * 1.5, far = near + 0.14;
-                    const auto h = [&](double inward) { return seam + (level - seam) * inward / rampDepth + 0.025; };
-                    draw({{{portalPoint(cell,d,near,-2.8),h(near)}, {portalPoint(cell,d,near,2.8),h(near)},
-                        {portalPoint(cell,d,far,2.8),h(far)}, {portalPoint(cell,d,far,-2.8),h(far)}}},
-                        Shade(rampColor, 0.76f));
-                }
-            }
-            else
-            {
-                const auto p = map_.Edge(cell, d, 2);
-                Plate({p.x - 1, p.y - 1, p.x + 1, p.y + 1}, level + 0.024, rampColor, draw);
+                const double near = stripe * 1.5, far = near + 0.14;
+                const auto h = [&](double inward) { return seam + (level - seam) * inward / rampDepth + 0.025; };
+                draw({{{portalPoint(cell,d,near,-2.8),h(near)}, {portalPoint(cell,d,near,2.8),h(near)},
+                    {portalPoint(cell,d,far,2.8),h(far)}, {portalPoint(cell,d,far,-2.8),h(far)}}},
+                    Shade(rampColor, 0.76f));
             }
         }
         for (const auto obstacle : model.obstacles)
@@ -189,7 +182,7 @@ void ModulePrototype::BuildGeometry()
             Plate(map_.Placed(cell, obstacle), level + 3.0, {1, 0.42f, 0.31f, 0.40f}, draw);
         for (int d = 0; d < 4; ++d)
         {
-            if (!(instance.ports & Port(d))) continue;
+            if (map_.Seam(cell, d) != SeamKind::Ramp) continue;
             const auto p = map_.Edge(cell, d, 1);
             const auto ground = map_.Sample(p);
             Plate({p.x - 0.65, p.y - 0.65, p.x + 0.65, p.y + 0.65}, ground->elevation + 0.16,

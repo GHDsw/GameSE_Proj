@@ -59,6 +59,13 @@ std::optional<std::size_t> ModuleMap::Neighbor(std::size_t index, int direction)
     if (x < 0 || y < 0 || x >= settings_.width || y >= settings_.depth) return {};
     return static_cast<std::size_t>(y) * settings_.width + static_cast<std::size_t>(x);
 }
+SeamKind ModuleMap::Seam(std::size_t index, int direction) const
+{
+    const auto next = Neighbor(index, direction);
+    if (!next) return SeamKind::Closed;
+    if (modules_[index].heightLevel == modules_[*next].heightLevel) return SeamKind::Flat;
+    return modules_[index].ports & Port(direction) ? SeamKind::Ramp : SeamKind::Closed;
+}
 Point ModuleMap::Center(std::size_t index) const
 {
     return {(static_cast<double>(modules_[index].x) + 0.5) * moduleSize,
@@ -148,9 +155,15 @@ ModuleMap ModuleMap::Generate(MapSettings settings, std::uint64_t seed)
     const auto band = static_cast<std::uint64_t>(settings.heightBands - 1);
     for (std::size_t i = 0; i < size; ++i)
     {
-        auto& module = map.modules_[i];
         const auto phase = band ? ((distance[i] + 1) / 2) % (2 * band) : 0;
-        module.heightLevel += static_cast<std::int64_t>((std::min)(phase, 2 * band - phase));
+        map.modules_[i].heightLevel += static_cast<std::int64_t>((std::min)(phase, 2 * band - phase));
+    }
+    for (std::size_t i = 0; i < size; ++i)
+        for (int d : {North, East})
+            if (const auto next = map.Neighbor(i, d); next && map.Seam(i, d) == SeamKind::Flat)
+                connect(i, *next, d);
+    for (auto& module : map.modules_)
+    {
         std::array<std::pair<unsigned, unsigned>, templates.size() * 4> candidates{};
         unsigned count = 0;
         for (const auto& model : templates)
@@ -183,14 +196,16 @@ std::optional<Ground> ModuleMap::Sample(Point point, double radius) const
         const double dx = point.x - center.x, dy = point.y - center.y;
         const double inward = half - dx * directionX[d] - dy * directionY[d];
         const double lateral = std::abs(dx * directionY[d] - dy * directionX[d]);
-        const auto next = module.ports & Port(d) ? Neighbor(index, d) : std::nullopt;
-        if (inward < radius + boundaryWallThickness && (!next || lateral + radius > portalHalfWidth)) return {};
-        if (!next || Level(*next) == ground.elevation || inward >= rampDepth) continue;
+        const auto seam = Seam(index, d);
+        if (seam == SeamKind::Flat) continue;
+        if (inward < radius + boundaryWallThickness
+            && (seam == SeamKind::Closed || lateral + radius > portalHalfWidth)) return {};
+        if (seam != SeamKind::Ramp || inward >= rampDepth) continue;
         if (lateral < portalHalfWidth + radius && lateral > portalHalfWidth - radius) return {};
         if (lateral <= portalHalfWidth - radius)
         {
             ground.ramp = d;
-            ground.elevation += (Level(*next) - ground.elevation) * (rampDepth - inward) / (2 * rampDepth);
+            ground.elevation += (Level(*Neighbor(index, d)) - ground.elevation) * (rampDepth - inward) / (2 * rampDepth);
             break;
         }
     }
@@ -203,8 +218,18 @@ bool ModuleMap::CanStep(Point from, Point to) const
     if (!a || !b) return false;
     if (a->module != b->module)
     {
+        const auto& first = modules_[a->module];
+        const auto& last = modules_[b->module];
         for (int d = 0; d < 4; ++d)
-            if ((modules_[a->module].ports & Port(d)) && Neighbor(a->module, d) == b->module) return true;
+            if (Neighbor(a->module, d) == b->module) return Seam(a->module, d) != SeamKind::Closed;
+        if (std::abs(last.x - first.x) == 1 && std::abs(last.y - first.y) == 1)
+        {
+            // A diagonal sweep is clear only if all four platforms share the level.
+            const int horizontal = last.x > first.x ? East : West;
+            const int vertical = last.y > first.y ? North : South;
+            return Seam(a->module, horizontal) == SeamKind::Flat && Seam(a->module, vertical) == SeamKind::Flat
+                && Seam(b->module, Opposite(horizontal)) == SeamKind::Flat && Seam(b->module, Opposite(vertical)) == SeamKind::Flat;
+        }
         return false;
     }
     // A sweep cannot jump from a ramp deck to the adjacent flat platform.
@@ -255,6 +280,7 @@ bool ModuleMap::Validate() const
             const auto next = Neighbor(cell, d);
             const bool linked = (module.ports & Port(d)) != 0;
             if (linked != (next && (modules_[*next].ports & Port(Opposite(d))))) return false;
+            if (Seam(cell, d) == SeamKind::Flat && !linked) return false;
             if (!linked) continue;
             const auto difference = std::abs(Level(cell) - Level(*next));
             if (difference > heightStep || !Sample(Edge(cell, d, 0.1)) || !Sample(Edge(*next, Opposite(d), 0.1))) return false;

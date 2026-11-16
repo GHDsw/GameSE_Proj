@@ -12,6 +12,7 @@ constexpr double rampDepth = 7; // Leave the full 18m arena flat inside the rese
 constexpr double characterRadius = 0.42;
 constexpr double boundaryWallThickness = 0.45;
 enum Direction { North, East, South, West };
+enum class SeamKind { Closed, Flat, Ramp };
 inline constexpr std::array<int, 4> directionX{0, 1, 0, -1}, directionY{1, 0, -1, 0};
 inline constexpr unsigned Port(int direction) { return 1u << direction; }
 inline constexpr int Opposite(int direction) { return (direction + 2) % 4; }
@@ -56,6 +57,7 @@ public:
     Point Center(std::size_t index) const;
     Point Edge(std::size_t index, int direction, double inward = 0) const;
     std::optional<std::size_t> Neighbor(std::size_t index, int direction) const;
+    SeamKind Seam(std::size_t index, int direction) const;
     Rect Placed(std::size_t index, Rect local) const;
     double Level(std::size_t index) const;
     std::optional<Ground> Sample(Point point, double radius = characterRadius) const;

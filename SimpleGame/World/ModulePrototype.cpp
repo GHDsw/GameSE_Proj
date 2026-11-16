@@ -150,7 +150,8 @@ void ModulePrototype::BuildGeometry()
             Wall(b, c, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
             for (int stripe = 1; stripe < 5; ++stripe)
             {
-                const double near = stripe * 1.5, far = near + 0.14;
+                const double near = rampDepth * stripe / 5;
+                const double far = near + rampDepth * 0.02;
                 const auto h = [&](double inward) { return seam + (level - seam) * inward / rampDepth + 0.025; };
                 draw({{{portalPoint(cell,d,near,-2.8),h(near)}, {portalPoint(cell,d,near,2.8),h(near)},
                     {portalPoint(cell,d,far,2.8),h(far)}, {portalPoint(cell,d,far,-2.8),h(far)}}},

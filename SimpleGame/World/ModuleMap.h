@@ -8,7 +8,7 @@
 namespace wuxia
 {
 constexpr double moduleSize = 32, portalHalfWidth = 3, portalDepth = 8, heightStep = 3;
-constexpr double rampDepth = 7; // Leave the full 18m arena flat inside the reserved portal area.
+constexpr double rampDepth = 4.5; // Horizontal run inside each of the two connected modules.
 constexpr double characterRadius = 0.42;
 constexpr double boundaryWallThickness = 0.45;
 enum Direction { North, East, South, West };

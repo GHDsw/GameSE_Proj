@@ -93,6 +93,11 @@ void VerifyMovement(const ModuleMap& map)
                 const auto mid = map.Sample(edge);
                 Require(mid && std::abs(mid->elevation - (map.Level(i) + map.Level(*next)) * 0.5) < tolerance,
                     "both ramp halves agree at the seam");
+                const auto approach = map.Sample(map.Edge(i, d, 4.5));
+                const auto oneMeterIn = map.Sample(map.Edge(i, d, 3.5));
+                Require(approach && approach->ramp < 0 && oneMeterIn && oneMeterIn->ramp == d
+                    && std::abs(std::abs(oneMeterIn->elevation - approach->elevation) - 1.0 / 3) < tolerance,
+                    "ramp rises three metres over a nine-metre horizontal run");
                 const auto p = map.Edge(i, d, 2);
                 const auto side = map.Move(p, {y * 5.0, -x * 5.0});
                 Require(std::abs((side.x-p.x) * y - (side.y-p.y) * x) <= portalHalfWidth - characterRadius + tolerance,

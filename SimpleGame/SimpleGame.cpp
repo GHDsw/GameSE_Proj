@@ -22,6 +22,7 @@ Licensed under the What The Hell License.
 #include "World/EnvironmentInspection.h"
 #include "World/CitySiteSurvey.h"
 #include "World/CityRouteOverlay.h"
+#include "World/WuyiLandscape.h"
 #include "World/TerrainPresentation.h"
 #include <cstring>
 #include <fstream>
@@ -36,6 +37,11 @@ std::unique_ptr<Renderer> gRenderer;
 SceneGraph gScene;
 Actor* gPlayer = nullptr;
 world::EnvironmentActor* gEnvironment = nullptr;
+world::WuyiLandscape* gWuyiLandscape = nullptr;
+bool gProceduralWorld = false;
+std::size_t gWuyiCheckpoint = 0;
+constexpr std::array wuyiCheckpoints{world::WuyiMap::village, world::WuyiMap::pass, world::WuyiMap::gate};
+constexpr std::array wuyiObjectives{L"나루터에서 서찰 받기", L"산길 표지 확인", L"산문에 서찰 전하기", L"서찰 전달 완료"};
 Actor* gGrid = nullptr;
 bool gShowGrid = false;
 bool gTerraced = true, gMonochrome = false;
@@ -413,6 +419,19 @@ public:
 private:
     const world::EnvironmentActor* environment_;
 };
+class WuyiTraveler final : public Actor
+{
+public:
+    WuyiTraveler() : Actor({}, 0, {}) {}
+    void Render(Renderer& renderer, const world::FloatingOrigin&, const world::CameraView&) const override
+    {
+        const world::ScreenPoint robe[]{{-7, 1}, {7, 1}, {4, 14}, {-4, 14}};
+        const world::ScreenPoint hat[]{{-8, 17}, {8, 17}, {3, 21}, {-3, 21}};
+        renderer.DrawSolidQuad(robe, 0.76f, 0.79f, 0.66f, 1);
+        renderer.DrawSolidRect(0, 15, 0, 6, 0.73f, 0.53f, 0.39f, 1);
+        renderer.DrawSolidQuad(hat, 0.37f, 0.26f, 0.19f, 1);
+    }
+};
 enum class InspectionRequest { Profile, Environment, CitySites };
 using InspectionResult = std::variant<world::EnvironmentSurvey, world::CitySiteSurvey>;
 std::future<InspectionResult> gInspectionJob;
@@ -558,6 +577,21 @@ bool IsHeld(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 void UpdateTitle(double fps)
 {
     const auto position = gPlayer->Position();
+    if (gWuyiLandscape)
+    {
+        std::wostringstream title;
+        title << L"무이산 · 강호 여정 | " << wuyiObjectives[gWuyiCheckpoint];
+        if (gWuyiCheckpoint < wuyiCheckpoints.size())
+        {
+            const auto target = wuyiCheckpoints[gWuyiCheckpoint];
+            const auto distance = std::hypot(static_cast<double>(target.x - position.x), static_cast<double>(target.z - position.z));
+            if (distance <= 48) title << L" | E 상호작용";
+            else title << L" | " << static_cast<int>(distance) << L"m";
+        }
+        title << L" | FPS " << static_cast<int>(fps) << L" | draw " << gRenderer->FrameDrawCallCount();
+        if (gWindow) SetWindowTextW(gWindow, title.str().c_str());
+        return;
+    }
     const auto address = world::AddressAt(position);
     world::EnvironmentSample sample;
     const bool hasSample = gEnvironment->TrySample(position, sample);
@@ -581,7 +615,8 @@ void UpdateTitle(double fps)
 }
 void RenderScene()
 {
-    glClearColor(0.015f, 0.019f, 0.035f, 1.0f);
+    if (gWuyiLandscape) glClearColor(0.10f, 0.14f, 0.14f, 1.0f);
+    else glClearColor(0.015f, 0.019f, 0.035f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (gRenderer && gPlayer)
     {
@@ -595,17 +630,25 @@ void RenderScene()
         if (seconds >= 1.0)
         {
             const double fps = gFrames / seconds;
-            std::cout << "FPS " << fps << " | draw calls " << gRenderer->FrameDrawCallCount()
-                << " | quads " << gRenderer->FrameQuadCount()
-                << " | water triangles " << gEnvironment->WaterTriangles()
-                << " | cached terrain " << gEnvironment->PatchCount()
-                << " | prepare ms " << gEnvironment->PreparationMilliseconds()
-                << " | ready " << gEnvironment->PreparedCells() << '/' << gEnvironment->RequestedCells()
-                << " | first display ms " << gEnvironment->FirstDisplayMilliseconds() << '\n';
-            std::cout << "Terrain upload bytes " << gRenderer->FrameTerrainUploadBytes()
-                << " | builds " << gEnvironment->BuildCount()
-                << " | sample cache " << gEnvironment->SampleCacheHits() << '/' << gEnvironment->SampleCacheMisses()
-                << " | render CPU ms " << std::chrono::duration<double, std::milli>(Clock::now() - renderStarted).count() << '\n';
+            if (gWuyiLandscape)
+            {
+                std::cout << "FPS " << fps << " | draw calls " << gRenderer->FrameDrawCallCount()
+                    << " | terrain upload bytes " << gRenderer->FrameTerrainUploadBytes() << '\n';
+            }
+            else
+            {
+                std::cout << "FPS " << fps << " | draw calls " << gRenderer->FrameDrawCallCount()
+                    << " | quads " << gRenderer->FrameQuadCount()
+                    << " | water triangles " << gEnvironment->WaterTriangles()
+                    << " | cached terrain " << gEnvironment->PatchCount()
+                    << " | prepare ms " << gEnvironment->PreparationMilliseconds()
+                    << " | ready " << gEnvironment->PreparedCells() << '/' << gEnvironment->RequestedCells()
+                    << " | first display ms " << gEnvironment->FirstDisplayMilliseconds() << '\n';
+                std::cout << "Terrain upload bytes " << gRenderer->FrameTerrainUploadBytes()
+                    << " | builds " << gEnvironment->BuildCount()
+                    << " | sample cache " << gEnvironment->SampleCacheHits() << '/' << gEnvironment->SampleCacheMisses()
+                    << " | render CPU ms " << std::chrono::duration<double, std::milli>(Clock::now() - renderStarted).count() << '\n';
+            }
             UpdateTitle(fps); gFrames = 0; gLastDiagnostics = now;
         }
         VerifyRenderCacheFrame();
@@ -625,9 +668,12 @@ void Update(int)
         const world::MovementInput input = gVerifyTravel ? travelLegs[gTravel.leg].input
             : world::MovementInput{IsHeld('W'), IsHeld('S'), IsHeld('A'), IsHeld('D'), IsHeld(VK_SHIFT)};
         const auto previous = gMovement;
-        const auto step = world::AdvanceMovement(gMovement, input, seconds, gCamera.pixelsPerMeter);
+        const auto step = gWuyiLandscape
+            ? world::AdvanceMovement(gMovement, input, seconds, 1, {22, 2.2})
+            : world::AdvanceMovement(gMovement, input, seconds, gCamera.pixelsPerMeter);
         world::WorldPosition moved;
-        if (world::TryMove(gPlayer->Position(), step.x, step.z, moved))
+        if (world::TryMove(gPlayer->Position(), step.x, step.z, moved)
+            && (!gWuyiLandscape || world::WuyiMap::Contains(moved)))
         {
             if (seconds > 0)
                 gCamera.travelVelocity = {static_cast<float>(step.x / seconds), static_cast<float>(step.z / seconds)};
@@ -644,6 +690,33 @@ void Update(int)
 void KeyInput(unsigned char key, int, int)
 {
     if (key == 27) { glutLeaveMainLoop(); return; }
+    if (gWuyiLandscape)
+    {
+        if (key == '+' || key == '=') gCamera.pixelsPerMeter = (std::min)(2.0f, gCamera.pixelsPerMeter * 1.4f);
+        if (key == '-' || key == '_') gCamera.pixelsPerMeter = (std::max)(0.15f, gCamera.pixelsPerMeter / 1.4f);
+        if (key == 'r' || key == 'R')
+        {
+            MoveTo(world::WuyiMap::village);
+            gWuyiCheckpoint = 0;
+            gWuyiLandscape->SetDestination(wuyiCheckpoints.front());
+        }
+        if ((key == 'e' || key == 'E') && gWuyiCheckpoint < wuyiCheckpoints.size())
+        {
+            const auto target = wuyiCheckpoints[gWuyiCheckpoint], current = gPlayer->Position();
+            if (std::hypot(static_cast<double>(target.x - current.x), static_cast<double>(target.z - current.z)) <= 48)
+            {
+                constexpr const char* messages[]{
+                    "나루터 사공 | 이 서찰을 청운문에 전해 주시오. 산길 표지를 따라 올라가면 됩니다.",
+                    "산길 표지 | 청운문 산문은 북쪽 능선 너머에 있다.",
+                    "청운문 문지기 | 서찰을 잘 받았소. 먼 길 오시느라 수고하셨소."};
+                std::cout << messages[gWuyiCheckpoint++] << '\n';
+                if (gWuyiCheckpoint < wuyiCheckpoints.size())
+                    gWuyiLandscape->SetDestination(wuyiCheckpoints[gWuyiCheckpoint]);
+                else gWuyiLandscape->SetDestination(std::nullopt);
+            }
+        }
+        return;
+    }
     if (key == '+' || key == '=') gCamera.pixelsPerMeter = (std::min)(kMaximumPixelsPerMeter, gCamera.pixelsPerMeter * 2);
     if (key == '-' || key == '_') gCamera.pixelsPerMeter = (std::max)(kMinimumPixelsPerMeter, gCamera.pixelsPerMeter * 0.5f);
     if (key >= '1' && key <= '6')
@@ -672,6 +745,7 @@ void KeyInput(unsigned char key, int, int)
 }
 void SpecialInput(int key, int, int)
 {
+    if (gWuyiLandscape) return;
     if (key == GLUT_KEY_F6)
     {
         if ((glutGetModifiers() & GLUT_ACTIVE_SHIFT) || gSurvey.stops.empty()) RequestInspection(InspectionRequest::Environment);
@@ -717,8 +791,10 @@ int main(int argc, char** argv)
         const bool travel = std::strcmp(argv[i], "--verify-travel") == 0;
         const bool image = std::strncmp(argv[i], imagePrefix, std::strlen(imagePrefix)) == 0;
         const bool travelCapture = std::strncmp(argv[i], travelCapturePrefix, std::strlen(travelCapturePrefix)) == 0;
-        if (verify || image || travel || travelCapture)
+        const bool procedural = std::strcmp(argv[i], "--procedural-world") == 0;
+        if (verify || image || travel || travelCapture || procedural)
         {
+            gProceduralWorld |= procedural;
             gVerifyRenderCache |= verify || image;
             gVerifyTravel |= travel || travelCapture;
             if (image) gVerificationImage = argv[i] + std::strlen(imagePrefix);
@@ -748,14 +824,30 @@ int main(int argc, char** argv)
     if (!gRenderer->IsInitialized()) { std::cerr << "렌더러 초기화 실패\n"; return 1; }
     auto environment = std::make_unique<world::EnvironmentActor>();
     gEnvironment = environment.get(); gScene.AddRootActor(std::move(environment));
+    if (!gProceduralWorld && !gVerifyRenderCache && !gVerifyTravel)
+    {
+        wchar_t executable[MAX_PATH]{};
+        const auto length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+        if (!length || length >= MAX_PATH) { std::cerr << "실행 파일 경로를 읽을 수 없습니다.\n"; return 1; }
+        try
+        {
+            const auto asset = std::filesystem::path(executable).parent_path() / "Assets" / "WuyiElevation.bin";
+            auto landscape = std::make_unique<world::WuyiLandscape>(asset);
+            gWuyiLandscape = landscape.get();
+            gScene.AddRootActor(std::move(landscape));
+            gEnvironment->SetVisible(false);
+        }
+        catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+    }
     gGrid = &gScene.AddRootActor(std::make_unique<CoordinateGridActor>()); gGrid->SetVisible(false);
     auto cityOverlay = std::make_unique<world::CityRouteOverlay>(*gEnvironment);
     gCityOverlay = cityOverlay.get();
     gScene.AddRootActor(std::move(cityOverlay));
-    gCamera.pixelsPerMeter = 1.0f;
-    gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16.0f, ActorColor{ 0.1f, 0.9f, 0.95f, 1 }));
-    gScene.AddRootActor(std::make_unique<PreparationIndicator>(gEnvironment));
-    gVerificationStart = world::EnvironmentActor::StartPosition(gEnvironment->Seed());
+    gCamera.pixelsPerMeter = gWuyiLandscape ? 0.65f : 1.0f;
+    if (gWuyiLandscape) gPlayer = &gScene.AddRootActor(std::make_unique<WuyiTraveler>());
+    else gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16.0f, ActorColor{0.1f, 0.9f, 0.95f, 1}));
+    if (!gWuyiLandscape) gScene.AddRootActor(std::make_unique<PreparationIndicator>(gEnvironment));
+    gVerificationStart = gWuyiLandscape ? world::WuyiMap::village : world::EnvironmentActor::StartPosition(gEnvironment->Seed());
     MoveTo(gVerificationStart);
     gLastUpdate = gLastDiagnostics = Clock::now();
     UpdateTitle(0);

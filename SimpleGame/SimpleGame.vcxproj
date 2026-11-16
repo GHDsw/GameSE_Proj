@@ -166,6 +166,8 @@
     <ClInclude Include="World\EnvironmentInspection.h" />
     <ClInclude Include="World\CitySiteSurvey.h" />
     <ClInclude Include="World\CityRouteOverlay.h" />
+    <ClInclude Include="World\WuyiMap.h" />
+    <ClInclude Include="World\WuyiLandscape.h" />
     <ClInclude Include="World\Hydrology.h" />
     <ClInclude Include="World\LakeTopology.h" />
     <ClInclude Include="World\WaterBalance.h" />
@@ -202,6 +204,7 @@
     <ClCompile Include="World\EnvironmentActor.cpp" />
     <ClCompile Include="World\CitySiteSurvey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\CityRouteOverlay.cpp" />
+    <ClCompile Include="World\WuyiLandscape.cpp" />
     <ClCompile Include="Renderer.cpp" />
     <ClCompile Include="RendererQuad.cpp" />
     <ClCompile Include="SimpleGame.cpp" />
@@ -222,10 +225,12 @@
   <Target Name="CopyRuntimeFiles" AfterTargets="Build">
     <ItemGroup>
       <RuntimeShaders Include="$(ProjectDir)Shaders\*.vs;$(ProjectDir)Shaders\*.fs" />
+      <RuntimeAssets Include="$(ProjectDir)Assets\WuyiElevation.bin;$(ProjectDir)Assets\WuyiElevation.txt" />
       <RuntimeLibraries Include="$(ProjectDir)..\x64\$(Configuration)\*.dll" Condition="'$(Platform)'=='x64'" />
       <RuntimeLibraries Include="$(ProjectDir)..\$(Configuration)\*.dll" Condition="'$(Platform)'=='Win32'" />
     </ItemGroup>
     <Copy SourceFiles="@(RuntimeShaders)" DestinationFolder="$(OutDir)Shaders" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(RuntimeAssets)" DestinationFolder="$(OutDir)Assets" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(RuntimeLibraries)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
 </Project>

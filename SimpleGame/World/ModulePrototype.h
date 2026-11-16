@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Scene/Actor.h"
-#include "ModuleMap.h"
+#include "MacroTerrain.h"
 #include "PlayerMovement.h"
 #include <memory>
 #include <string>
@@ -11,11 +11,13 @@ namespace wuxia
 class ModulePrototype final : public Actor
 {
 public:
-    explicit ModulePrototype(std::uint64_t seed);
+    explicit ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro = {});
     void Regenerate(std::uint64_t seed);
     void Tick(double seconds, world::MovementInput input);
     void Key(unsigned char key);
     void ToggleDebug();
+    void CycleAtlas();
+    void SelectRegion(int dx, int dy);
     bool EditingSeed() const { return editingSeed_; }
     void CancelSeedEdit();
     void Follow(world::CameraView& camera) const;
@@ -25,11 +27,15 @@ public:
 
 private:
     void BuildGeometry();
+    void RenderAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void Attack(Strike kind);
     void MoveEnemy(double seconds);
     double PlayerHeight() const;
 
     ModuleMap map_;
+    std::optional<MacroTerrain> macro_;
+    std::vector<std::vector<std::size_t>> routes_;
+    int regionX_ = 0, regionY_ = 0, atlasMode_ = 0;
     std::uint64_t seed_ = 0;
     std::unique_ptr<Renderer::RetainedSurface> surface_;
     std::vector<GLint> terrainStarts_{0}, debugStarts_;

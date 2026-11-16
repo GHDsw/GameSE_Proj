@@ -1,5 +1,7 @@
 # v3 작업 및 브랜치 운영
 
+`v3/wuxia-dem-modules`은 기존 모듈 맵에 무이산 DEM과 거시 지형 변환을 연결한 실험이다. 현재 기본 실행과 지도 조작은 WUXIA_DEM_MODULES.md를 따른다.
+
 `v3/wuxia-module-map`은 무협 모듈 맵 기술 프로토타입이다. 현재의 실행 방법과 조작은 WUXIA_MODULE_PROTOTYPE.md를 따른다.
 
 2026-11-16 기준 `v3/wuxia-earth-prototype`은 `1504058`에서 분기한 무협 실지형 실험이다. 이 브랜치의 기본 실행과 조작은 WUYI_PROTOTYPE.md를 따른다. 아래 기록은 이전 절차 생성 작업의 흐름을 설명한다.

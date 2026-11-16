@@ -794,7 +794,17 @@ void SpecialInput(int key, int, int)
 {
     if (gModulePrototype)
     {
-        if (key == GLUT_KEY_F3) gModulePrototype->ToggleDebug();
+        try
+        {
+            if (key == GLUT_KEY_F3) gModulePrototype->ToggleDebug();
+            if (key == GLUT_KEY_F4) gModulePrototype->CycleAtlas();
+            if (key == GLUT_KEY_LEFT) gModulePrototype->SelectRegion(-1, 0);
+            if (key == GLUT_KEY_RIGHT) gModulePrototype->SelectRegion(1, 0);
+            if (key == GLUT_KEY_DOWN) gModulePrototype->SelectRegion(0, -1);
+            if (key == GLUT_KEY_UP) gModulePrototype->SelectRegion(0, 1);
+            gModulePrototype->Follow(gCamera);
+        }
+        catch (const std::exception& error) { std::cerr << "모듈 생성 실패 | " << error.what() << '\n'; }
         return;
     }
     if (gWuyiLandscape) return;
@@ -832,10 +842,17 @@ void Close()
     if (gInspectionCancel) gInspectionCancel->store(true);
     gRenderer.reset();
 }
+std::filesystem::path WuyiElevationPath()
+{
+    wchar_t executable[MAX_PATH]{};
+    const auto length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+    if (!length || length >= MAX_PATH) throw std::runtime_error("실행 파일 경로를 읽을 수 없습니다.");
+    return std::filesystem::path(executable).parent_path() / "Assets" / "WuyiElevation.bin";
+}
 }
 int main(int argc, char** argv)
 {
-    bool wuyiMap = false;
+    bool wuyiMap = false, moduleOnly = false, syntheticDem = false;
     for (int i = 1; i < argc; ++i)
     {
         constexpr const char* imagePrefix = "--verify-render-cache-image=";
@@ -846,9 +863,13 @@ int main(int argc, char** argv)
         const bool travelCapture = std::strncmp(argv[i], travelCapturePrefix, std::strlen(travelCapturePrefix)) == 0;
         const bool procedural = std::strcmp(argv[i], "--procedural-world") == 0;
         const bool wuyi = std::strcmp(argv[i], "--wuyi-world") == 0;
-        if (verify || image || travel || travelCapture || procedural || wuyi)
+        const bool oldModules = std::strcmp(argv[i], "--module-only") == 0;
+        const bool synthetic = std::strcmp(argv[i], "--synthetic-dem") == 0;
+        if (verify || image || travel || travelCapture || procedural || wuyi || oldModules || synthetic)
         {
             wuyiMap |= wuyi;
+            moduleOnly |= oldModules;
+            syntheticDem |= synthetic;
             gProceduralWorld |= procedural;
             gVerifyRenderCache |= verify || image;
             gVerifyTravel |= travel || travelCapture;
@@ -882,7 +903,25 @@ int main(int argc, char** argv)
     {
         try
         {
-            auto prototype = std::make_unique<wuxia::ModulePrototype>(20261116);
+            std::optional<wuxia::MacroTerrain> macro;
+            if (!moduleOnly)
+            {
+                const auto asset = WuyiElevationPath();
+                if (!syntheticDem && std::filesystem::exists(asset))
+                {
+                    const world::WuyiMap dem(asset);
+                    macro = wuxia::GenerateMacroTerrain({}, [&](double x, double y)
+                    {
+                        return dem.Height(static_cast<float>(x), static_cast<float>(world::WuyiMap::extent - y));
+                    });
+                }
+                else
+                {
+                    std::cout << "합성 고도 데이터 사용\n";
+                    macro = wuxia::GenerateMacroTerrain({}, wuxia::SyntheticElevation);
+                }
+            }
+            auto prototype = std::make_unique<wuxia::ModulePrototype>(20261116, std::move(macro));
             gModulePrototype = prototype.get();
             gScene.AddRootActor(std::move(prototype));
             gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, true));
@@ -899,13 +938,9 @@ int main(int argc, char** argv)
         gEnvironment = environment.get(); gScene.AddRootActor(std::move(environment));
         if (wuyiMap && !gProceduralWorld && !gVerifyRenderCache && !gVerifyTravel)
         {
-            wchar_t executable[MAX_PATH]{};
-            const auto length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
-            if (!length || length >= MAX_PATH) { std::cerr << "실행 파일 경로를 읽을 수 없습니다.\n"; return 1; }
             try
             {
-                const auto asset = std::filesystem::path(executable).parent_path() / "Assets" / "WuyiElevation.bin";
-                auto landscape = std::make_unique<world::WuyiLandscape>(asset);
+                auto landscape = std::make_unique<world::WuyiLandscape>(WuyiElevationPath());
                 gWuyiLandscape = landscape.get();
                 gScene.AddRootActor(std::move(landscape));
                 gEnvironment->SetVisible(false);

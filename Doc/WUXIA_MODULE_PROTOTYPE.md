@@ -1,6 +1,6 @@
 # 무협 모듈 맵 프로토타입
 
-Visual Studio에서 SimpleGame을 빌드하고 실행하면 모듈 맵이 열린다. 첫 시드는 `20261116`이다. 실지형 무이산 실험은 실행 인수 `--wuyi-world`, 이전 절차 생성 지형은 `--procedural-world`로 열 수 있다.
+DEM 연동 브랜치에서 기존 시드 기반 모듈 맵은 Visual Studio 실행 인수 `--module-only`로 연다. 첫 시드는 `20261116`이다. 기본 실행의 DEM 모듈 지도는 WUXIA_DEM_MODULES.md를 참고한다. 실지형 무이산 실험은 `--wuyi-world`, 이전 절차 생성 지형은 `--procedural-world`로 열 수 있다.
 
 ## 조작
 

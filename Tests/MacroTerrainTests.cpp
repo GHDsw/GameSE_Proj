@@ -14,7 +14,9 @@ void Require(bool result, const char* message) { if (!result) throw std::runtime
 void CheckRoutes(const TerrainPreview& preview)
 {
     const auto& map = preview.map;
-    Require(map.Validate() && map.TerrainDriven() && map.Modules().size() == 25, "playable terrain module preview");
+    const auto& settings = map.Settings();
+    Require(map.Validate() && map.TerrainDriven()
+        && map.Modules().size() == static_cast<std::size_t>(settings.width) * settings.depth, "playable terrain module preview");
     Require(!preview.routes.empty() && preview.routes.front().front() == map.Start(), "primary route starts at the arena");
     for (const auto& route : preview.routes)
         for (std::size_t i = 1; i < route.size(); ++i)
@@ -73,6 +75,17 @@ int main()
         const auto peak = std::max_element(defaultPreview.map.Modules().begin(), defaultPreview.map.Modules().end(),
             [](const auto& a, const auto& b) { return a.heightLevel < b.heightLevel; })->heightLevel;
         CheckRoutes(defaultPreview);
+        MapSettings fullSettings;
+        fullSettings.width = terrain.settings.width;
+        fullSettings.depth = terrain.settings.depth;
+        const auto full = GenerateTerrainPreview(terrain, 0, 0, fullSettings, 20261116);
+        CheckRoutes(full);
+        Require(full.map.Modules().size() == 4096 && full.routes.front().size() > 64,
+            "full map has 4096 playable modules and a cross-region route");
+        const auto end = full.map.Center(full.routes.front().back());
+        Require(end.x > 32 && end.y > 32 && end.x < 2048 && end.y < 2048, "route ends inside the full map");
+        std::cout << "Full DEM map: " << full.map.Modules().size() << " modules, "
+            << full.routes.front().size() << " waypoints on the main route.\n";
         for (; seed < 128; ++seed)
         {
             x = static_cast<int>((seed * 17 + 5) % 60);

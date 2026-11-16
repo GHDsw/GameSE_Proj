@@ -12,7 +12,8 @@ namespace wuxia
 {
 namespace
 {
-constexpr float depthRange = 4096;
+constexpr float depthRange = 16384;
+constexpr int previewModules = 5, renderBlockModules = 8;
 constexpr double pi = 3.14159265358979323846;
 struct Vertex { Point point; double height; };
 using Face = std::array<Vertex, 4>;
@@ -77,8 +78,8 @@ ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain>
     if (macro_)
     {
         // Start where the Wuyi valley meets the surrounding foothills.
-        regionX_ = std::clamp(macro_->settings.width / 2 + 6, 0, (std::max)(0, macro_->settings.width - 5));
-        regionY_ = std::clamp(macro_->settings.depth / 2 + 2, 0, (std::max)(0, macro_->settings.depth - 5));
+        regionX_ = std::clamp(macro_->settings.width / 2 + 6, 0, macro_->settings.width - PreviewWidth());
+        regionY_ = std::clamp(macro_->settings.depth / 2 + 2, 0, macro_->settings.depth - PreviewDepth());
     }
     Regenerate(seed);
 }
@@ -87,7 +88,10 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
 {
     if (macro_)
     {
-        auto preview = GenerateTerrainPreview(*macro_, regionX_, regionY_, {}, seed);
+        MapSettings settings;
+        settings.width = fullMap_ ? macro_->settings.width : PreviewWidth();
+        settings.depth = fullMap_ ? macro_->settings.depth : PreviewDepth();
+        auto preview = GenerateTerrainPreview(*macro_, fullMap_ ? 0 : regionX_, fullMap_ ? 0 : regionY_, settings, seed);
         map_ = std::move(preview.map);
         routes_ = std::move(preview.routes);
     }
@@ -119,7 +123,7 @@ void ModulePrototype::BuildGeometry()
         p.x += directionY[d] * along; p.y -= directionX[d] * along;
         return p;
     };
-    for (std::size_t cell = 0; cell < map_.Modules().size(); ++cell)
+    const auto drawTerrain = [&](std::size_t cell)
     {
         const auto& instance = map_.Modules()[cell];
         const auto& model = ModuleMap::Template(instance.templateId);
@@ -200,9 +204,8 @@ void ModulePrototype::BuildGeometry()
             constexpr RenderTint rock{0.56f, 0.57f, 0.55f, 1}, wood{0.53f, 0.34f, 0.21f, 1};
             Box(shape, level, level + height, model.visualStyle ? wood : rock, draw);
         }
-    }
-    const auto terrainCount = static_cast<GLsizei>(surface->vertices.size());
-    for (std::size_t cell = 0; cell < map_.Modules().size(); ++cell)
+    };
+    const auto drawDebug = [&](std::size_t cell)
     {
         const auto& instance = map_.Modules()[cell];
         const auto& model = ModuleMap::Template(instance.templateId);
@@ -224,7 +227,34 @@ void ModulePrototype::BuildGeometry()
             Plate({p.x - 0.65, p.y - 0.65, p.x + 0.65, p.y + 0.65}, ground->elevation + 0.16,
                 {0.99f, 0.87f, 0.45f, 0.95f}, draw);
         }
-    }
+    };
+    std::vector<RenderBlock> blocks;
+    const auto& settings = map_.Settings();
+    const auto count = [&]() { return static_cast<GLsizei>(surface->vertices.size()); };
+    for (int y0 = 0; y0 < settings.depth; y0 += renderBlockModules)
+        for (int x0 = 0; x0 < settings.width; x0 += renderBlockModules)
+        {
+            const int x1 = (std::min)(x0 + renderBlockModules, settings.width);
+            const int y1 = (std::min)(y0 + renderBlockModules, settings.depth);
+            const auto build = [&](auto emit)
+            {
+                const auto first = count();
+                for (int y = y0; y < y1; ++y)
+                    for (int x = x0; x < x1; ++x) emit(static_cast<std::size_t>(y) * settings.width + x);
+                return DrawRange{first, count() - first};
+            };
+            const auto terrain = build(drawTerrain), debug = build(drawDebug);
+            const auto first = surface->vertices[terrain.first].point;
+            RenderBlock block{first.x, first.x, first.y, first.y, terrain, debug};
+            for (GLint i = terrain.first + 1; i < count(); ++i)
+            {
+                const auto p = surface->vertices[i].point;
+                block.left = (std::min)(block.left, p.x); block.right = (std::max)(block.right, p.x);
+                block.bottom = (std::min)(block.bottom, p.y); block.top = (std::max)(block.top, p.y);
+            }
+            blocks.push_back(block);
+        }
+    const auto routeStart = count();
     for (const auto& route : routes_)
         for (std::size_t i = 1; i < route.size(); ++i)
         {
@@ -240,9 +270,8 @@ void ModulePrototype::BuildGeometry()
                 break;
             }
         }
-    terrainCounts_ = {terrainCount};
-    debugStarts_ = {terrainCount};
-    debugCounts_ = {static_cast<GLsizei>(surface->vertices.size()) - terrainCount};
+    debugRoutes_ = {routeStart, count() - routeStart};
+    blocks_ = std::move(blocks);
     surface_ = std::move(surface);
 }
 
@@ -312,7 +341,18 @@ void ModulePrototype::Key(unsigned char key)
         }
         return;
     }
-    if (atlasMode_ && (key == '\r' || key == '\n')) { atlasMode_ = 0; return; }
+    if (atlasMode_ && (key == '\r' || key == '\n'))
+    {
+        if (fullMap_)
+        {
+            const auto index = static_cast<std::size_t>(regionY_ + PreviewDepth() / 2) * map_.Settings().width
+                + regionX_ + PreviewWidth() / 2;
+            player_ = map_.Center(index);
+            strikeTimer_ = 0;
+        }
+        atlasMode_ = 0;
+        return;
+    }
     switch (key)
     {
     case 'i': case 'I': editingSeed_ = true; break;
@@ -328,14 +368,24 @@ void ModulePrototype::Key(unsigned char key)
 
 void ModulePrototype::ToggleDebug() { debug_ = !debug_; }
 void ModulePrototype::CycleAtlas() { if (macro_) atlasMode_ = (atlasMode_ + 1) % 6; }
+int ModulePrototype::PreviewWidth() const { return (std::min)(previewModules, macro_->settings.width); }
+int ModulePrototype::PreviewDepth() const { return (std::min)(previewModules, macro_->settings.depth); }
+void ModulePrototype::TogglePreviewSize()
+{
+    if (!macro_ || editingSeed_) return;
+    fullMap_ = !fullMap_;
+    try { Regenerate(seed_); }
+    catch (...) { fullMap_ = !fullMap_; throw; }
+}
 void ModulePrototype::SelectRegion(int dx, int dy)
 {
     if (!macro_ || !atlasMode_ || editingSeed_) return;
-    const int x = std::clamp(regionX_ + dx, 0, macro_->settings.width - map_.Settings().width);
-    const int y = std::clamp(regionY_ + dy, 0, macro_->settings.depth - map_.Settings().depth);
+    const int x = std::clamp(regionX_ + dx, 0, macro_->settings.width - PreviewWidth());
+    const int y = std::clamp(regionY_ + dy, 0, macro_->settings.depth - PreviewDepth());
     if (x == regionX_ && y == regionY_) return;
     const int previousX = regionX_, previousY = regionY_;
     regionX_ = x; regionY_ = y;
+    if (fullMap_) return;
     try { Regenerate(seed_); }
     catch (...) { regionX_ = previousX; regionY_ = previousY; throw; }
 }
@@ -351,7 +401,7 @@ std::wstring ModulePrototype::Title(double fps) const
     const auto ground = map_.Sample(player_);
     const auto& module = map_.Modules()[ground->module];
     std::wostringstream title;
-    title << L"모듈 강호 | 시드 " << seed_;
+    title << L"모듈 강호 " << map_.Settings().width << L'×' << map_.Settings().depth << L" | 시드 " << seed_;
     if (editingSeed_) title << L" | 시드 입력 " << std::wstring(seedInput_.begin(), seedInput_.end()) << L" (Enter 적용)";
     else if (atlasMode_)
     {
@@ -369,7 +419,7 @@ std::wstring ModulePrototype::Title(double fps) const
             title << L" | 출입구 ";
             for (int d = West; d >= North; --d) title << ((module.ports & Port(d)) ? L'1' : L'0');
             title << L" | 모듈 " << module.x << L',' << module.y;
-            if (macro_) title << L" | 지도 셀 " << module.x + regionX_ << L',' << module.y + regionY_;
+            if (macro_ && !fullMap_) title << L" | 지도 셀 " << module.x + regionX_ << L',' << module.y + regionY_;
         }
         title << L" | 적 " << enemyHealth_ << L"/3 | FPS " << static_cast<int>(fps);
     }
@@ -381,8 +431,22 @@ void ModulePrototype::Render(Renderer& renderer, const world::FloatingOrigin&, c
     if (atlasMode_) { RenderAtlas(renderer, camera); return; }
     const auto height = PlayerHeight();
     const auto view = world::MakeTerrainViewTransform({}, camera, static_cast<float>(height), depthRange);
-    renderer.DrawRetainedSurface(*surface_, terrainStarts_, terrainCounts_, view, false);
-    if (debug_) renderer.DrawRetainedSurface(*surface_, debugStarts_, debugCounts_, view, true);
+    std::vector<GLint> terrainStarts, debugStarts;
+    std::vector<GLsizei> terrainCounts, debugCounts;
+    terrainStarts.reserve(blocks_.size()); terrainCounts.reserve(blocks_.size());
+    for (const auto& block : blocks_)
+    {
+        if (block.right * view.scaleX + view.offsetX < -1 || block.left * view.scaleX + view.offsetX > 1
+            || block.top * view.scaleY + view.offsetY < -1 || block.bottom * view.scaleY + view.offsetY > 1) continue;
+        terrainStarts.push_back(block.terrain.first); terrainCounts.push_back(block.terrain.count);
+        if (debug_) { debugStarts.push_back(block.debug.first); debugCounts.push_back(block.debug.count); }
+    }
+    renderer.DrawRetainedSurface(*surface_, terrainStarts, terrainCounts, view, false);
+    if (debug_)
+    {
+        if (debugRoutes_.count) { debugStarts.push_back(debugRoutes_.first); debugCounts.push_back(debugRoutes_.count); }
+        renderer.DrawRetainedSurface(*surface_, debugStarts, debugCounts, view, true);
+    }
     if (strikeTimer_ <= 0) return;
     const RenderTint color = strike_ == Strike::Slash ? RenderTint{0.98f, 0.65f, 0.22f, 0.5f}
         : strike_ == Strike::Pierce ? RenderTint{0.42f, 0.84f, 1, 0.5f} : RenderTint{0.98f, 0.37f, 0.37f, 0.5f};
@@ -457,8 +521,7 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
                 : RenderTint{0.12f + 0.78f * value, 0.20f + 0.62f * value, 0.32f + 0.33f * value, 1};
             rectangle(left + x * size, bottom + y * size, size, size, tint);
         }
-    const float x0 = left + regionX_ * size, y0 = bottom + regionY_ * size;
-    const auto& settings = map_.Settings();
+    const float x0 = left + (fullMap_ ? 0 : regionX_) * size, y0 = bottom + (fullMap_ ? 0 : regionY_) * size;
     if (atlasMode_ == 5)
     {
         for (std::size_t i = 0; i < map_.Modules().size(); ++i)
@@ -497,10 +560,14 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
             size * 0.52f, size * 0.52f, {0.35f,0.96f,0.81f,1});
     }
     constexpr RenderTint outline{0.96f,0.90f,0.68f,1};
-    const float w = settings.width * size, h = settings.depth * size;
-    rectangle(x0 - 1, y0 - 1, w + 2, 2, outline);
-    rectangle(x0 - 1, y0 + h - 1, w + 2, 2, outline);
-    rectangle(x0 - 1, y0 - 1, 2, h + 2, outline);
-    rectangle(x0 + w - 1, y0 - 1, 2, h + 2, outline);
+    const auto position = map_.Modules()[map_.Sample(player_)->module];
+    rectangle(x0 + (position.x + 0.25f) * size, y0 + (position.y + 0.25f) * size,
+        size * 0.5f, size * 0.5f, {0.87f,0.93f,1,1});
+    const float w = PreviewWidth() * size, h = PreviewDepth() * size;
+    const float focusX = left + regionX_ * size, focusY = bottom + regionY_ * size;
+    rectangle(focusX - 1, focusY - 1, w + 2, 2, outline);
+    rectangle(focusX - 1, focusY + h - 1, w + 2, 2, outline);
+    rectangle(focusX - 1, focusY - 1, 2, h + 2, outline);
+    rectangle(focusX + w - 1, focusY - 1, 2, h + 2, outline);
 }
 }

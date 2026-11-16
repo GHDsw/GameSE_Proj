@@ -729,7 +729,7 @@ void KeyInput(unsigned char key, int, int)
             if (!gModulePrototype->EditingSeed() && (key == '+' || key == '='))
                 gCamera.pixelsPerMeter = (std::min)(32.0f, gCamera.pixelsPerMeter * 1.35f);
             else if (!gModulePrototype->EditingSeed() && (key == '-' || key == '_'))
-                gCamera.pixelsPerMeter = (std::max)(1.5f, gCamera.pixelsPerMeter / 1.35f);
+                gCamera.pixelsPerMeter = (std::max)(0.18f, gCamera.pixelsPerMeter / 1.35f);
             else gModulePrototype->Key(key);
             gModulePrototype->Follow(gCamera);
         }
@@ -798,6 +798,7 @@ void SpecialInput(int key, int, int)
         {
             if (key == GLUT_KEY_F3) gModulePrototype->ToggleDebug();
             if (key == GLUT_KEY_F4) gModulePrototype->CycleAtlas();
+            if (key == GLUT_KEY_F5) gModulePrototype->TogglePreviewSize();
             if (key == GLUT_KEY_LEFT) gModulePrototype->SelectRegion(-1, 0);
             if (key == GLUT_KEY_RIGHT) gModulePrototype->SelectRegion(1, 0);
             if (key == GLUT_KEY_DOWN) gModulePrototype->SelectRegion(0, -1);

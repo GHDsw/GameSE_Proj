@@ -17,6 +17,7 @@ public:
     void Key(unsigned char key);
     void ToggleDebug();
     void CycleAtlas();
+    void TogglePreviewSize();
     void SelectRegion(int dx, int dy);
     bool EditingSeed() const { return editingSeed_; }
     void CancelSeedEdit();
@@ -31,15 +32,25 @@ private:
     void Attack(Strike kind);
     void MoveEnemy(double seconds);
     double PlayerHeight() const;
+    int PreviewWidth() const;
+    int PreviewDepth() const;
+
+    struct DrawRange { GLint first = 0; GLsizei count = 0; };
+    struct RenderBlock
+    {
+        float left, right, bottom, top;
+        DrawRange terrain, debug;
+    };
 
     ModuleMap map_;
     std::optional<MacroTerrain> macro_;
     std::vector<std::vector<std::size_t>> routes_;
     int regionX_ = 0, regionY_ = 0, atlasMode_ = 0;
+    bool fullMap_ = true;
     std::uint64_t seed_ = 0;
     std::unique_ptr<Renderer::RetainedSurface> surface_;
-    std::vector<GLint> terrainStarts_{0}, debugStarts_;
-    std::vector<GLsizei> terrainCounts_, debugCounts_;
+    std::vector<RenderBlock> blocks_;
+    DrawRange debugRoutes_;
     Point player_, enemy_, facing_{1, 0}, strikeOrigin_, strikeFacing_;
     Strike strike_ = Strike::Slash;
     double strikeTimer_ = 0, strikeHeight_ = 0;

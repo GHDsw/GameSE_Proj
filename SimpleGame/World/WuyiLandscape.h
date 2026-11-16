@@ -19,8 +19,8 @@ public:
 private:
     WuyiMap map_;
     mutable Renderer::RetainedSurface surface_;
-    std::vector<GLint> starts_;
-    std::vector<GLsizei> counts_;
+    std::vector<GLint> terrainStarts_{0}, sceneryStarts_;
+    std::vector<GLsizei> terrainCounts_, sceneryCounts_, combinedCounts_;
     std::optional<WorldPosition> destination_ = WuyiMap::village;
 };
 }

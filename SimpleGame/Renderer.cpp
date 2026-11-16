@@ -86,6 +86,9 @@ Renderer::Renderer(int width, int height)
     retainedLocation_ = glGetUniformLocation(program_, "u_Retained");
     viewLocation_ = glGetUniformLocation(program_, "u_View");
     depthLocation_ = glGetUniformLocation(program_, "u_Depth");
+    fadePassLocation_ = glGetUniformLocation(program_, "u_FadePass");
+    fadeLocation_ = glGetUniformLocation(program_, "u_Fade");
+    fadeCenterLocation_ = glGetUniformLocation(program_, "u_FadeCenter");
     glGenBuffers(1, &buffer_);
     vertices_.reserve(24000);
     initialized_ = buffer_ != 0;
@@ -136,7 +139,7 @@ void Renderer::EndFrame()
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 void Renderer::DrawRetainedSurface(RetainedSurface& surface, const std::vector<GLint>& starts,
-    const std::vector<GLsizei>& counts, SurfaceTransform transform, bool transparent)
+    const std::vector<GLsizei>& counts, SurfaceTransform transform, bool transparent, const TerrainFade* fade)
 {
     static_assert(sizeof(SurfaceVertex) == sizeof(Vertex), "Retained vertex layout must match the shader");
     if (!initialized_ || starts.empty() || starts.size() != counts.size()) return;
@@ -160,8 +163,39 @@ void Renderer::DrawRetainedSurface(RetainedSurface& surface, const std::vector<G
     glUniform1i(retainedLocation_, 1);
     glUniform4f(viewLocation_, transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY);
     glUniform2f(depthLocation_, transform.depthScale, transform.depthOffset);
+    const auto draw = [&]()
+    {
+        glMultiDrawArrays(GL_TRIANGLES, starts.data(), counts.data(), static_cast<GLsizei>(starts.size()));
+        ++drawCalls_;
+        for (const auto count : counts) quadCount_ += count / 6;
+    };
+    if (fade)
+    {
+        const float x = width_ * 0.5f, y = height_ * 0.5f + 12;
+        glUniform2f(fadeCenterLocation_, x, y);
+        glUniform4f(fadeLocation_, fade->depth, fade->innerRadius, fade->outerRadius, fade->opacity);
+        glUniform1i(fadePassLocation_, 1);
+        draw();
+
+        // Pick the nearest cut-out fragment before blending so overlapping
+        // slopes do not stack up and become opaque again.
+        const int radius = static_cast<int>(fade->outerRadius) + 1;
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(static_cast<int>(x) - radius, static_cast<int>(y) - radius, 2 * radius + 1, 2 * radius + 1);
+        glUniform1i(fadePassLocation_, 2);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        draw();
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthFunc(GL_EQUAL);
+        glDepthMask(GL_FALSE);
+        draw();
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LEQUAL);
+        glDisable(GL_SCISSOR_TEST);
+        glUniform1i(fadePassLocation_, 0);
+        return;
+    }
     glDepthMask(transparent ? GL_FALSE : GL_TRUE);
-    glMultiDrawArrays(GL_TRIANGLES, starts.data(), counts.data(), static_cast<GLsizei>(starts.size())); ++drawCalls_;
-    for (const auto count : counts) quadCount_ += count / 6;
+    draw();
     glDepthMask(GL_TRUE);
 }

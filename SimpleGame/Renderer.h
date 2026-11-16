@@ -22,6 +22,10 @@ public:
         RetainedSurface& operator=(const RetainedSurface&) = delete;
     };
     using SurfaceTransform = world::TerrainViewTransform;
+    struct TerrainFade
+    {
+        float depth, innerRadius, outerRadius, opacity;
+    };
     Renderer(int width, int height);
     ~Renderer();
     bool IsInitialized() const { return initialized_; }
@@ -32,7 +36,8 @@ public:
     std::size_t FrameQuadCount() const { return quadCount_; }
     std::size_t FrameTerrainUploadBytes() const { return terrainUploadBytes_; }
     void DrawRetainedSurface(RetainedSurface& surface, const std::vector<GLint>& starts,
-        const std::vector<GLsizei>& counts, SurfaceTransform transform, bool transparent);
+        const std::vector<GLsizei>& counts, SurfaceTransform transform, bool transparent,
+        const TerrainFade* fade = nullptr);
     void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
     void DrawSolidQuad(const world::ScreenPoint (&corners)[4], float r, float g, float b, float a);
     void DrawSurfaceQuad(const std::array<SurfaceVertex, 4>& corners);
@@ -49,5 +54,6 @@ private:
     std::uint64_t drawCalls_ = 0;
     std::size_t quadCount_ = 0, terrainUploadBytes_ = 0;
     GLint retainedLocation_ = -1, viewLocation_ = -1, depthLocation_ = -1;
+    GLint fadePassLocation_ = -1, fadeLocation_ = -1, fadeCenterLocation_ = -1;
     bool initialized_ = false;
 };

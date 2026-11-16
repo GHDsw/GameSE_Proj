@@ -49,6 +49,7 @@ WuyiLandscape::WuyiLandscape(const std::filesystem::path& asset) : Actor({}, 0, 
                 vertex(fx + cell, fz + cell, c, color), vertex(fx, fz + cell, d, color));
         }
 
+    const auto terrainVertices = static_cast<GLsizei>(surface_.vertices.size());
     const auto pavilion = [&](WorldPosition point, float halfWidth, float wallHeight)
     {
         const float x = static_cast<float>(point.x), z = static_cast<float>(point.z);
@@ -79,8 +80,11 @@ WuyiLandscape::WuyiLandscape(const std::filesystem::path& asset) : Actor({}, 0, 
     pavilion(WuyiMap::gate, 21, 20);
     pavilion({1670, 846}, 13, 13);
     pavilion({1722, 848}, 13, 13);
-    starts_.push_back(0);
-    counts_.push_back(static_cast<GLsizei>(surface_.vertices.size()));
+    const auto totalVertices = static_cast<GLsizei>(surface_.vertices.size());
+    terrainCounts_.push_back(terrainVertices);
+    sceneryStarts_.push_back(terrainVertices);
+    sceneryCounts_.push_back(totalVertices - terrainVertices);
+    combinedCounts_.push_back(totalVertices);
 }
 
 float WuyiLandscape::GroundHeight(const CameraView& camera) const
@@ -98,7 +102,16 @@ bool WuyiLandscape::GroundOccluded(const CameraView& camera) const
 void WuyiLandscape::Render(Renderer& renderer, const FloatingOrigin&, const CameraView& camera) const
 {
     const float height = GroundHeight(camera);
-    renderer.DrawRetainedSurface(surface_, starts_, counts_, MakeTerrainViewTransform({}, camera, height, 16384), false);
+    const auto transform = MakeTerrainViewTransform({}, camera, height, 16384);
+    if (GroundOccluded(camera))
+    {
+        // The player's contact point is at NDC depth 0.5, which maps to
+        // window depth 0.75. Leave a small gap to preserve the ground at the feet.
+        const Renderer::TerrainFade fade{0.75f - 2 * transform.depthScale, 48, 112, 0.28f};
+        renderer.DrawRetainedSurface(surface_, sceneryStarts_, sceneryCounts_, transform, false);
+        renderer.DrawRetainedSurface(surface_, terrainStarts_, terrainCounts_, transform, false, &fade);
+    }
+    else renderer.DrawRetainedSurface(surface_, terrainStarts_, combinedCounts_, transform, false);
 
     if (!destination_) return;
     const float x = LocalDifference(destination_->x, camera.position.x) - camera.offset.x;

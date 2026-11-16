@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
-    [ValidateSet('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests')]
-    [string[]]$Tests = @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests')
+    [ValidateSet('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests','ModuleMapTests')]
+    [string[]]$Tests = @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests','ModuleMapTests')
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -23,6 +23,7 @@ try {
         if ($Configuration -eq 'Debug') { $v3Flags += @('/Od','/RTC1','/MDd') }
         else { $v3Flags += '/O2' }
         $v3Sources = @("Tests/$v3Test.cpp")
+        if ($v3Test -eq 'ModuleMapTests') { $v3Sources += 'SimpleGame/World/ModuleMap.cpp' }
         if ($v3Test -in @('EnvironmentTests','TerrainPresentationTests','TerrainCacheTests')) { $v3Sources += 'SimpleGame/World/Environment.cpp' }
         if ($v3Test -in @('EnvironmentTests','WatershedTests')) { $v3Sources += 'SimpleGame/World/CitySiteSurvey.cpp' }
         if ($v3Test -eq 'HydrologyTests') { $v3Sources += @('SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }

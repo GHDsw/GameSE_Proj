@@ -31,12 +31,13 @@ bool SameMap(const ModuleMap& a, const ModuleMap& b)
 
 void VerifyMovement(const ModuleMap& map)
 {
-    bool ramp = false, flat = false;
+    bool ramp = false, flat = false, higher = false;
     std::size_t seamCount = 0;
     for (std::size_t i = 0; i < map.Modules().size(); ++i)
     {
         const auto& module = map.Modules()[i];
-        Require(module.heightLevel == 0 || module.heightLevel == 1, "default height bands");
+        Require(module.heightLevel >= 0, "default elevations start at zero");
+        higher |= module.heightLevel > 1;
         const auto c = map.Center(i);
         Require(Near(map.Move(c, {5, -4}), {c.x + 5, c.y - 4}), "free movement inside the arena");
         const auto arena = map.Placed(i, ModuleMap::Template(module.templateId).arena);
@@ -87,6 +88,8 @@ void VerifyMovement(const ModuleMap& map)
             }
             else
             {
+                Require(std::abs(map.Level(i) - map.Level(*next)) == heightStep,
+                    "every open ramp joins consecutive levels");
                 const auto outsideDoor = Point{edge.x + y * 5 - x * 2, edge.y - x * 5 - y * 2};
                 Require(map.Sample(outsideDoor) && map.Sample(map.Move(outsideDoor, {x * 5.0, y * 5.0}))->module == i,
                     "height change cannot be crossed outside the ramp width");
@@ -107,6 +110,7 @@ void VerifyMovement(const ModuleMap& map)
         }
     }
     Require(ramp && flat, "default worlds include level paths and elevation changes");
+    Require(higher, "default worlds extend above the former height cap");
     Require(seamCount >= map.Modules().size(), "default worlds have at least one alternate route");
 }
 }
@@ -130,13 +134,21 @@ int main()
             Require(SameMap(map, ModuleMap::Generate({}, seed)), "same seed generates the same map");
             VerifyMovement(map);
         }
-        const auto expanded = ModuleMap::Generate({3, 7, 8000000000LL, 8}, 42);
-        Require(expanded.Modules().size() == 21 && expanded.Validate()
+        const auto expanded = ModuleMap::Generate({1, 41, 8000000000LL, {}}, 42);
+        Require(expanded.Modules().size() == 41 && expanded.Validate()
             && std::any_of(expanded.Modules().begin(), expanded.Modules().end(),
-                [](const auto& m) { return m.heightLevel > 8000000001LL; }), "dimensions and levels are data-driven");
+                [](const auto& m) { return m.heightLevel == 8000000010LL; }), "uncapped levels extend with the graph");
+        const auto sample = ModuleMap::Generate({}, 20261116);
+        const auto highest = std::max_element(sample.Modules().begin(), sample.Modules().end(),
+            [](const auto& a, const auto& b) { return a.heightLevel < b.heightLevel; });
+        std::cout << "Default startup seed highest level: " << highest->heightLevel << '\n';
         Require(ModuleMap::Generate({1, 1, -45, 1}, 1).Validate(), "single-cell negative elevation");
         const auto plaza = ModuleMap::Generate({2, 2, 0, 1}, 7);
         Require(Near(plaza.Move({31, 31}, {2, 2}), {33, 33}), "four connected flat modules share a traversable corner");
+        bool rejectedOverflow = false;
+        try { ModuleMap::Generate({1, 2, (std::numeric_limits<std::int64_t>::max)(), {}}, 7); }
+        catch (const std::overflow_error&) { rejectedOverflow = true; }
+        Require(rejectedOverflow, "height overflow is detected before storing the level");
         Require(StrikeContains(Strike::Slash, {}, {1, 0}, {2, 1})
             && !StrikeContains(Strike::Slash, {}, {1, 0}, {-2, 1})
             && StrikeContains(Strike::Pierce, {}, {1, 0}, {6, 0.5})

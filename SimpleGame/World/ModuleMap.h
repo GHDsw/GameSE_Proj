@@ -36,7 +36,7 @@ struct MapSettings
 {
     int width = 5, depth = 5;
     std::int64_t baseLevel = 0;
-    unsigned heightBands = 2;
+    std::optional<unsigned> heightBands; // Set only when a specific test needs bounded levels.
 };
 struct Ground
 {

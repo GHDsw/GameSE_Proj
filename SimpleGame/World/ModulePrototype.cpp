@@ -78,7 +78,10 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     strikeTimer_ = 0;
     enemyHealth_ = 3;
     BuildGeometry();
-    std::cout << "모듈 맵 생성 | 시드 " << seed_ << " | 모듈 " << map_.Modules().size() << "개\n";
+    const auto highest = std::max_element(map_.Modules().begin(), map_.Modules().end(),
+        [](const auto& a, const auto& b) { return a.heightLevel < b.heightLevel; });
+    std::cout << "모듈 맵 생성 | 시드 " << seed_ << " | 모듈 " << map_.Modules().size()
+        << "개 | 최고 고도 " << map_.Level(static_cast<std::size_t>(highest - map_.Modules().begin())) << "m\n";
 }
 
 void ModulePrototype::BuildGeometry()
@@ -100,7 +103,8 @@ void ModulePrototype::BuildGeometry()
         const auto& model = ModuleMap::Template(instance.templateId);
         const auto center = map_.Center(cell);
         const auto level = map_.Level(cell);
-        RenderTint ground = level == 0 ? RenderTint{0.38f, 0.49f, 0.35f, 1} : RenderTint{0.61f, 0.49f, 0.32f, 1};
+        const auto warmth = static_cast<float>(level / (level + 6));
+        RenderTint ground{0.38f + 0.35f * warmth, 0.49f + 0.04f * warmth, 0.35f - 0.09f * warmth, 1};
         if (model.visualStyle) ground = Shade(ground, 0.90f);
         constexpr double rampStart = moduleSize * 0.5 - rampDepth;
         constexpr std::array cuts{-16.0, -rampStart, -portalHalfWidth, portalHalfWidth, rampStart, 16.0};

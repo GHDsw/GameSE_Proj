@@ -87,8 +87,7 @@ double ModuleMap::Level(std::size_t index) const
 
 ModuleMap ModuleMap::Generate(MapSettings settings, std::uint64_t seed)
 {
-    if (settings.width <= 0 || settings.depth <= 0 || settings.heightBands == 0
-        || settings.baseLevel > (std::numeric_limits<std::int64_t>::max)() - (settings.heightBands - 1)
+    if (settings.width <= 0 || settings.depth <= 0 || settings.heightBands == 0u
         || static_cast<std::size_t>(settings.width) > std::vector<ModuleInstance>{}.max_size() / settings.depth)
         throw std::invalid_argument("invalid module map settings");
     ModuleMap map;
@@ -152,11 +151,21 @@ ModuleMap ModuleMap::Generate(MapSettings settings, std::uint64_t seed)
             queue.push_back(next);
         }
     }
-    const auto band = static_cast<std::uint64_t>(settings.heightBands - 1);
     for (std::size_t i = 0; i < size; ++i)
     {
-        const auto phase = band ? ((distance[i] + 1) / 2) % (2 * band) : 0;
-        map.modules_[i].heightLevel += static_cast<std::int64_t>((std::min)(phase, 2 * band - phase));
+        // Neighbours differ by at most one in graph distance. Share a terrace
+        // across two distances so open routes include level stretches as well.
+        auto rise = static_cast<std::uint64_t>(distance[i] / 2 + distance[i] % 2);
+        if (settings.heightBands)
+        {
+            const auto band = static_cast<std::uint64_t>(*settings.heightBands - 1);
+            const auto phase = band ? rise % (2 * band) : 0;
+            rise = (std::min)(phase, 2 * band - phase);
+        }
+        const auto delta = static_cast<std::int64_t>(rise);
+        if (settings.baseLevel > (std::numeric_limits<std::int64_t>::max)() - delta)
+            throw std::overflow_error("module elevation exceeds the coordinate range");
+        map.modules_[i].heightLevel += delta;
     }
     for (std::size_t i = 0; i < size; ++i)
         for (int d : {North, East})
@@ -306,7 +315,7 @@ bool ModuleMap::Validate() const
             if (!visited[*next]) { visited[*next] = true; queue.push_back(*next); }
         }
     }
-    return queue.size() == modules_.size() && (modules_.size() == 1 || settings_.heightBands == 1 || hasRamp);
+    return queue.size() == modules_.size() && (modules_.size() == 1 || settings_.heightBands == 1u || hasRamp);
 }
 
 bool StrikeContains(Strike kind, Point origin, Point facing, Point target)

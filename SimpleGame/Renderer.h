@@ -49,7 +49,7 @@ private:
     void FlushDynamic();
     void BindVertices(GLuint buffer);
     std::vector<Vertex> vertices_;
-    GLuint buffer_ = 0, program_ = 0;
+    GLuint buffer_ = 0, program_ = 0, vertexArray_ = 0;
     int width_ = 800, height_ = 800;
     std::uint64_t drawCalls_ = 0;
     std::size_t quadCount_ = 0, terrainUploadBytes_ = 0;

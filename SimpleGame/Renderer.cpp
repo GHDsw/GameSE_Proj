@@ -90,14 +90,16 @@ Renderer::Renderer(int width, int height)
     fadeLocation_ = glGetUniformLocation(program_, "u_Fade");
     fadeCenterLocation_ = glGetUniformLocation(program_, "u_FadeCenter");
     glGenBuffers(1, &buffer_);
+    glGenVertexArrays(1, &vertexArray_);
     vertices_.reserve(24000);
-    initialized_ = buffer_ != 0;
+    initialized_ = buffer_ != 0 && vertexArray_ != 0;
 }
 
 Renderer::~Renderer()
 {
     if (!wglGetCurrentContext()) return;
     if (buffer_) glDeleteBuffers(1, &buffer_);
+    if (vertexArray_) glDeleteVertexArrays(1, &vertexArray_);
     if (program_) glDeleteProgram(program_);
 }
 
@@ -112,6 +114,7 @@ Renderer::RetainedSurface::~RetainedSurface()
 }
 void Renderer::BeginFrame()
 {
+    glBindVertexArray(vertexArray_);
     vertices_.clear(); drawCalls_ = 0; quadCount_ = 0; terrainUploadBytes_ = 0;
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE);
     glDisable(GL_CULL_FACE); glEnable(GL_BLEND);
@@ -137,6 +140,7 @@ void Renderer::EndFrame()
     FlushDynamic();
     glDisableVertexAttribArray(0); glDisableVertexAttribArray(1);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
 }
 void Renderer::DrawRetainedSurface(RetainedSurface& surface, const std::vector<GLint>& starts,
     const std::vector<GLsizei>& counts, SurfaceTransform transform, bool transparent, const TerrainFade* fade)

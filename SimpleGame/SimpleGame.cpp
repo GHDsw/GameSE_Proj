@@ -23,6 +23,7 @@ Licensed under the What The Hell License.
 #include "World/CitySiteSurvey.h"
 #include "World/CityRouteOverlay.h"
 #include "World/WuyiLandscape.h"
+#include "World/ModulePrototype.h"
 #include "World/TerrainPresentation.h"
 #include <cstring>
 #include <fstream>
@@ -38,6 +39,7 @@ SceneGraph gScene;
 Actor* gPlayer = nullptr;
 world::EnvironmentActor* gEnvironment = nullptr;
 world::WuyiLandscape* gWuyiLandscape = nullptr;
+wuxia::ModulePrototype* gModulePrototype = nullptr;
 bool gProceduralWorld = false;
 std::size_t gWuyiCheckpoint = 0;
 constexpr std::array wuyiCheckpoints{world::WuyiMap::village, world::WuyiMap::pass, world::WuyiMap::gate};
@@ -582,6 +584,11 @@ bool IsHeld(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 
 void UpdateTitle(double fps)
 {
+    if (gModulePrototype)
+    {
+        if (gWindow) SetWindowTextW(gWindow, gModulePrototype->Title(fps).c_str());
+        return;
+    }
     const auto position = gPlayer->Position();
     if (gWuyiLandscape)
     {
@@ -623,10 +630,10 @@ void UpdateTitle(double fps)
 }
 void RenderScene()
 {
-    if (gWuyiLandscape) glClearColor(0.10f, 0.14f, 0.14f, 1.0f);
+    if (gWuyiLandscape || gModulePrototype) glClearColor(0.10f, 0.14f, 0.14f, 1.0f);
     else glClearColor(0.015f, 0.019f, 0.035f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (gRenderer && gPlayer)
+    if (gRenderer && (gPlayer || gModulePrototype))
     {
         const auto renderStarted = Clock::now();
         gRenderer->BeginFrame();
@@ -638,7 +645,7 @@ void RenderScene()
         if (seconds >= 1.0)
         {
             const double fps = gFrames / seconds;
-            if (gWuyiLandscape)
+            if (gWuyiLandscape || gModulePrototype)
             {
                 std::cout << "FPS " << fps << " | draw calls " << gRenderer->FrameDrawCallCount()
                     << " | terrain upload bytes " << gRenderer->FrameTerrainUploadBytes() << '\n';
@@ -670,6 +677,18 @@ void Update(int)
     const double seconds = std::chrono::duration<double>(now - gLastUpdate).count();
     gLastUpdate = now;
     gCamera.travelVelocity = {};
+    if (gModulePrototype)
+    {
+        const auto input = GetForegroundWindow() == gWindow
+            ? world::MovementInput{IsHeld('W'), IsHeld('S'), IsHeld('A'), IsHeld('D'), IsHeld(VK_SHIFT)}
+            : world::MovementInput{};
+        gModulePrototype->Tick(seconds, input);
+        gModulePrototype->Follow(gCamera);
+        gOrigin.Rebase(gCamera.position);
+        glutPostRedisplay();
+        glutTimerFunc(16, Update, 0);
+        return;
+    }
     if (!gVerifyRenderCache && gPlayer
         && (gVerifyTravel ? gTravel.leg >= 0 : GetForegroundWindow() == gWindow))
     {
@@ -697,6 +716,26 @@ void Update(int)
 }
 void KeyInput(unsigned char key, int, int)
 {
+    if (gModulePrototype)
+    {
+        if (key == 27)
+        {
+            if (gModulePrototype->EditingSeed()) gModulePrototype->CancelSeedEdit();
+            else glutLeaveMainLoop();
+            return;
+        }
+        try
+        {
+            if (!gModulePrototype->EditingSeed() && (key == '+' || key == '='))
+                gCamera.pixelsPerMeter = (std::min)(32.0f, gCamera.pixelsPerMeter * 1.35f);
+            else if (!gModulePrototype->EditingSeed() && (key == '-' || key == '_'))
+                gCamera.pixelsPerMeter = (std::max)(1.5f, gCamera.pixelsPerMeter / 1.35f);
+            else gModulePrototype->Key(key);
+            gModulePrototype->Follow(gCamera);
+        }
+        catch (const std::exception& error) { std::cerr << "모듈 생성 실패 | " << error.what() << '\n'; }
+        return;
+    }
     if (key == 27) { glutLeaveMainLoop(); return; }
     if (gWuyiLandscape)
     {
@@ -753,6 +792,11 @@ void KeyInput(unsigned char key, int, int)
 }
 void SpecialInput(int key, int, int)
 {
+    if (gModulePrototype)
+    {
+        if (key == GLUT_KEY_F3) gModulePrototype->ToggleDebug();
+        return;
+    }
     if (gWuyiLandscape) return;
     if (key == GLUT_KEY_F6)
     {
@@ -791,6 +835,7 @@ void Close()
 }
 int main(int argc, char** argv)
 {
+    bool wuyiMap = false;
     for (int i = 1; i < argc; ++i)
     {
         constexpr const char* imagePrefix = "--verify-render-cache-image=";
@@ -800,8 +845,10 @@ int main(int argc, char** argv)
         const bool image = std::strncmp(argv[i], imagePrefix, std::strlen(imagePrefix)) == 0;
         const bool travelCapture = std::strncmp(argv[i], travelCapturePrefix, std::strlen(travelCapturePrefix)) == 0;
         const bool procedural = std::strcmp(argv[i], "--procedural-world") == 0;
-        if (verify || image || travel || travelCapture || procedural)
+        const bool wuyi = std::strcmp(argv[i], "--wuyi-world") == 0;
+        if (verify || image || travel || travelCapture || procedural || wuyi)
         {
+            wuyiMap |= wuyi;
             gProceduralWorld |= procedural;
             gVerifyRenderCache |= verify || image;
             gVerifyTravel |= travel || travelCapture;
@@ -821,7 +868,8 @@ int main(int argc, char** argv)
     std::cout << std::unitbuf;
     glutInit(&argc, argv);
     glutInitContextVersion(3, 3);
-    glutInitContextProfile(GLUT_COMPATIBILITY_PROFILE);
+    const bool moduleMap = !wuyiMap && !gProceduralWorld && !gVerifyRenderCache && !gVerifyTravel;
+    glutInitContextProfile(moduleMap ? GLUT_CORE_PROFILE : GLUT_COMPATIBILITY_PROFILE);
     glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowSize(kWindowSize, kWindowSize);
     glutSetOption(GLUT_ACTION_ON_WINDOW_CLOSE, GLUT_ACTION_GLUTMAINLOOP_RETURNS);
@@ -830,33 +878,51 @@ int main(int argc, char** argv)
     gWindow = WindowFromDC(wglGetCurrentDC());
     gRenderer = std::make_unique<Renderer>(kWindowSize, kWindowSize);
     if (!gRenderer->IsInitialized()) { std::cerr << "렌더러 초기화 실패\n"; return 1; }
-    auto environment = std::make_unique<world::EnvironmentActor>();
-    gEnvironment = environment.get(); gScene.AddRootActor(std::move(environment));
-    if (!gProceduralWorld && !gVerifyRenderCache && !gVerifyTravel)
+    if (moduleMap)
     {
-        wchar_t executable[MAX_PATH]{};
-        const auto length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
-        if (!length || length >= MAX_PATH) { std::cerr << "실행 파일 경로를 읽을 수 없습니다.\n"; return 1; }
         try
         {
-            const auto asset = std::filesystem::path(executable).parent_path() / "Assets" / "WuyiElevation.bin";
-            auto landscape = std::make_unique<world::WuyiLandscape>(asset);
-            gWuyiLandscape = landscape.get();
-            gScene.AddRootActor(std::move(landscape));
-            gEnvironment->SetVisible(false);
+            auto prototype = std::make_unique<wuxia::ModulePrototype>(20261116);
+            gModulePrototype = prototype.get();
+            gScene.AddRootActor(std::move(prototype));
+            gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, true));
+            gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, false));
+            gCamera.pixelsPerMeter = 8;
+            gModulePrototype->Follow(gCamera);
+            gOrigin.Rebase(gCamera.position);
         }
-        catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+        catch (const std::exception& error) { std::cerr << "모듈 생성 실패 | " << error.what() << '\n'; return 1; }
     }
-    gGrid = &gScene.AddRootActor(std::make_unique<CoordinateGridActor>()); gGrid->SetVisible(false);
-    auto cityOverlay = std::make_unique<world::CityRouteOverlay>(*gEnvironment);
-    gCityOverlay = cityOverlay.get();
-    gScene.AddRootActor(std::move(cityOverlay));
-    gCamera.pixelsPerMeter = gWuyiLandscape ? 0.65f : 1.0f;
-    if (gWuyiLandscape) gPlayer = &gScene.AddRootActor(std::make_unique<WuyiTraveler>());
-    else gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16.0f, ActorColor{0.1f, 0.9f, 0.95f, 1}));
-    if (!gWuyiLandscape) gScene.AddRootActor(std::make_unique<PreparationIndicator>(gEnvironment));
-    gVerificationStart = gWuyiLandscape ? world::WuyiMap::village : world::EnvironmentActor::StartPosition(gEnvironment->Seed());
-    MoveTo(gVerificationStart);
+    else
+    {
+        auto environment = std::make_unique<world::EnvironmentActor>();
+        gEnvironment = environment.get(); gScene.AddRootActor(std::move(environment));
+        if (wuyiMap && !gProceduralWorld && !gVerifyRenderCache && !gVerifyTravel)
+        {
+            wchar_t executable[MAX_PATH]{};
+            const auto length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+            if (!length || length >= MAX_PATH) { std::cerr << "실행 파일 경로를 읽을 수 없습니다.\n"; return 1; }
+            try
+            {
+                const auto asset = std::filesystem::path(executable).parent_path() / "Assets" / "WuyiElevation.bin";
+                auto landscape = std::make_unique<world::WuyiLandscape>(asset);
+                gWuyiLandscape = landscape.get();
+                gScene.AddRootActor(std::move(landscape));
+                gEnvironment->SetVisible(false);
+            }
+            catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+        }
+        gGrid = &gScene.AddRootActor(std::make_unique<CoordinateGridActor>()); gGrid->SetVisible(false);
+        auto cityOverlay = std::make_unique<world::CityRouteOverlay>(*gEnvironment);
+        gCityOverlay = cityOverlay.get();
+        gScene.AddRootActor(std::move(cityOverlay));
+        gCamera.pixelsPerMeter = gWuyiLandscape ? 0.65f : 1.0f;
+        if (gWuyiLandscape) gPlayer = &gScene.AddRootActor(std::make_unique<WuyiTraveler>());
+        else gPlayer = &gScene.AddRootActor(std::make_unique<Actor>(world::WorldPosition{}, 16.0f, ActorColor{0.1f, 0.9f, 0.95f, 1}));
+        if (!gWuyiLandscape) gScene.AddRootActor(std::make_unique<PreparationIndicator>(gEnvironment));
+        gVerificationStart = gWuyiLandscape ? world::WuyiMap::village : world::EnvironmentActor::StartPosition(gEnvironment->Seed());
+        MoveTo(gVerificationStart);
+    }
     gLastUpdate = gLastDiagnostics = Clock::now();
     UpdateTitle(0);
     glutIgnoreKeyRepeat(1);

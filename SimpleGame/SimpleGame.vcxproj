@@ -168,6 +168,8 @@
     <ClInclude Include="World\CityRouteOverlay.h" />
     <ClInclude Include="World\WuyiMap.h" />
     <ClInclude Include="World\WuyiLandscape.h" />
+    <ClInclude Include="World\ModuleMap.h" />
+    <ClInclude Include="World\ModulePrototype.h" />
     <ClInclude Include="World\Hydrology.h" />
     <ClInclude Include="World\LakeTopology.h" />
     <ClInclude Include="World\WaterBalance.h" />
@@ -205,6 +207,8 @@
     <ClCompile Include="World\CitySiteSurvey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\CityRouteOverlay.cpp" />
     <ClCompile Include="World\WuyiLandscape.cpp" />
+    <ClCompile Include="World\ModuleMap.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="World\ModulePrototype.cpp" />
     <ClCompile Include="Renderer.cpp" />
     <ClCompile Include="RendererQuad.cpp" />
     <ClCompile Include="SimpleGame.cpp" />

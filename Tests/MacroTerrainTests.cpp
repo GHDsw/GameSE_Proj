@@ -53,6 +53,54 @@ void CheckRoutes(const TerrainPreview& preview)
         }
     }
 }
+void CheckExpansion(ModuleMap map)
+{
+    const auto original = map.Modules();
+    const auto sampleSeed = 20261116;
+    auto reverse = map;
+    map.EnableExpansion(sampleSeed);
+    reverse.EnableExpansion(sampleSeed);
+    const std::array<std::pair<std::int64_t, std::int64_t>, 8> blocks{{
+        {64,32}, {72,32}, {-8,32}, {-16,32}, {32,64}, {32,72}, {32,-8}, {32,-16}}};
+    for (const auto& [x, y] : blocks) map.PrepareExpansionBlock(x,y,8);
+    for (auto block = blocks.rbegin(); block != blocks.rend(); ++block)
+        reverse.PrepareExpansionBlock(block->first,block->second,8);
+    const auto count = map.Modules().size();
+    for (const auto& [x, y] : blocks)
+    {
+        map.PrepareExpansionBlock(x,y,8);
+        for (int dy = 0; dy < 8; ++dy) for (int dx = 0; dx < 8; ++dx)
+        {
+            const auto i = map.IndexAt(x + dx,y + dy), j = reverse.IndexAt(x + dx,y + dy);
+            Require(i && j, "expansion block is populated");
+            const auto& a = map.Modules()[*i];
+            const auto& b = reverse.Modules()[*j];
+            Require(a.heightLevel == b.heightLevel && a.rotation == b.rotation && a.decorationSeed == b.decorationSeed,
+                "outside terrain is independent of generation order");
+        }
+    }
+    Require(map.Modules().size() == count, "revisited chunks do not duplicate modules");
+    Require(map.Validate(), "expansion preserves original layout validity");
+    for (std::size_t i = 0; i < original.size(); ++i)
+        Require(original[i].heightLevel == map.Modules()[i].heightLevel && original[i].ports == map.Modules()[i].ports
+            && original[i].decorationSeed == map.Modules()[i].decorationSeed, "original modules remain unchanged");
+    for (const auto d : {North, East, South, West})
+    {
+        const auto x = d == West ? 0 : d == East ? 63 : 32;
+        const auto y = d == South ? 0 : d == North ? 63 : 32;
+        const auto start = *map.IndexAt(x,y);
+        Require(map.Seam(start,d) == SeamKind::Flat, "DEM border continues at the same height");
+        const auto from = map.Center(start);
+        const auto across = map.Move(from,{directionX[d] * moduleSize * 12, directionY[d] * moduleSize * 12});
+        const auto ground = map.Sample(across);
+        Require(ground && ground->module >= map.InitialCount()
+            && std::hypot(across.x - from.x, across.y - from.y) > moduleSize * 11,
+            "swept movement crosses the DEM border and a second chunk seam");
+        const auto back = map.Move(across,{from.x - across.x, from.y - across.y});
+        Require(std::hypot(back.x - from.x, back.y - from.y) < 0.001,"backtracking to the DEM remains traversable");
+    }
+    std::cout << "Expansion: four borders, two chunks per direction, deterministic revisits.\n";
+}
 }
 
 int main()
@@ -80,6 +128,7 @@ int main()
         fullSettings.depth = terrain.settings.depth;
         const auto full = GenerateTerrainPreview(terrain, 0, 0, fullSettings, 20261116);
         CheckRoutes(full);
+        CheckExpansion(full.map);
         Require(full.map.Modules().size() == 4096 && full.routes.front().size() > 64,
             "full map has 4096 playable modules and a cross-region route");
         const auto end = full.map.Center(full.routes.front().back());

@@ -27,7 +27,7 @@ public:
     void RenderFigure(Renderer& renderer, const world::CameraView& camera, bool enemy) const;
 
 private:
-    void BuildGeometry();
+    void PrepareNearby();
     void RenderAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void Attack(Strike kind);
     void MoveEnemy(double seconds);
@@ -41,6 +41,16 @@ private:
         float left, right, bottom, top;
         DrawRange terrain, debug;
     };
+    using BlockKey = std::pair<std::int64_t, std::int64_t>;
+    struct Geometry
+    {
+        world::WorldPosition anchor;
+        std::unique_ptr<Renderer::RetainedSurface> surface;
+        std::vector<RenderBlock> blocks;
+        DrawRange debugRoutes;
+    };
+    Geometry BuildGeometry(std::int64_t x, std::int64_t y, int width, int depth, bool showRoutes) const;
+    void DrawGeometry(Renderer& renderer, const Geometry& geometry, const world::CameraView& camera, float height) const;
 
     ModuleMap map_;
     std::optional<MacroTerrain> macro_;
@@ -48,9 +58,9 @@ private:
     int regionX_ = 0, regionY_ = 0, atlasMode_ = 0;
     bool fullMap_ = true;
     std::uint64_t seed_ = 0;
-    std::unique_ptr<Renderer::RetainedSurface> surface_;
-    std::vector<RenderBlock> blocks_;
-    DrawRange debugRoutes_;
+    Geometry geometry_;
+    std::map<BlockKey, Geometry> expansionGeometry_;
+    std::optional<BlockKey> lastDrawBlock_;
     Point player_, enemy_, facing_{1, 0}, strikeOrigin_, strikeFacing_;
     Strike strike_ = Strike::Slash;
     double strikeTimer_ = 0, strikeHeight_ = 0;

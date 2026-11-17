@@ -55,15 +55,89 @@ Rect ModuleMap::Rotate(Rect rect, unsigned turns)
 std::optional<std::size_t> ModuleMap::Neighbor(std::size_t index, int direction) const
 {
     const auto& module = modules_[index];
-    const auto x = module.x + directionX[direction], y = module.y + directionY[direction];
-    if (x < 0 || y < 0 || x >= settings_.width || y >= settings_.depth) return {};
-    return static_cast<std::size_t>(y) * settings_.width + static_cast<std::size_t>(x);
+    return IndexAt(module.x + directionX[direction], module.y + directionY[direction]);
+}
+std::optional<std::size_t> ModuleMap::IndexAt(std::int64_t x, std::int64_t y) const
+{
+    if (x >= 0 && y >= 0 && x < settings_.width && y < settings_.depth)
+        return static_cast<std::size_t>(y) * settings_.width + static_cast<std::size_t>(x);
+    if (extension_.empty()) return {};
+    const auto found = extension_.find({x, y});
+    return found == extension_.end() ? std::nullopt : std::optional<std::size_t>(found->second);
+}
+
+void ModuleMap::EnableExpansion(std::uint64_t seed)
+{
+    if (!terrainDriven_ || expansionSeed_) return;
+    expansionSeed_ = seed;
+    for (std::int64_t x = -1; x <= settings_.width; ++x)
+    {
+        PrepareCell(x, -1); PrepareCell(x, settings_.depth);
+    }
+    for (std::int64_t y = 0; y < settings_.depth; ++y)
+    {
+        PrepareCell(-1, y); PrepareCell(settings_.width, y);
+    }
+}
+
+void ModuleMap::PrepareExpansionBlock(std::int64_t x, std::int64_t y, int side)
+{
+    constexpr std::int64_t coordinateLimit = std::int64_t{1} << 44;
+    if (!expansionSeed_ || side <= 0 || x <= -coordinateLimit || y <= -coordinateLimit
+        || x >= coordinateLimit - side || y >= coordinateLimit - side) return;
+    for (int dy = -1; dy <= side; ++dy)
+        for (int dx = -1; dx <= side; ++dx) PrepareCell(x + dx, y + dy);
+}
+
+void ModuleMap::PrepareCell(std::int64_t x, std::int64_t y)
+{
+    if (IndexAt(x, y)) return;
+    const auto anchorX = std::clamp(x, std::int64_t{0}, static_cast<std::int64_t>(settings_.width - 1));
+    const auto anchorY = std::clamp(y, std::int64_t{0}, static_cast<std::int64_t>(settings_.depth - 1));
+    const auto anchor = modules_[*IndexAt(anchorX, anchorY)];
+    const auto hash = [&](std::int64_t ix, std::int64_t iy)
+    {
+        auto state = *expansionSeed_ ^ (static_cast<std::uint64_t>(ix) * 0x9e3779b97f4a7c15ULL)
+            ^ (static_cast<std::uint64_t>(iy) * 0xc2b2ae3d27d4eb4fULL);
+        return Random(state);
+    };
+    const auto noise = [&](int spacing)
+    {
+        const auto lattice = [&](std::int64_t value) { return value / spacing - (value % spacing < 0 ? 1 : 0); };
+        const auto a = lattice(x), b = lattice(y);
+        const double tx = static_cast<double>(x - a * spacing) / spacing;
+        const double ty = static_cast<double>(y - b * spacing) / spacing;
+        const auto sample = [&](std::int64_t ix, std::int64_t iy) { return (hash(ix, iy) >> 53) / 1024.0 - 1; };
+        const double low = (1 - tx) * sample(a, b) + tx * sample(a + 1, b);
+        const double high = (1 - tx) * sample(a, b + 1) + tx * sample(a + 1, b + 1);
+        return (1 - ty) * low + ty * high;
+    };
+    const auto distance = (std::max)(std::abs(x - anchorX), std::abs(y - anchorY));
+    const double blend = (std::min)(1.0, static_cast<double>(distance - 1) / 64);
+    // Along the path back toward the DEM border the blend and noise can
+    // change by less than one level per step, including after rounding.
+    const auto rawShift = static_cast<std::int64_t>(std::llround(blend * (8 * noise(40) + 2 * noise(20))));
+    const auto relative = anchor.heightLevel - settings_.baseLevel;
+    const auto ceiling = (std::numeric_limits<std::int64_t>::max)()
+        - (std::max)(relative, anchor.heightLevel);
+    const auto shift = std::clamp(rawShift, -relative, ceiling);
+    const auto level = anchor.heightLevel + shift;
+    const auto decoration = hash(x, y);
+    const auto kind = shift > 4 ? TerrainKind::Hill : anchor.terrain;
+    const bool groveStyle = kind == TerrainKind::Plain || kind == TerrainKind::Hill;
+    const auto index = modules_.size();
+    modules_.push_back({x, y, level, groveStyle ? 10u : 5u, static_cast<unsigned>(decoration % 4), 0, decoration, kind});
+    try { extension_.emplace(std::make_pair(x, y), index); }
+    catch (...) { modules_.pop_back(); throw; }
 }
 SeamKind ModuleMap::Seam(std::size_t index, int direction) const
 {
     const auto next = Neighbor(index, direction);
     if (!next) return SeamKind::Closed;
     if (modules_[index].heightLevel == modules_[*next].heightLevel) return SeamKind::Flat;
+    if (index >= InitialCount() || *next >= InitialCount())
+        return std::abs(modules_[index].heightLevel - modules_[*next].heightLevel) == 1
+            ? SeamKind::Ramp : SeamKind::Closed;
     return modules_[index].ports & Port(direction) ? SeamKind::Ramp : SeamKind::Closed;
 }
 Point ModuleMap::Center(std::size_t index) const
@@ -225,10 +299,12 @@ ModuleMap ModuleMap::FromTerrain(MapSettings settings, const std::vector<Terrain
 
 std::optional<Ground> ModuleMap::Sample(Point point, double radius) const
 {
-    if (!std::isfinite(point.x) || !std::isfinite(point.y) || point.x < 0 || point.y < 0
-        || point.x >= settings_.width * moduleSize || point.y >= settings_.depth * moduleSize) return {};
-    const auto index = static_cast<std::size_t>(point.y / moduleSize) * settings_.width
-        + static_cast<std::size_t>(point.x / moduleSize);
+    if (!std::isfinite(point.x) || !std::isfinite(point.y)
+        || std::abs(point.x) >= 0x1p52 || std::abs(point.y) >= 0x1p52) return {};
+    const auto found = IndexAt(static_cast<std::int64_t>(std::floor(point.x / moduleSize)),
+        static_cast<std::int64_t>(std::floor(point.y / moduleSize)));
+    if (!found) return {};
+    const auto index = *found;
     const auto center = Center(index);
     const auto& module = modules_[index];
     const auto& model = Template(module.templateId);
@@ -299,8 +375,9 @@ Point ModuleMap::Move(Point from, Point displacement) const
 
 bool ModuleMap::Validate() const
 {
-    if (modules_.size() != static_cast<std::size_t>(settings_.width) * settings_.depth || start_ >= modules_.size()) return false;
-    std::vector<bool> visited(modules_.size());
+    const auto size = InitialCount();
+    if (modules_.size() < size || start_ >= size) return false;
+    std::vector<bool> visited(size);
     std::vector<std::size_t> queue{start_};
     visited[start_] = true;
     bool hasRamp = false;
@@ -309,7 +386,7 @@ bool ModuleMap::Validate() const
         const auto cell = queue[i];
         const auto& module = modules_[cell];
         const auto& model = Template(module.templateId);
-        if ((!terrainDriven_ && RotatePorts(model.ports, module.rotation) != module.ports) || (modules_.size() > 1 && !module.ports)
+        if ((!terrainDriven_ && RotatePorts(model.ports, module.rotation) != module.ports) || (size > 1 && !module.ports)
             || !Sample(Center(cell))) return false;
         const auto combat = Placed(cell, model.arena);
         if (combat.right - combat.left < 18 || combat.top - combat.bottom < 18) return false;
@@ -322,6 +399,7 @@ bool ModuleMap::Validate() const
         for (int d = 0; d < 4; ++d)
         {
             const auto next = Neighbor(cell, d);
+            if (next && *next >= size) continue;
             const bool linked = (module.ports & Port(d)) != 0;
             if (linked != (next && (modules_[*next].ports & Port(Opposite(d))))) return false;
             if (Seam(cell, d) == SeamKind::Flat && !linked) return false;
@@ -350,7 +428,7 @@ bool ModuleMap::Validate() const
             if (!visited[*next]) { visited[*next] = true; queue.push_back(*next); }
         }
     }
-    return queue.size() == modules_.size() && (terrainDriven_ || modules_.size() == 1 || settings_.heightBands == 1u || hasRamp);
+    return queue.size() == size && (terrainDriven_ || size == 1 || settings_.heightBands == 1u || hasRamp);
 }
 
 bool StrikeContains(Strike kind, Point origin, Point facing, Point target)

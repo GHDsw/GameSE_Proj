@@ -148,27 +148,21 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         RenderTint ground{0.38f + 0.35f * warmth, 0.49f + 0.04f * warmth, 0.35f - 0.09f * warmth, 1};
         if (map_.TerrainDriven()) ground = Shade(TerrainTint(instance.terrain), 0.86f + 0.24f * warmth);
         if (model.visualStyle) ground = Shade(ground, 0.90f);
-        constexpr double rampStart = moduleSize * 0.5 - rampDepth;
-        constexpr std::array cuts{-16.0, -rampStart, -portalHalfWidth, portalHalfWidth, rampStart, 16.0};
-        const auto arena = map_.Placed(cell, model.arena);
+        constexpr double edge = moduleSize * 0.5;
+        constexpr std::array cuts{-edge, -edge + rampDepth, edge - rampDepth, edge};
         for (std::size_t x = 1; x < cuts.size(); ++x)
             for (std::size_t y = 1; y < cuts.size(); ++y)
             {
-                const Rect r{center.x + cuts[x - 1], center.y + cuts[y - 1], center.x + cuts[x], center.y + cuts[y]};
-                // Ramp rectangles occupy the same footprint as their collision surface.
-                bool ramp = false;
-                const Point mid{(r.left + r.right) / 2, (r.bottom + r.top) / 2};
-                for (int d = 0; d < 4; ++d)
-                {
-                    if (map_.Seam(cell, d) != SeamKind::Ramp) continue;
-                    const double along = (mid.x - center.x) * directionY[d] - (mid.y - center.y) * directionX[d];
-                    const double inward = 16 - (mid.x - center.x) * directionX[d] - (mid.y - center.y) * directionY[d];
-                    ramp |= std::abs(along) < portalHalfWidth && inward < rampDepth;
-                }
-                const bool inArena = mid.x > arena.left && mid.x < arena.right && mid.y > arena.bottom && mid.y < arena.top;
-                if (!ramp) Plate(r, level, Shade(ground, inArena ? 1.10f : 1.0f), draw);
+                const Point a{center.x + cuts[x-1], center.y + cuts[y-1]};
+                const Point b{center.x + cuts[x], center.y + cuts[y-1]};
+                const Point c{center.x + cuts[x], center.y + cuts[y]};
+                const Point d{center.x + cuts[x-1], center.y + cuts[y]};
+                const double ha=map_.SurfaceHeight(cell,a), hb=map_.SurfaceHeight(cell,b);
+                const double hc=map_.SurfaceHeight(cell,c), hd=map_.SurfaceHeight(cell,d);
+                const bool slope = ha != hb || ha != hc || ha != hd;
+                draw({{{a,ha},{b,hb},{c,hc},{d,hd}}}, slope ? RenderTint{0.72f,0.65f,0.46f,1} : ground);
             }
-        constexpr RenderTint border{0.47f, 0.43f, 0.33f, 1}, rampColor{0.72f, 0.65f, 0.46f, 1};
+        constexpr RenderTint border{0.47f, 0.43f, 0.33f, 1};
         for (int d = 0; d < 4; ++d)
         {
             const auto barrier = [&](double left, double right)
@@ -191,29 +185,10 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                         lower, lower, level, level, Shade(ground, 0.62f), draw);
                 continue;
             }
-            barrier(-16, -portalHalfWidth); barrier(portalHalfWidth, 16);
-            const double other = map_.Level(*map_.Neighbor(cell, d));
-            const double seam = (level + other) * 0.5;
-            const Point a = portalPoint(cell, d, rampDepth, -portalHalfWidth);
-            const Point b = portalPoint(cell, d, rampDepth, portalHalfWidth);
-            const Point c = portalPoint(cell, d, 0, portalHalfWidth);
-            const Point e = portalPoint(cell, d, 0, -portalHalfWidth);
-            draw({{{a, level}, {b, level}, {c, seam}, {e, seam}}}, rampColor);
-            const auto side = Shade(rampColor, 0.68f);
-            Wall(a, e, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
-            Wall(b, c, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
-            for (int stripe = 1; stripe < 5; ++stripe)
-            {
-                const double near = rampDepth * stripe / 5;
-                const double far = near + rampDepth * 0.02;
-                const auto h = [&](double inward) { return seam + (level - seam) * inward / rampDepth + 0.025; };
-                draw({{{portalPoint(cell,d,near,-2.8),h(near)}, {portalPoint(cell,d,near,2.8),h(near)},
-                    {portalPoint(cell,d,far,2.8),h(far)}, {portalPoint(cell,d,far,-2.8),h(far)}}},
-                    Shade(rampColor, 0.76f));
-            }
         }
         for (const auto obstacle : model.obstacles)
         {
+            if (!map_.ObstacleActive(cell, obstacle)) continue;
             const auto shape = map_.Placed(cell, obstacle);
             const double height = 1.6 + (instance.decorationSeed % 5) * 0.20;
             constexpr RenderTint rock{0.56f, 0.57f, 0.55f, 1}, wood{0.53f, 0.34f, 0.21f, 1};
@@ -233,7 +208,8 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         Plate({floor.right - 0.15, floor.bottom, floor.right, floor.top}, level + 0.03, line, draw);
         Plate(map_.Placed(cell, model.arena), level + 0.04, {0.29f, 0.91f, 0.74f, 0.30f}, draw);
         for (const auto obstacle : model.obstacles)
-            Plate(map_.Placed(cell, obstacle), level + 3.0, {1, 0.42f, 0.31f, 0.40f}, draw);
+            if (map_.ObstacleActive(cell, obstacle))
+                Plate(map_.Placed(cell, obstacle), level + 3.0, {1, 0.42f, 0.31f, 0.40f}, draw);
         for (int d = 0; d < 4; ++d)
         {
             if (map_.Seam(cell, d) != SeamKind::Ramp) continue;

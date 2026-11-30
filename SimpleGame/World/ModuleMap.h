@@ -9,7 +9,7 @@
 namespace wuxia
 {
 constexpr double moduleSize = 32, portalHalfWidth = 3, portalDepth = 8, heightStep = 3;
-constexpr double rampDepth = heightStep * 0.5;
+constexpr double rampDepth = 4.5; // Horizontal run inside each of the two connected modules.
 constexpr double characterRadius = 0.42;
 constexpr double boundaryWallThickness = 0.45;
 enum Direction { North, East, South, West };
@@ -75,9 +75,7 @@ public:
     std::optional<std::size_t> Neighbor(std::size_t index, int direction) const;
     SeamKind Seam(std::size_t index, int direction) const;
     Rect Placed(std::size_t index, Rect local) const;
-    bool ObstacleActive(std::size_t index, Rect local) const;
     double Level(std::size_t index) const;
-    double SurfaceHeight(std::size_t index, Point point) const;
     std::optional<Ground> Sample(Point point, double radius = characterRadius) const;
     Point Move(Point from, Point displacement) const;
     bool Validate() const; // Checks the original layout.

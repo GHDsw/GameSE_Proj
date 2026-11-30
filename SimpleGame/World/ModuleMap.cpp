@@ -135,8 +135,10 @@ SeamKind ModuleMap::Seam(std::size_t index, int direction) const
     const auto next = Neighbor(index, direction);
     if (!next) return SeamKind::Closed;
     if (modules_[index].heightLevel == modules_[*next].heightLevel) return SeamKind::Flat;
-    return std::abs(modules_[index].heightLevel - modules_[*next].heightLevel) == 1
-        ? SeamKind::Ramp : SeamKind::Closed;
+    if (index >= InitialCount() || *next >= InitialCount())
+        return std::abs(modules_[index].heightLevel - modules_[*next].heightLevel) == 1
+            ? SeamKind::Ramp : SeamKind::Closed;
+    return modules_[index].ports & Port(direction) ? SeamKind::Ramp : SeamKind::Closed;
 }
 Point ModuleMap::Center(std::size_t index) const
 {
@@ -156,61 +158,6 @@ Rect ModuleMap::Placed(std::size_t index, Rect local) const
 }
 double ModuleMap::Level(std::size_t index) const
 { return static_cast<double>(modules_[index].heightLevel - settings_.baseLevel) * heightStep; }
-bool ModuleMap::ObstacleActive(std::size_t index, Rect local) const
-{
-    const auto box = Placed(index, local);
-    const auto c = Center(index);
-    constexpr double clearance = rampDepth + 2 * characterRadius + 1;
-    for (int d = 0; d < 4; ++d)
-    {
-        if (Seam(index,d) != SeamKind::Ramp) continue;
-        const double inward = d == North ? c.y + half - box.top : d == South ? box.bottom - c.y + half
-            : d == East ? c.x + half - box.right : box.left - c.x + half;
-        if (inward < clearance) return false;
-    }
-    return true;
-}
-
-double ModuleMap::SurfaceHeight(std::size_t index, Point point) const
-{
-    const auto center = Center(index);
-    constexpr std::array<double, 4> cuts{-half, -half + rampDepth, half - rampDepth, half};
-    const auto vertex = [&](int x, int y)
-    {
-        double height = Level(index);
-        const int horizontal = x == 0 ? West : East, vertical = y == 0 ? South : North;
-        const bool edgeX = x == 0 || x == 3, edgeY = y == 0 || y == 3;
-        if (edgeX && edgeY)
-        {
-            const auto& module = modules_[index];
-            double total = 0, low = height, high = height;
-            int count = 0;
-            for (int dx : {0, directionX[horizontal]}) for (int dy : {0, directionY[vertical]})
-                if (const auto neighbor = IndexAt(module.x + dx, module.y + dy))
-                {
-                    const double h = Level(*neighbor);
-                    low = (std::min)(low, h); high = (std::max)(high, h);
-                    total += h; ++count;
-                }
-            if (high - low <= heightStep) return total / count;
-            return height;
-        }
-        if (edgeX && Seam(index, horizontal) == SeamKind::Ramp)
-            height = (height + Level(*Neighbor(index, horizontal))) * 0.5;
-        if (edgeY && Seam(index, vertical) == SeamKind::Ramp)
-            height = (height + Level(*Neighbor(index, vertical))) * 0.5;
-        return height;
-    };
-    const double px = std::clamp(point.x - center.x, -half, half);
-    const double py = std::clamp(point.y - center.y, -half, half);
-    int x = 0, y = 0;
-    while (x < 2 && px > cuts[x + 1]) ++x;
-    while (y < 2 && py > cuts[y + 1]) ++y;
-    const double tx = (px - cuts[x]) / (cuts[x + 1] - cuts[x]);
-    const double ty = (py - cuts[y]) / (cuts[y + 1] - cuts[y]);
-    const double a = vertex(x,y), b = vertex(x+1,y), c = vertex(x+1,y+1), d = vertex(x,y+1);
-    return tx >= ty ? a + (b-a)*tx + (c-b)*ty : a + (c-d)*tx + (d-a)*ty;
-}
 
 ModuleMap ModuleMap::Generate(MapSettings settings, std::uint64_t seed)
 {
@@ -344,7 +291,7 @@ ModuleMap ModuleMap::FromTerrain(MapSettings settings, const std::vector<Terrain
             if (ramp && (!next || !(cells[*next].ramps & Port(Opposite(d)))
                 || std::abs(cells[i].level - cells[*next].level) != 1))
                 throw std::invalid_argument("invalid terrain ramp");
-            if (map.Seam(i, d) != SeamKind::Closed) map.modules_[i].ports |= Port(d);
+            if (map.Seam(i, d) == SeamKind::Flat) map.modules_[i].ports |= Port(d);
         }
     if (!map.Validate()) throw std::runtime_error("terrain module placement is not traversable");
     return map;
@@ -362,17 +309,25 @@ std::optional<Ground> ModuleMap::Sample(Point point, double radius) const
     const auto& module = modules_[index];
     const auto& model = Template(module.templateId);
     for (const auto obstacle : model.obstacles)
-        if (ObstacleActive(index, obstacle) && NearRect(point, Placed(index, obstacle), radius)) return {};
-    Ground ground{index, SurfaceHeight(index, point)};
+        if (NearRect(point, Placed(index, obstacle), radius)) return {};
+    Ground ground{index, Level(index)};
     for (int d = 0; d < 4; ++d)
     {
         const double dx = point.x - center.x, dy = point.y - center.y;
         const double inward = half - dx * directionX[d] - dy * directionY[d];
+        const double lateral = std::abs(dx * directionY[d] - dy * directionX[d]);
         const auto seam = Seam(index, d);
         if (seam == SeamKind::Flat) continue;
-        if (inward < radius + boundaryWallThickness && seam == SeamKind::Closed) return {};
+        if (inward < radius + boundaryWallThickness
+            && (seam == SeamKind::Closed || lateral + radius > portalHalfWidth)) return {};
         if (seam != SeamKind::Ramp || inward >= rampDepth) continue;
-        ground.ramp = d;
+        if (lateral < portalHalfWidth + radius && lateral > portalHalfWidth - radius) return {};
+        if (lateral <= portalHalfWidth - radius)
+        {
+            ground.ramp = d;
+            ground.elevation += (Level(*Neighbor(index, d)) - ground.elevation) * (rampDepth - inward) / (2 * rampDepth);
+            break;
+        }
     }
     return ground;
 }
@@ -386,9 +341,7 @@ bool ModuleMap::CanStep(Point from, Point to) const
         const auto& first = modules_[a->module];
         const auto& last = modules_[b->module];
         for (int d = 0; d < 4; ++d)
-            if (Neighbor(a->module, d) == b->module)
-                return Seam(a->module, d) != SeamKind::Closed
-                    && std::abs(a->elevation - b->elevation) <= Length({to.x-from.x,to.y-from.y}) * 2 + 1e-7;
+            if (Neighbor(a->module, d) == b->module) return Seam(a->module, d) != SeamKind::Closed;
         if (std::abs(last.x - first.x) == 1 && std::abs(last.y - first.y) == 1)
         {
             // A diagonal sweep is clear only if all four platforms share the level.
@@ -400,7 +353,7 @@ bool ModuleMap::CanStep(Point from, Point to) const
         return false;
     }
     // A sweep cannot jump from a ramp deck to the adjacent flat platform.
-    return std::abs(a->elevation - b->elevation) <= Length({to.x - from.x, to.y - from.y}) * 2 + 1e-7;
+    return std::abs(a->elevation - b->elevation) <= Length({to.x - from.x, to.y - from.y}) * heightStep / (2 * rampDepth) + 1e-7;
 }
 
 Point ModuleMap::Move(Point from, Point displacement) const

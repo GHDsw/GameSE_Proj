@@ -47,7 +47,7 @@ void CheckRoutes(const TerrainPreview& preview)
             {
                 const Point p{edge.x + directionY[d] * side - directionX[d], edge.y - directionX[d] * side - directionY[d]};
                 const auto end = map.Sample(map.Move(p, {directionX[d] * 2.0, directionY[d] * 2.0}));
-                Require(end && (end->module == *next) == (seam != SeamKind::Closed),
+                Require(end && (end->module == *next) == (seam == SeamKind::Flat || (seam == SeamKind::Ramp && side == 0)),
                     "cliffs, fixed-width ramps and full-width flat seams match movement");
             }
         }

@@ -49,7 +49,6 @@ void VerifyMovement(const ModuleMap& map)
             }
         for (const auto obstacle : ModuleMap::Template(module.templateId).obstacles)
         {
-            if (!map.ObstacleActive(i, obstacle)) continue;
             const auto box = map.Placed(i, obstacle);
             const Point center{(box.left + box.right) * 0.5, (box.bottom + box.top) * 0.5};
             Require(!map.Sample(center), "rotated obstacle blocks player");
@@ -64,14 +63,14 @@ void VerifyMovement(const ModuleMap& map)
             if (next && map.Level(*next) == map.Level(i))
                 Require(map.Seam(i, d) == SeamKind::Flat && (module.ports & Port(d)),
                     "all adjacent equal elevations become reciprocal flat seams");
-            if (map.Seam(i,d) == SeamKind::Closed)
+            if (!(module.ports & Port(d)))
             {
                 const auto blocked = map.Move(c, {x * moduleSize, y * moduleSize});
                 const auto ground = map.Sample(blocked);
                 Require(ground && ground->module == i, "closed or outer edge blocks a swept move");
                 continue;
             }
-            Require(next && map.Seam(*next,Opposite(d)) == map.Seam(i,d), "bidirectional link");
+            Require(next && (map.Modules()[*next].ports & Port(Opposite(d))), "bidirectional link");
             if (i < *next) ++seamCount;
             const auto target = map.Center(*next);
             Require(Near(map.Move(c, {target.x - c.x, target.y - c.y}), target), "open portal remains traversable");
@@ -91,20 +90,21 @@ void VerifyMovement(const ModuleMap& map)
             {
                 Require(std::abs(map.Level(i) - map.Level(*next)) == heightStep,
                     "every open ramp joins consecutive levels");
-                for (double lateral : {-14.0, -7.0, 0.0, 7.0, 14.0})
-                {
-                    const Point start{edge.x + y * lateral - x * 2, edge.y - x * lateral - y * 2};
-                    const auto end = map.Move(start, {x * 4.0, y * 4.0});
-                    Require(Near(end, {start.x+x*4.0,start.y+y*4.0}), "one-level seams allow full-width movement");
-                }
+                const auto outsideDoor = Point{edge.x + y * 5 - x * 2, edge.y - x * 5 - y * 2};
+                Require(map.Sample(outsideDoor) && map.Sample(map.Move(outsideDoor, {x * 5.0, y * 5.0}))->module == i,
+                    "height change cannot be crossed outside the ramp width");
                 const auto mid = map.Sample(edge);
                 Require(mid && std::abs(mid->elevation - (map.Level(i) + map.Level(*next)) * 0.5) < tolerance,
                     "both ramp halves agree at the seam");
-                const auto approach = map.Sample(map.Edge(i, d, rampDepth));
-                const auto oneMeterIn = map.Sample(map.Edge(i, d, rampDepth - 1));
+                const auto approach = map.Sample(map.Edge(i, d, 4.5));
+                const auto oneMeterIn = map.Sample(map.Edge(i, d, 3.5));
                 Require(approach && approach->ramp < 0 && oneMeterIn && oneMeterIn->ramp == d
-                    && std::abs(std::abs(oneMeterIn->elevation - approach->elevation) - 1) < tolerance,
-                    "ramp has a 45-degree slope");
+                    && std::abs(std::abs(oneMeterIn->elevation - approach->elevation) - 1.0 / 3) < tolerance,
+                    "ramp rises three metres over a nine-metre horizontal run");
+                const auto p = map.Edge(i, d, 2);
+                const auto side = map.Move(p, {y * 5.0, -x * 5.0});
+                Require(std::abs((side.x-p.x) * y - (side.y-p.y) * x) <= portalHalfWidth - characterRadius + tolerance,
+                    "cannot step off the side of a ramp");
                 ramp = true;
             }
         }

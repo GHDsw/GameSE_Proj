@@ -11,7 +11,8 @@ namespace wuxia
 class ModulePrototype final : public Actor
 {
 public:
-    explicit ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro = {});
+    explicit ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro = {},
+        std::optional<MacroTerrain> expansionMacro = {});
     void Regenerate(std::uint64_t seed);
     void Tick(double seconds, world::MovementInput input);
     void Key(unsigned char key);
@@ -54,6 +55,7 @@ private:
 
     ModuleMap map_;
     std::optional<MacroTerrain> macro_;
+    std::optional<MacroTerrain> expansionMacro_;
     std::vector<std::vector<std::size_t>> routes_;
     int regionX_ = 0, regionY_ = 0, atlasMode_ = 0;
     bool fullMap_ = true;

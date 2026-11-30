@@ -72,8 +72,9 @@ void DrawFace(Renderer& renderer, const Face& face, RenderTint color, const worl
 }
 }
 
-ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro)
-    : Actor({}, 0, {}), macro_(std::move(macro))
+ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro,
+    std::optional<MacroTerrain> expansionMacro)
+    : Actor({}, 0, {}), macro_(std::move(macro)), expansionMacro_(std::move(expansionMacro))
 {
     if (macro_)
     {
@@ -96,7 +97,11 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
         routes_ = std::move(preview.routes);
     }
     else map_ = ModuleMap::Generate({}, seed);
-    if (macro_ && fullMap_) map_.EnableExpansion(seed);
+    if (macro_ && fullMap_)
+    {
+        const auto& reference = expansionMacro_ ? *expansionMacro_ : *macro_;
+        map_.EnableExpansion(seed, MakeDemExpansionSource(reference,seed), DemExpansionBlend(reference));
+    }
     seed_ = seed;
     const auto center = map_.Center(map_.Start());
     player_ = {center.x - 6, center.y};

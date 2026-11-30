@@ -232,6 +232,7 @@
     <ItemGroup>
       <RuntimeShaders Include="$(ProjectDir)Shaders\*.vs;$(ProjectDir)Shaders\*.fs" />
       <RuntimeAssets Include="$(ProjectDir)Assets\WuyiElevation.bin;$(ProjectDir)Assets\WuyiElevation.txt;$(ProjectDir)Assets\WuyiElevation.json" />
+      <RuntimeAssets Include="$(ProjectDir)Assets\WuyiRegion.bin;$(ProjectDir)Assets\WuyiRegion.json" />
       <RuntimeLibraries Include="$(ProjectDir)..\x64\$(Configuration)\*.dll" Condition="'$(Platform)'=='x64'" />
       <RuntimeLibraries Include="$(ProjectDir)..\$(Configuration)\*.dll" Condition="'$(Platform)'=='Win32'" />
     </ItemGroup>

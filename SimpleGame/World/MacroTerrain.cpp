@@ -49,10 +49,14 @@ namespace
 double Smooth(double t) { return t * t * (3 - 2 * t); }
 struct DemPatchField
 {
-    int width, depth;
+    struct Template
+    {
+        int width, depth;
+        std::vector<double> heights;
+    };
     std::int64_t span;
     std::uint64_t seed;
-    std::vector<double> heights;
+    std::vector<Template> templates;
 
     std::uint64_t Hash(std::int64_t x, std::int64_t y) const
     {
@@ -65,6 +69,8 @@ struct DemPatchField
     double Patch(std::int64_t px, std::int64_t py, double x, double y) const
     {
         const auto hash = Hash(px,py);
+        const auto& model = templates[(hash >> 32) % templates.size()];
+        const auto width = model.width, depth = model.depth;
         double u = 0.5 + (x - px) * 0.5, v = 0.5 + (y - py) * 0.5;
         for (unsigned turn = 0; turn < (hash & 3); ++turn)
         {
@@ -81,7 +87,7 @@ struct DemPatchField
         const int iy = (std::min)(static_cast<int>(sy), depth - 2);
         const double tx = sx - ix, ty = sy - iy;
         const auto height = [&](int dx, int dy)
-        { return heights[static_cast<std::size_t>(iy + dy) * width + ix + dx]; };
+        { return model.heights[static_cast<std::size_t>(iy + dy) * width + ix + dx]; };
         const double low = height(0,0) * (1 - tx) + height(1,0) * tx;
         const double high = height(0,1) * (1 - tx) + height(1,1) * tx;
         return low * (1 - ty) + high * ty;
@@ -118,26 +124,44 @@ double DemExpansionBlend(const MacroTerrain& terrain)
 
 ExpansionSource MakeDemExpansionSource(const MacroTerrain& terrain, std::uint64_t seed)
 {
-    const int width = terrain.settings.width, depth = terrain.settings.depth;
-    if (width < 2 || depth < 2 || terrain.cells.size() != static_cast<std::size_t>(width) * depth)
-        throw std::invalid_argument("invalid DEM template dimensions");
+    return MakeDemExpansionSource(std::vector<MacroTerrain>{terrain},seed);
+}
+
+double DemExpansionBlend(const std::vector<MacroTerrain>& terrains)
+{
+    if (terrains.empty()) throw std::invalid_argument("empty DEM template library");
+    double span = 256;
+    for (const auto& terrain : terrains) span = (std::max)(span,DemExpansionBlend(terrain));
+    return span;
+}
+
+ExpansionSource MakeDemExpansionSource(const std::vector<MacroTerrain>& terrains, std::uint64_t seed)
+{
     auto field = std::make_shared<DemPatchField>();
-    field->width = width; field->depth = depth; field->seed = seed;
-    field->span = static_cast<std::int64_t>(DemExpansionBlend(terrain));
-    const double low = std::min_element(terrain.cells.begin(), terrain.cells.end(),
-        [](const auto& a, const auto& b) { return a.targetHeight < b.targetHeight; })->targetHeight;
-    field->heights.reserve(terrain.cells.size());
-    // A box filter preserves broad source ridges while avoiding a cliff at every sample.
-    constexpr int radius = 4;
-    for (int y = 0; y < depth; ++y) for (int x = 0; x < width; ++x)
+    field->seed = seed;
+    field->span = static_cast<std::int64_t>(DemExpansionBlend(terrains));
+    for (const auto& terrain : terrains)
     {
-        double total = 0;
-        for (int dy = -radius; dy <= radius; ++dy) for (int dx = -radius; dx <= radius; ++dx)
+        const int width = terrain.settings.width, depth = terrain.settings.depth;
+        if (width < 2 || depth < 2 || terrain.cells.size() != static_cast<std::size_t>(width) * depth)
+            throw std::invalid_argument("invalid DEM template dimensions");
+        DemPatchField::Template model{width,depth,{}};
+        const double low = std::min_element(terrain.cells.begin(), terrain.cells.end(),
+            [](const auto& a, const auto& b) { return a.targetHeight < b.targetHeight; })->targetHeight;
+        model.heights.reserve(terrain.cells.size());
+        // A box filter preserves broad source ridges while avoiding a cliff at every sample.
+        constexpr int radius = 4;
+        for (int y = 0; y < depth; ++y) for (int x = 0; x < width; ++x)
         {
-            const int sx = std::clamp(x+dx,0,width-1), sy = std::clamp(y+dy,0,depth-1);
-            total += terrain.cells[static_cast<std::size_t>(sy)*width+sx].targetHeight;
+            double total = 0;
+            for (int dy = -radius; dy <= radius; ++dy) for (int dx = -radius; dx <= radius; ++dx)
+            {
+                const int sx = std::clamp(x+dx,0,width-1), sy = std::clamp(y+dy,0,depth-1);
+                total += terrain.cells[static_cast<std::size_t>(sy)*width+sx].targetHeight;
+            }
+            model.heights.push_back((total/81-low)/heightStep);
         }
-        field->heights.push_back((total/81-low)/heightStep);
+        field->templates.push_back(std::move(model));
     }
     return [field](std::int64_t x, std::int64_t y)
     {

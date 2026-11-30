@@ -28,6 +28,8 @@ MacroTerrain GenerateMacroTerrain(MacroSettings settings, const ElevationSource&
 double SyntheticElevation(double x, double y);
 ExpansionSource MakeDemExpansionSource(const MacroTerrain& terrain, std::uint64_t seed);
 double DemExpansionBlend(const MacroTerrain& terrain);
+ExpansionSource MakeDemExpansionSource(const std::vector<MacroTerrain>& terrains, std::uint64_t seed);
+double DemExpansionBlend(const std::vector<MacroTerrain>& terrains);
 
 struct TerrainPreview
 {

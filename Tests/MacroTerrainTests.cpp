@@ -135,6 +135,56 @@ void CheckExpansion(ModuleMap map, const MacroTerrain& terrain)
     }
     std::cout << "Expansion: four borders, two chunks per direction, deterministic revisits.\n";
 }
+void CheckTemplateLibrary(ModuleMap map, const std::vector<MacroTerrain>& library)
+{
+    constexpr std::uint64_t seed = 20261116;
+    const auto source = MakeDemExpansionSource(library,seed);
+    const auto span = static_cast<std::int64_t>(DemExpansionBlend(library));
+    std::vector<ExpansionSource> omitted;
+    for (std::size_t i=0; i<library.size(); ++i)
+    {
+        auto changed=library;
+        for (auto& cell : changed[i].cells) cell.targetHeight=0;
+        omitted.push_back(MakeDemExpansionSource(changed,seed));
+    }
+    std::vector<bool> contributes(library.size());
+    double low=1e9,high=-1e9;
+    // Include lattice joins, negative coordinates and corners between four patches.
+    for (std::int64_t y=-4; y<=4; ++y) for (std::int64_t x=-4; x<=4; ++x)
+        for (const int offset : {-1,0,1})
+        {
+            const auto px=x*span+offset, py=y*span-offset;
+            const auto height=source(px,py).level;
+            low=(std::min)(low,height); high=(std::max)(high,height);
+            Require(std::isfinite(height) && height>=0
+                && std::abs(height-source(px+1,py).level)<1
+                && std::abs(height-source(px,py+1).level)<1, "mixed DEM seams preserve valid walkable slopes");
+            for (std::size_t i=0; i<library.size(); ++i)
+                contributes[i] = contributes[i] || std::abs(omitted[i](px,py).level-height)>0.01;
+        }
+    Require(std::all_of(contributes.begin(),contributes.end(),[](bool value){return value;})
+        && high-low>20, "all three real DEM templates contribute distinct low and high terrain");
+    auto reverse=map;
+    map.EnableExpansion(seed,source,static_cast<double>(span));
+    reverse.EnableExpansion(seed,source,static_cast<double>(span));
+    const std::array<std::pair<std::int64_t,std::int64_t>,4> blocks{{
+        {span*2,span*2},{-span*2,span*2},{span*2,-span*2},{-span*2,-span*2}}};
+    for (const auto& [x,y] : blocks) map.PrepareExpansionBlock(x,y,8);
+    for (auto i=blocks.rbegin(); i!=blocks.rend(); ++i) reverse.PrepareExpansionBlock(i->first,i->second,8);
+    for (const auto& [x,y] : blocks)
+        for (int dy=0; dy<8; ++dy) for (int dx=0; dx<8; ++dx)
+        {
+            const auto a=*map.IndexAt(x+dx,y+dy),b=*reverse.IndexAt(x+dx,y+dy);
+            Require(map.Modules()[a].heightLevel==reverse.Modules()[b].heightLevel
+                && map.Modules()[a].decorationSeed==reverse.Modules()[b].decorationSeed,
+                "mixed DEM chunks reproduce independent of preparation order");
+            const auto from=map.Center(a);
+            const auto to=map.Move(from,{moduleSize*0.20,0});
+            Require(std::abs(to.x-from.x-moduleSize*0.20)<0.001,"mixed DEM combat platforms allow free movement");
+        }
+    std::cout << "DEM library: all " << library.size() << " sources contribute; sampled relief "
+        << low << " to " << high << " levels; patch joins and revisits passed.\n";
+}
 }
 
 int main()
@@ -170,6 +220,16 @@ int main()
         });
         Require(regionalTerrain.maximum-regionalTerrain.minimum>1500, "regional DEM includes broad mountain relief");
         CheckExpansion(full.map,regionalTerrain);
+        std::vector<MacroTerrain> library{regionalTerrain};
+        for (const auto filename : {"HuangshanRegion.bin","HuaiPlainRegion.bin"})
+        {
+            const world::WuyiMap input(std::filesystem::path("SimpleGame/Assets")/filename);
+            library.push_back(GenerateMacroTerrain({},[&](double x0,double y0)
+            {return input.Height(static_cast<float>(x0),static_cast<float>(world::WuyiMap::extent-y0));}));
+        }
+        Require(library[1].maximum-library[1].minimum>1000 && library[2].maximum-library[2].minimum<400,
+            "library contains a mountain DEM and a lower-relief plain DEM");
+        CheckTemplateLibrary(full.map,library);
         Require(full.map.Modules().size() == 4096 && full.routes.front().size() > 64,
             "full map has 4096 playable modules and a cross-region route");
         const auto end = full.map.Center(full.routes.front().back());

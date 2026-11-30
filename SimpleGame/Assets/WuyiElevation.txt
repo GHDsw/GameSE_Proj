@@ -6,3 +6,10 @@ https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N
 
 Adapted for the Wuyi prototype by cropping, resampling to a local metre grid and rounding elevations to integer metres.
 See Tools/ImportWuyiElevation.py in the source repository.
+
+Additional regional templates use the same attribution above.
+HuangshanRegion.bin: Copernicus GLO-30 Public N30 E118.
+https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N30_00_E118_00_DEM/Copernicus_DSM_COG_10_N30_00_E118_00_DEM.tif
+HuaiPlainRegion.bin: Copernicus GLO-30 Public N33 E117.
+https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N33_00_E117_00_DEM/Copernicus_DSM_COG_10_N33_00_E117_00_DEM.tif
+Each template is resampled from a 92.16km square to 257x257 samples for macro terrain generation.

@@ -20,6 +20,7 @@ public:
     void CycleAtlas();
     void TogglePreviewSize();
     void SelectRegion(int dx, int dy);
+    bool ZoomWorldAtlas(int direction);
     bool EditingSeed() const { return editingSeed_; }
     void CancelSeedEdit();
     void Follow(world::CameraView& camera) const;
@@ -30,6 +31,8 @@ public:
 private:
     void PrepareNearby();
     void RenderAtlas(Renderer& renderer, const world::CameraView& camera) const;
+    void RenderWorldAtlas(Renderer& renderer, const world::CameraView& camera) const;
+    void RefreshWorldAtlas();
     void Attack(Strike kind);
     void MoveEnemy(double seconds);
     double PlayerHeight() const;
@@ -63,6 +66,9 @@ private:
     Geometry geometry_;
     std::map<BlockKey, Geometry> expansionGeometry_;
     std::optional<BlockKey> lastDrawBlock_;
+    BlockKey worldFocus_{0,0};
+    int worldStride_ = 1;
+    std::vector<std::optional<ModuleInstance>> worldAtlas_;
     Point player_, enemy_, facing_{1, 0}, strikeOrigin_, strikeFacing_;
     Strike strike_ = Strike::Slash;
     double strikeTimer_ = 0, strikeHeight_ = 0;

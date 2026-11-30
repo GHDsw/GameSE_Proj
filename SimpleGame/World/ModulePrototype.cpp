@@ -114,6 +114,7 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     lastDrawBlock_.reset();
     geometry_ = BuildGeometry(0, 0, map_.Settings().width, map_.Settings().depth, true);
     PrepareNearby();
+    if (atlasMode_ == 6) RefreshWorldAtlas();
     const auto highest = std::max_element(map_.Modules().begin(), map_.Modules().end(),
         [](const auto& a, const auto& b) { return a.heightLevel < b.heightLevel; });
     std::cout << "모듈 맵 생성 | 시드 " << seed_ << " | 기본 모듈 " << map_.InitialCount()
@@ -396,6 +397,17 @@ void ModulePrototype::Key(unsigned char key)
     }
     if (atlasMode_ && (key == '\r' || key == '\n'))
     {
+        if (atlasMode_ == 6)
+        {
+            map_.PrepareExpansionBlock(worldFocus_.first-1,worldFocus_.second-1,3);
+            const auto index=map_.IndexAt(worldFocus_.first,worldFocus_.second);
+            if (!index) return;
+            player_=map_.Center(*index);
+            PrepareNearby();
+            strikeTimer_=0;
+            atlasMode_=0;
+            return;
+        }
         if (fullMap_)
         {
             const auto index = static_cast<std::size_t>(regionY_ + PreviewDepth() / 2) * map_.Settings().width
@@ -422,19 +434,56 @@ void ModulePrototype::Key(unsigned char key)
 }
 
 void ModulePrototype::ToggleDebug() { debug_ = !debug_; }
-void ModulePrototype::CycleAtlas() { if (macro_) atlasMode_ = (atlasMode_ + 1) % 6; }
+void ModulePrototype::CycleAtlas()
+{
+    if (!macro_) return;
+    atlasMode_ = (atlasMode_ + 1) % (fullMap_ ? 7 : 6);
+    if (atlasMode_ == 6)
+    {
+        const auto& cell=map_.Modules()[map_.Sample(player_)->module];
+        worldFocus_={cell.x,cell.y};
+        RefreshWorldAtlas();
+        std::cout << "확장 월드 지도 | 녹색 평야 · 황록색 구릉 · 갈색 산지 · 회색 절벽 | 흰색 현재 위치 · 노란 테두리 선택 위치\n";
+    }
+}
+void ModulePrototype::RefreshWorldAtlas()
+{
+    constexpr int width=64;
+    std::vector<std::optional<ModuleInstance>> cells;
+    cells.reserve(width*width);
+    for (int y=0; y<width; ++y) for (int x=0; x<width; ++x)
+        cells.push_back(map_.PreviewCell(worldFocus_.first+(x-width/2)*worldStride_,
+            worldFocus_.second+(y-width/2)*worldStride_));
+    worldAtlas_=std::move(cells);
+}
+bool ModulePrototype::ZoomWorldAtlas(int direction)
+{
+    if (atlasMode_ != 6) return false;
+    const int stride=direction>0 ? (std::max)(1,worldStride_/2) : (std::min)(128,worldStride_*2);
+    if (stride!=worldStride_) { worldStride_=stride; RefreshWorldAtlas(); }
+    return true;
+}
 int ModulePrototype::PreviewWidth() const { return (std::min)(previewModules, macro_->settings.width); }
 int ModulePrototype::PreviewDepth() const { return (std::min)(previewModules, macro_->settings.depth); }
 void ModulePrototype::TogglePreviewSize()
 {
     if (!macro_ || editingSeed_) return;
     fullMap_ = !fullMap_;
+    if (!fullMap_ && atlasMode_ == 6) atlasMode_=5;
     try { Regenerate(seed_); }
     catch (...) { fullMap_ = !fullMap_; throw; }
 }
 void ModulePrototype::SelectRegion(int dx, int dy)
 {
     if (!macro_ || !atlasMode_ || editingSeed_) return;
+    if (atlasMode_ == 6)
+    {
+        constexpr std::int64_t limit=(std::int64_t{1}<<44)-16384;
+        worldFocus_.first=std::clamp(worldFocus_.first+dx*8*worldStride_,-limit,limit);
+        worldFocus_.second=std::clamp(worldFocus_.second+dy*8*worldStride_,-limit,limit);
+        RefreshWorldAtlas();
+        return;
+    }
     const int x = std::clamp(regionX_ + dx, 0, macro_->settings.width - PreviewWidth());
     const int y = std::clamp(regionY_ + dy, 0, macro_->settings.depth - PreviewDepth());
     if (x == regionX_ && y == regionY_) return;
@@ -460,8 +509,17 @@ std::wstring ModulePrototype::Title(double fps) const
     if (editingSeed_) title << L" | 시드 입력 " << std::wstring(seedInput_.begin(), seedInput_.end()) << L" (Enter 적용)";
     else if (atlasMode_)
     {
-        constexpr const wchar_t* modes[]{L"", L"원본 고도", L"게임 목표 고도", L"계단식 고도", L"지형 유형", L"모듈·경로"};
-        title << L" | " << modes[atlasMode_] << L" | 선택 영역 " << regionX_ << L',' << regionY_
+        constexpr const wchar_t* modes[]{L"", L"원본 고도", L"게임 목표 고도", L"계단식 고도", L"지형 유형", L"모듈·경로", L"확장 월드"};
+        title << L" | " << modes[atlasMode_];
+        if (atlasMode_==6)
+        {
+            title << L" | 선택 모듈 " << worldFocus_.first << L',' << worldFocus_.second
+                << L" | 한 칸 " << worldStride_*32 << L"m | +/- 지도 배율";
+            if (!worldAtlas_.empty() && worldAtlas_[32*64+32])
+                title << L" | 고도 " << (worldAtlas_[32*64+32]->heightLevel-map_.Settings().baseLevel)*heightStep << L"m";
+        }
+        else title << L" | 선택 영역 " << regionX_ << L',' << regionY_;
+        title
             << L" | 방향키 영역 이동 · F4 보기 전환 · Enter 입장";
     }
     else
@@ -558,8 +616,55 @@ void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& 
     }
 }
 
+void ModulePrototype::RenderWorldAtlas(Renderer& renderer, const world::CameraView& camera) const
+{
+    constexpr int width=64;
+    if (worldAtlas_.size()!=width*width) return;
+    const float size=(std::min)(camera.width,camera.height)*0.88f/width;
+    const float left=-width*size*0.5f,bottom=left;
+    const auto rect=[&](float x,float y,float w,float h,RenderTint color)
+    {
+        const world::ScreenPoint corners[]{{x,y},{x+w,y},{x+w,y+h},{x,y+h}};
+        renderer.DrawSolidQuad(corners,color.red,color.green,color.blue,color.alpha);
+    };
+    for (int y=0;y<width;++y) for (int x=0;x<width;++x)
+    {
+        const auto& cell=worldAtlas_[y*width+x];
+        if (!cell) continue;
+        const double height=static_cast<double>(cell->heightLevel-map_.Settings().baseLevel);
+        const auto shade=static_cast<float>(0.65+0.50*height/(height+12));
+        const float sx=left+x*size,sy=bottom+y*size;
+        rect(sx,sy,size,size,Shade(TerrainTint(cell->terrain),shade));
+        // The blue outline marks the original DEM's outer boundary.
+        const auto x0=worldFocus_.first+(x-width/2)*worldStride_;
+        const auto y0=worldFocus_.second+(y-width/2)*worldStride_;
+        constexpr RenderTint border{0.35f,0.82f,1,1};
+        if (y0>=0 && y0<map_.Settings().depth)
+        {
+            if (x0<=0 && x0+worldStride_>0) rect(sx,sy,1,size,border);
+            if (x0<map_.Settings().width && x0+worldStride_>=map_.Settings().width) rect(sx+size-1,sy,1,size,border);
+        }
+        if (x0>=0 && x0<map_.Settings().width)
+        {
+            if (y0<=0 && y0+worldStride_>0) rect(sx,sy,size,1,border);
+            if (y0<map_.Settings().depth && y0+worldStride_>=map_.Settings().depth) rect(sx,sy+size-1,size,1,border);
+        }
+    }
+    const auto& position=map_.Modules()[map_.Sample(player_)->module];
+    const double px=static_cast<double>(position.x-worldFocus_.first)/worldStride_+width/2;
+    const double py=static_cast<double>(position.y-worldFocus_.second)/worldStride_+width/2;
+    if (px>=0 && py>=0 && px<width && py<width)
+        rect(left+static_cast<float>(px+0.2)*size,bottom+static_cast<float>(py+0.2)*size,
+            size*0.6f,size*0.6f,{1,1,1,1});
+    const float x=left+width/2*size,y=bottom+width/2*size;
+    constexpr RenderTint cursor{1,0.82f,0.26f,1};
+    rect(x-1,y-1,size+2,2,cursor); rect(x-1,y+size-1,size+2,2,cursor);
+    rect(x-1,y-1,2,size+2,cursor); rect(x+size-1,y-1,2,size+2,cursor);
+}
+
 void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& camera) const
 {
+    if (atlasMode_==6) { RenderWorldAtlas(renderer,camera); return; }
     const auto& terrain = *macro_;
     const int width = terrain.settings.width, depth = terrain.settings.depth;
     const float size = (std::min)(camera.width * 0.88f / width, camera.height * 0.88f / depth);

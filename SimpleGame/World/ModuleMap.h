@@ -77,6 +77,7 @@ public:
     void EnableExpansion(std::uint64_t seed, ExpansionSource source, double blendModules);
     void PrepareExpansionBlock(std::int64_t x, std::int64_t y, int side);
     std::optional<std::size_t> IndexAt(std::int64_t x, std::int64_t y) const;
+    std::optional<ModuleInstance> PreviewCell(std::int64_t x, std::int64_t y) const;
     Point Center(std::size_t index) const;
     Point Edge(std::size_t index, int direction, double inward = 0) const;
     std::optional<std::size_t> Neighbor(std::size_t index, int direction) const;

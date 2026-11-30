@@ -96,6 +96,20 @@ void ModuleMap::PrepareExpansionBlock(std::int64_t x, std::int64_t y, int side)
 void ModuleMap::PrepareCell(std::int64_t x, std::int64_t y)
 {
     if (IndexAt(x, y)) return;
+    const auto cell = PreviewCell(x,y);
+    if (!cell) return;
+    const auto index = modules_.size();
+    modules_.push_back(*cell);
+    try { extension_.emplace(std::make_pair(x, y), index); }
+    catch (...) { modules_.pop_back(); throw; }
+}
+
+std::optional<ModuleInstance> ModuleMap::PreviewCell(std::int64_t x, std::int64_t y) const
+{
+    constexpr std::int64_t limit = std::int64_t{1} << 44;
+    if (x <= -limit || y <= -limit || x >= limit || y >= limit) return {};
+    if (const auto index=IndexAt(x,y)) return modules_[*index];
+    if (!expansionSeed_) return {};
     const auto anchorX = std::clamp(x, std::int64_t{0}, static_cast<std::int64_t>(settings_.width - 1));
     const auto anchorY = std::clamp(y, std::int64_t{0}, static_cast<std::int64_t>(settings_.depth - 1));
     const auto anchor = modules_[*IndexAt(anchorX, anchorY)];
@@ -120,10 +134,7 @@ void ModuleMap::PrepareCell(std::int64_t x, std::int64_t y)
     const auto decoration = hash(x, y);
     const auto kind = blend < 0.5 ? anchor.terrain : target.terrain;
     const bool groveStyle = kind == TerrainKind::Plain || kind == TerrainKind::Hill;
-    const auto index = modules_.size();
-    modules_.push_back({x, y, level, groveStyle ? 10u : 5u, static_cast<unsigned>(decoration % 4), 0, decoration, kind});
-    try { extension_.emplace(std::make_pair(x, y), index); }
-    catch (...) { modules_.pop_back(); throw; }
+    return ModuleInstance{x, y, level, groveStyle ? 10u : 5u, static_cast<unsigned>(decoration % 4), 0, decoration, kind};
 }
 SeamKind ModuleMap::Seam(std::size_t index, int direction) const
 {

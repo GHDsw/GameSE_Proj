@@ -67,6 +67,13 @@ void CheckExpansion(ModuleMap map, const MacroTerrain& terrain)
     for (auto block = blocks.rbegin(); block != blocks.rend(); ++block)
         reverse.PrepareExpansionBlock(block->first,block->second,8);
     const auto count = map.Modules().size();
+    const auto predicted=map.PreviewCell(1024,-1024);
+    Require(predicted && map.Modules().size()==count,"atlas samples outside terrain without creating gameplay cells");
+    map.PrepareExpansionBlock(1024,-1024,8);
+    const auto actual=map.Modules()[*map.IndexAt(1024,-1024)];
+    Require(actual.heightLevel==predicted->heightLevel && actual.terrain==predicted->terrain
+        && actual.decorationSeed==predicted->decorationSeed,"atlas prediction matches generated terrain");
+    const auto afterPreviewGeneration=map.Modules().size();
     for (const auto& [x, y] : blocks)
     {
         map.PrepareExpansionBlock(x,y,8);
@@ -80,7 +87,7 @@ void CheckExpansion(ModuleMap map, const MacroTerrain& terrain)
                 "outside terrain is independent of generation order");
         }
     }
-    Require(map.Modules().size() == count, "revisited chunks do not duplicate modules");
+    Require(map.Modules().size() == afterPreviewGeneration, "revisited chunks do not duplicate modules");
     Require(map.Validate(), "expansion preserves original layout validity");
     for (std::size_t i = 0; i < original.size(); ++i)
         Require(original[i].heightLevel == map.Modules()[i].heightLevel && original[i].ports == map.Modules()[i].ports

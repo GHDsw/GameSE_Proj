@@ -727,9 +727,15 @@ void KeyInput(unsigned char key, int, int)
         try
         {
             if (!gModulePrototype->EditingSeed() && (key == '+' || key == '='))
-                gCamera.pixelsPerMeter = (std::min)(32.0f, gCamera.pixelsPerMeter * 1.35f);
+            {
+                if (!gModulePrototype->ZoomWorldAtlas(1))
+                    gCamera.pixelsPerMeter = (std::min)(32.0f, gCamera.pixelsPerMeter * 1.35f);
+            }
             else if (!gModulePrototype->EditingSeed() && (key == '-' || key == '_'))
-                gCamera.pixelsPerMeter = (std::max)(0.18f, gCamera.pixelsPerMeter / 1.35f);
+            {
+                if (!gModulePrototype->ZoomWorldAtlas(-1))
+                    gCamera.pixelsPerMeter = (std::max)(0.18f, gCamera.pixelsPerMeter / 1.35f);
+            }
             else gModulePrototype->Key(key);
             gModulePrototype->Follow(gCamera);
         }

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -53,6 +54,12 @@ struct TerrainPlacement
     unsigned ramps = 0;
     TerrainKind terrain = TerrainKind::Plain;
 };
+struct ExpansionTerrain
+{
+    double level = 0;
+    TerrainKind terrain = TerrainKind::Plain;
+};
+using ExpansionSource = std::function<ExpansionTerrain(std::int64_t, std::int64_t)>;
 class ModuleMap
 {
 public:
@@ -67,7 +74,7 @@ public:
     std::size_t Start() const { return start_; }
     bool TerrainDriven() const { return terrainDriven_; }
     std::size_t InitialCount() const { return static_cast<std::size_t>(settings_.width) * settings_.depth; }
-    void EnableExpansion(std::uint64_t seed);
+    void EnableExpansion(std::uint64_t seed, ExpansionSource source, double blendModules);
     void PrepareExpansionBlock(std::int64_t x, std::int64_t y, int side);
     std::optional<std::size_t> IndexAt(std::int64_t x, std::int64_t y) const;
     Point Center(std::size_t index) const;
@@ -88,6 +95,8 @@ private:
     std::size_t start_ = 0;
     bool terrainDriven_ = false;
     std::optional<std::uint64_t> expansionSeed_;
+    ExpansionSource expansionSource_;
+    double expansionBlend_ = 256;
     std::map<std::pair<std::int64_t, std::int64_t>, std::size_t> extension_;
 };
 

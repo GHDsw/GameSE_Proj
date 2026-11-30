@@ -66,9 +66,13 @@ std::optional<std::size_t> ModuleMap::IndexAt(std::int64_t x, std::int64_t y) co
     return found == extension_.end() ? std::nullopt : std::optional<std::size_t>(found->second);
 }
 
-void ModuleMap::EnableExpansion(std::uint64_t seed)
+void ModuleMap::EnableExpansion(std::uint64_t seed, ExpansionSource source, double blendModules)
 {
     if (!terrainDriven_ || expansionSeed_) return;
+    if (!source || !std::isfinite(blendModules) || blendModules < 1)
+        throw std::invalid_argument("invalid DEM expansion source");
+    expansionSource_ = std::move(source);
+    expansionBlend_ = blendModules;
     expansionSeed_ = seed;
     for (std::int64_t x = -1; x <= settings_.width; ++x)
     {
@@ -101,29 +105,20 @@ void ModuleMap::PrepareCell(std::int64_t x, std::int64_t y)
             ^ (static_cast<std::uint64_t>(iy) * 0xc2b2ae3d27d4eb4fULL);
         return Random(state);
     };
-    const auto noise = [&](int spacing)
-    {
-        const auto lattice = [&](std::int64_t value) { return value / spacing - (value % spacing < 0 ? 1 : 0); };
-        const auto a = lattice(x), b = lattice(y);
-        const double tx = static_cast<double>(x - a * spacing) / spacing;
-        const double ty = static_cast<double>(y - b * spacing) / spacing;
-        const auto sample = [&](std::int64_t ix, std::int64_t iy) { return (hash(ix, iy) >> 53) / 1024.0 - 1; };
-        const double low = (1 - tx) * sample(a, b) + tx * sample(a + 1, b);
-        const double high = (1 - tx) * sample(a, b + 1) + tx * sample(a + 1, b + 1);
-        return (1 - ty) * low + ty * high;
-    };
     const auto distance = (std::max)(std::abs(x - anchorX), std::abs(y - anchorY));
-    const double blend = (std::min)(1.0, static_cast<double>(distance - 1) / 64);
-    // Along the path back toward the DEM border the blend and noise can
-    // change by less than one level per step, including after rounding.
-    const auto rawShift = static_cast<std::int64_t>(std::llround(blend * (8 * noise(40) + 2 * noise(20))));
+    const double t = std::clamp(static_cast<double>(distance - 1) / expansionBlend_, 0.0, 1.0);
+    const double blend = t * t * (3 - 2 * t);
+    const auto target = expansionSource_(x,y);
     const auto relative = anchor.heightLevel - settings_.baseLevel;
-    const auto ceiling = (std::numeric_limits<std::int64_t>::max)()
-        - (std::max)(relative, anchor.heightLevel);
-    const auto shift = std::clamp(rawShift, -relative, ceiling);
-    const auto level = anchor.heightLevel + shift;
+    const double height = relative + (target.level - relative) * blend;
+    if (!std::isfinite(height) || height < 0 || height >= 0x1p61)
+        throw std::runtime_error("invalid DEM expansion height");
+    const auto delta = static_cast<std::int64_t>(std::llround(height));
+    if (settings_.baseLevel > (std::numeric_limits<std::int64_t>::max)() - delta)
+        throw std::overflow_error("DEM expansion exceeds coordinate range");
+    const auto level = settings_.baseLevel + delta;
     const auto decoration = hash(x, y);
-    const auto kind = shift > 4 ? TerrainKind::Hill : anchor.terrain;
+    const auto kind = blend < 0.5 ? anchor.terrain : target.terrain;
     const bool groveStyle = kind == TerrainKind::Plain || kind == TerrainKind::Hill;
     const auto index = modules_.size();
     modules_.push_back({x, y, level, groveStyle ? 10u : 5u, static_cast<unsigned>(decoration % 4), 0, decoration, kind});

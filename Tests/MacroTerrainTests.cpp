@@ -53,13 +53,14 @@ void CheckRoutes(const TerrainPreview& preview)
         }
     }
 }
-void CheckExpansion(ModuleMap map)
+void CheckExpansion(ModuleMap map, const MacroTerrain& terrain)
 {
     const auto original = map.Modules();
     const auto sampleSeed = 20261116;
     auto reverse = map;
-    map.EnableExpansion(sampleSeed);
-    reverse.EnableExpansion(sampleSeed);
+    const auto source = MakeDemExpansionSource(terrain,sampleSeed);
+    map.EnableExpansion(sampleSeed,source,DemExpansionBlend(terrain));
+    reverse.EnableExpansion(sampleSeed,source,DemExpansionBlend(terrain));
     const std::array<std::pair<std::int64_t, std::int64_t>, 8> blocks{{
         {64,32}, {72,32}, {-8,32}, {-16,32}, {32,64}, {32,72}, {32,-8}, {32,-16}}};
     for (const auto& [x, y] : blocks) map.PrepareExpansionBlock(x,y,8);
@@ -99,6 +100,39 @@ void CheckExpansion(ModuleMap map)
         const auto back = map.Move(across,{from.x - across.x, from.y - across.y});
         Require(std::hypot(back.x - from.x, back.y - from.y) < 0.001,"backtracking to the DEM remains traversable");
     }
+    const auto altered = [&]
+    {
+        auto copy = terrain;
+        for (auto& cell : copy.cells) cell.targetHeight = cell.targetHeight * 0.35 + cell.rawHeight * 0.2;
+        return MakeDemExpansionSource(copy,sampleSeed);
+    }();
+    const auto otherSeed = MakeDemExpansionSource(terrain,sampleSeed+1);
+    bool demChanges = false, seedChanges = false, varied = false;
+    const auto first = source(1024,1024).level;
+    for (std::int64_t x = 900; x < 1160; x += 7)
+    {
+        const auto value = source(x,1024).level;
+        Require(std::isfinite(value) && value >= 0 && std::abs(source(x+1,1024).level-value)<1,
+            "blended DEM patch has finite heights and traversable slopes");
+        demChanges |= std::abs(value-altered(x,1024).level)>0.01;
+        seedChanges |= std::abs(value-otherSeed(x,1024).level)>0.01;
+        varied |= std::abs(value-first)>1;
+    }
+    Require(demChanges && seedChanges && varied, "far terrain responds to DEM relief and seeded patch transforms");
+    const auto far = static_cast<std::int64_t>(std::ceil(DemExpansionBlend(terrain))) + 2048;
+    for (const auto& block : {std::pair{far,far}, std::pair{-far,-far}})
+    {
+        map.PrepareExpansionBlock(block.first,block.second,8);
+        reverse.PrepareExpansionBlock(block.first,block.second,8);
+        for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x)
+        {
+            const auto cx=block.first+x, cy=block.second+y;
+            const auto a=*map.IndexAt(cx,cy), b=*reverse.IndexAt(cx,cy);
+            Require(map.Modules()[a].heightLevel==reverse.Modules()[b].heightLevel
+                && map.Modules()[a].heightLevel==std::llround(source(cx,cy).level),
+                "far chunks use DEM patch field and regenerate consistently");
+        }
+    }
     std::cout << "Expansion: four borders, two chunks per direction, deterministic revisits.\n";
 }
 }
@@ -128,7 +162,14 @@ int main()
         fullSettings.depth = terrain.settings.depth;
         const auto full = GenerateTerrainPreview(terrain, 0, 0, fullSettings, 20261116);
         CheckRoutes(full);
-        CheckExpansion(full.map);
+        CheckExpansion(full.map, terrain);
+        const world::WuyiMap regional("SimpleGame/Assets/WuyiRegion.bin");
+        const auto regionalTerrain = GenerateMacroTerrain({}, [&](double x0,double y0)
+        {
+            return regional.Height(static_cast<float>(x0),static_cast<float>(world::WuyiMap::extent-y0));
+        });
+        Require(regionalTerrain.maximum-regionalTerrain.minimum>1500, "regional DEM includes broad mountain relief");
+        CheckExpansion(full.map,regionalTerrain);
         Require(full.map.Modules().size() == 4096 && full.routes.front().size() > 64,
             "full map has 4096 playable modules and a cross-region route");
         const auto end = full.map.Center(full.routes.front().back());

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <queue>
+#include <memory>
 #include <stdexcept>
 
 namespace wuxia
@@ -41,6 +42,112 @@ double SyntheticElevation(double x, double y)
     const auto ridge = std::exp(-std::pow((x - 2650 - 230 * std::sin(y / 500)) / 440, 2));
     const auto valley = std::exp(-std::pow((y - 1550 - 190 * std::sin(x / 400)) / 120, 2));
     return 240 + 410 * ridge * (1 - 0.7 * valley) + 23 * std::sin(x / 330) * std::sin(y / 520);
+}
+
+namespace
+{
+double Smooth(double t) { return t * t * (3 - 2 * t); }
+struct DemPatchField
+{
+    int width, depth;
+    std::int64_t span;
+    std::uint64_t seed;
+    std::vector<double> heights;
+
+    std::uint64_t Hash(std::int64_t x, std::int64_t y) const
+    {
+        auto value = seed ^ (static_cast<std::uint64_t>(x) * 0x9e3779b97f4a7c15ULL)
+            ^ (static_cast<std::uint64_t>(y) * 0xc2b2ae3d27d4eb4fULL);
+        value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
+        return value ^ (value >> 31);
+    }
+    double Patch(std::int64_t px, std::int64_t py, double x, double y) const
+    {
+        const auto hash = Hash(px,py);
+        double u = 0.5 + (x - px) * 0.5, v = 0.5 + (y - py) * 0.5;
+        for (unsigned turn = 0; turn < (hash & 3); ++turn)
+        {
+            const double previous = u;
+            u = v; v = 1 - previous;
+        }
+        if (hash & 4) u = 1 - u;
+        // Sample an overlapping half of the source at a seeded offset.
+        const double offsetX = static_cast<double>((hash >> 8) & 255) / 255 * 0.25;
+        const double offsetY = static_cast<double>((hash >> 16) & 255) / 255 * 0.25;
+        const double sx = std::clamp(u * 0.75 + offsetX, 0.0, 1.0) * (width - 1);
+        const double sy = std::clamp(v * 0.75 + offsetY, 0.0, 1.0) * (depth - 1);
+        const int ix = (std::min)(static_cast<int>(sx), width - 2);
+        const int iy = (std::min)(static_cast<int>(sy), depth - 2);
+        const double tx = sx - ix, ty = sy - iy;
+        const auto height = [&](int dx, int dy)
+        { return heights[static_cast<std::size_t>(iy + dy) * width + ix + dx]; };
+        const double low = height(0,0) * (1 - tx) + height(1,0) * tx;
+        const double high = height(0,1) * (1 - tx) + height(1,1) * tx;
+        return low * (1 - ty) + high * ty;
+    }
+    double Height(std::int64_t x, std::int64_t y) const
+    {
+        const auto divide = [&](std::int64_t value) { return value / span - (value % span < 0 ? 1 : 0); };
+        const auto px = divide(x), py = divide(y);
+        const double tx = static_cast<double>(x - px * span) / span;
+        const double ty = static_cast<double>(y - py * span) / span;
+        const double sx = static_cast<double>(px) + tx, sy = static_cast<double>(py) + ty;
+        const double a = Patch(px,py,sx,sy), b = Patch(px+1,py,sx,sy);
+        const double c = Patch(px,py+1,sx,sy), d = Patch(px+1,py+1,sx,sy);
+        const double wx = Smooth(tx), wy = Smooth(ty);
+        return ((1-wx)*a+wx*b)*(1-wy)+((1-wx)*c+wx*d)*wy;
+    }
+};
+}
+
+double DemExpansionBlend(const MacroTerrain& terrain)
+{
+    double low = infinity, high = -infinity;
+    for (const auto& cell : terrain.cells)
+    {
+        if (!std::isfinite(cell.targetHeight)) throw std::invalid_argument("invalid DEM template");
+        low = (std::min)(low, cell.targetHeight);
+        high = (std::max)(high, cell.targetHeight);
+    }
+    if (!std::isfinite(low)) throw std::invalid_argument("empty DEM template");
+    // Stretch each patch enough for its height range to support one-level paths.
+    return (std::max)(256.0, std::ceil((high-low)/heightStep
+        * (std::max)(terrain.settings.width,terrain.settings.depth) / 8.0));
+}
+
+ExpansionSource MakeDemExpansionSource(const MacroTerrain& terrain, std::uint64_t seed)
+{
+    const int width = terrain.settings.width, depth = terrain.settings.depth;
+    if (width < 2 || depth < 2 || terrain.cells.size() != static_cast<std::size_t>(width) * depth)
+        throw std::invalid_argument("invalid DEM template dimensions");
+    auto field = std::make_shared<DemPatchField>();
+    field->width = width; field->depth = depth; field->seed = seed;
+    field->span = static_cast<std::int64_t>(DemExpansionBlend(terrain));
+    const double low = std::min_element(terrain.cells.begin(), terrain.cells.end(),
+        [](const auto& a, const auto& b) { return a.targetHeight < b.targetHeight; })->targetHeight;
+    field->heights.reserve(terrain.cells.size());
+    // A box filter preserves broad source ridges while avoiding a cliff at every sample.
+    constexpr int radius = 4;
+    for (int y = 0; y < depth; ++y) for (int x = 0; x < width; ++x)
+    {
+        double total = 0;
+        for (int dy = -radius; dy <= radius; ++dy) for (int dx = -radius; dx <= radius; ++dx)
+        {
+            const int sx = std::clamp(x+dx,0,width-1), sy = std::clamp(y+dy,0,depth-1);
+            total += terrain.cells[static_cast<std::size_t>(sy)*width+sx].targetHeight;
+        }
+        field->heights.push_back((total/81-low)/heightStep);
+    }
+    return [field](std::int64_t x, std::int64_t y)
+    {
+        const double level = field->Height(x,y);
+        const double relief = (std::max)(std::abs(field->Height(x-1,y)-field->Height(x+1,y)),
+            std::abs(field->Height(x,y-1)-field->Height(x,y+1)));
+        const auto kind = relief > 0.9 ? TerrainKind::Cliff : relief > 0.35 ? TerrainKind::Mountain
+            : relief > 0.08 ? TerrainKind::Hill : TerrainKind::Plain;
+        return ExpansionTerrain{level,kind};
+    };
 }
 
 MacroTerrain GenerateMacroTerrain(MacroSettings settings, const ElevationSource& elevation)

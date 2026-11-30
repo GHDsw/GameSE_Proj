@@ -26,6 +26,8 @@ struct MacroTerrain
 using ElevationSource = std::function<double(double, double)>;
 MacroTerrain GenerateMacroTerrain(MacroSettings settings, const ElevationSource& elevation);
 double SyntheticElevation(double x, double y);
+ExpansionSource MakeDemExpansionSource(const MacroTerrain& terrain, std::uint64_t seed);
+double DemExpansionBlend(const MacroTerrain& terrain);
 
 struct TerrainPreview
 {

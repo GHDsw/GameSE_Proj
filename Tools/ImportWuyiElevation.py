@@ -18,7 +18,7 @@ TILE_NAME = "Copernicus_DSM_COG_10_N27_00_E117_00_DEM"
 TILE_URL = f"https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/{TILE_NAME}/{TILE_NAME}.tif"
 
 
-def convert(source, destination):
+def convert(source, destination, regional=False):
     with Image.open(source) as raster:
         if raster.size != (3600, 3600) or raster.tag_v2.get(33922) != (0, 0, 0, 117, 28, 0):
             raise ValueError(f"Expected the original {TILE_NAME} GeoTIFF")
@@ -27,14 +27,17 @@ def convert(source, destination):
         elevation = np.asarray(raster, dtype=np.float64)
 
     # WGS84 local east/north metre scales around the centre of this crop.
-    latitude = np.deg2rad(LATITUDE)
+    latitude_center = 27.5 if regional else LATITUDE
+    longitude_center = 117.5 if regional else LONGITUDE
+    source_spacing = 360 if regional else SOURCE_SPACING
+    latitude = np.deg2rad(latitude_center)
     eccentricity_squared = 0.00669437999014
     denominator = np.sqrt(1 - eccentricity_squared * np.sin(latitude) ** 2)
     metres_lon = np.pi / 180 * 6378137 / denominator * np.cos(latitude)
     metres_lat = np.pi / 180 * 6378137 * (1 - eccentricity_squared) / denominator ** 3
-    offsets = (np.arange(SIDE) - (SIDE - 1) / 2) * SOURCE_SPACING
-    east = ((LONGITUDE + offsets / metres_lon) - 117) * 3600
-    north = (28 - (LATITUDE - offsets / metres_lat)) * 3600
+    offsets = (np.arange(SIDE) - (SIDE - 1) / 2) * source_spacing
+    east = ((longitude_center + offsets / metres_lon) - 117) * 3600
+    north = (28 - (latitude_center - offsets / metres_lat)) * 3600
     x, z = east.astype(int), north.astype(int)
     if x.min() < 0 or z.min() < 0 or x.max() + 1 >= 3600 or z.max() + 1 >= 3600:
         raise ValueError("Crop lies outside the source tile")
@@ -54,17 +57,17 @@ def convert(source, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(struct.pack("<4sHH", b"WUY1", SIDE, GAME_SPACING) + encoded.tobytes())
     metadata = {
-        "id": "wuyi-glo30",
+        "id": "wuyi-region-glo30" if regional else "wuyi-glo30",
         "conversionVersion": 2,
         "binaryFormat": "WUY1, little-endian signed 16-bit metres",
         "width": SIDE,
         "height": SIDE,
         "sampleSpacingGameMeters": GAME_SPACING,
-        "sampleSpacingSourceMeters": SOURCE_SPACING,
+        "sampleSpacingSourceMeters": source_spacing,
         "minimumMeters": int(encoded.min()),
         "maximumMeters": int(encoded.max()),
-        "centerLatitude": LATITUDE,
-        "centerLongitude": LONGITUDE,
+        "centerLatitude": latitude_center,
+        "centerLongitude": longitude_center,
         "source": "Copernicus GLO-30 Public, N27 E117",
         "sourceUrl": TILE_URL,
         "horizontalReference": "WGS 84 (EPSG:4326)",
@@ -81,5 +84,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--regional", action="store_true", help="Extract a 92.16km regional template")
     args = parser.parse_args()
-    convert(args.source, args.destination)
+    convert(args.source, args.destination, args.regional)

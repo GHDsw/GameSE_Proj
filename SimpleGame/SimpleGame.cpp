@@ -905,7 +905,7 @@ int main(int argc, char** argv)
         try
         {
             std::optional<wuxia::MacroTerrain> macro;
-            std::optional<wuxia::MacroTerrain> expansionMacro;
+            std::vector<wuxia::MacroTerrain> expansionTemplates;
             if (!moduleOnly)
             {
                 const auto asset = WuyiElevationPath();
@@ -916,16 +916,17 @@ int main(int argc, char** argv)
                     {
                         return dem.Height(static_cast<float>(x), static_cast<float>(world::WuyiMap::extent - y));
                     });
-                    const auto regional = asset.parent_path() / "WuyiRegion.bin";
-                    if (std::filesystem::exists(regional))
+                    for (const auto filename : {"WuyiRegion.bin", "HuangshanRegion.bin", "HuaiPlainRegion.bin"})
                     {
+                        const auto regional = asset.parent_path() / filename;
+                        if (!std::filesystem::exists(regional)) continue;
                         const world::WuyiMap regionalDem(regional);
-                        expansionMacro = wuxia::GenerateMacroTerrain({}, [&](double x, double y)
+                        expansionTemplates.push_back(wuxia::GenerateMacroTerrain({}, [&](double x, double y)
                         {
                             return regionalDem.Height(static_cast<float>(x),static_cast<float>(world::WuyiMap::extent-y));
-                        });
-                        std::cout << "확장 지형 | 중국 DEM 약 92km 지역 템플릿 사용\n";
+                        }));
                     }
+                    std::cout << "확장 지형 | 중국 DEM 지역 템플릿 " << expansionTemplates.size() << "개\n";
                 }
                 else
                 {
@@ -933,7 +934,7 @@ int main(int argc, char** argv)
                     macro = wuxia::GenerateMacroTerrain({}, wuxia::SyntheticElevation);
                 }
             }
-            auto prototype = std::make_unique<wuxia::ModulePrototype>(20261116, std::move(macro), std::move(expansionMacro));
+            auto prototype = std::make_unique<wuxia::ModulePrototype>(20261116, std::move(macro), std::move(expansionTemplates));
             gModulePrototype = prototype.get();
             gScene.AddRootActor(std::move(prototype));
             gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, true));

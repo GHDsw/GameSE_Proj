@@ -73,8 +73,8 @@ void DrawFace(Renderer& renderer, const Face& face, RenderTint color, const worl
 }
 
 ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro,
-    std::optional<MacroTerrain> expansionMacro)
-    : Actor({}, 0, {}), macro_(std::move(macro)), expansionMacro_(std::move(expansionMacro))
+    std::vector<MacroTerrain> expansionTemplates)
+    : Actor({}, 0, {}), macro_(std::move(macro)), expansionTemplates_(std::move(expansionTemplates))
 {
     if (macro_)
     {
@@ -99,8 +99,9 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     else map_ = ModuleMap::Generate({}, seed);
     if (macro_ && fullMap_)
     {
-        const auto& reference = expansionMacro_ ? *expansionMacro_ : *macro_;
-        map_.EnableExpansion(seed, MakeDemExpansionSource(reference,seed), DemExpansionBlend(reference));
+        if (expansionTemplates_.empty())
+            map_.EnableExpansion(seed, MakeDemExpansionSource(*macro_,seed), DemExpansionBlend(*macro_));
+        else map_.EnableExpansion(seed, MakeDemExpansionSource(expansionTemplates_,seed), DemExpansionBlend(expansionTemplates_));
     }
     seed_ = seed;
     const auto center = map_.Center(map_.Start());

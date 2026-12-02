@@ -11,6 +11,26 @@ namespace
 {
 using namespace wuxia;
 void Require(bool result, const char* message) { if (!result) throw std::runtime_error(message); }
+void CheckPreparedTemplate()
+{
+    MacroTerrain terrain;
+    terrain.settings.width = terrain.settings.depth = 11;
+    terrain.cells.resize(121);
+    for (auto& cell : terrain.cells) cell.targetHeight = 150;
+    const auto flat = PrepareDemTemplate(terrain);
+    Require(flat.width == 11 && flat.depth == 11
+        && std::all_of(flat.levels.begin(), flat.levels.end(), [](double value) { return value == 0; }),
+        "prepared constant DEM removes its baseline without creating terrain detail");
+    for (auto& cell : terrain.cells) cell.targetHeight = 0;
+    terrain.cells[5 * 11 + 5].targetHeight = 243;
+    const auto peak = PrepareDemTemplate(terrain);
+    Require(peak.levels[5 * 11 + 5] == 1 && peak.levels[0] == 0,
+        "9x9 filter spreads an isolated 243m interior peak over 81 samples before 3m level conversion");
+    terrain.cells[5 * 11 + 5].targetHeight = 0;
+    terrain.cells[0].targetHeight = 243;
+    Require(PrepareDemTemplate(terrain).levels[0] == 25,
+        "exposed preparation preserves the game's clamped boundary filter");
+}
 void CheckRoutes(const TerrainPreview& preview)
 {
     const auto& map = preview.map;
@@ -297,6 +317,7 @@ int main()
     int x = 38, y = 34;
     try
     {
+        CheckPreparedTemplate();
         CheckBoundaryTransition();
         const world::WuyiMap dem("SimpleGame/Assets/WuyiElevation.bin");
         const auto terrain = GenerateMacroTerrain({}, [&](double x0, double y0)

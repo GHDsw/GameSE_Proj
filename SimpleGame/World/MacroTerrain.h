@@ -31,6 +31,14 @@ double DemExpansionBlend(const MacroTerrain& terrain);
 ExpansionSource MakeDemExpansionSource(const std::vector<MacroTerrain>& terrains, std::uint64_t seed);
 double DemExpansionBlend(const std::vector<MacroTerrain>& terrains);
 
+// The actual filtered template used by expansion, exposed for stage diagnostics.
+struct DemTemplate
+{
+    int width = 0, depth = 0;
+    std::vector<double> levels;
+};
+DemTemplate PrepareDemTemplate(const MacroTerrain& terrain);
+
 struct TerrainPreview
 {
     ModuleMap map;

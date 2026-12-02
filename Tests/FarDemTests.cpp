@@ -116,7 +116,7 @@ int main(int argc, char** argv)
                 << "Expansion uses transformed DEM templates, not original geographic coordinates.\n"
                 << "Distances are signed module coordinates * 32m, not source DEM distances.\n"
                 << "Each row tests an 8x8 survey, an actual 8x8 chunk, and north/east movement.\n"
-                << "seed | module x,y | axis distance km | height range m | changed samples when each DEM is mirrored | open crossings\n";
+                << "seed | module x,y | axis distance km | continuous height range m | mirrored continuous changes Wuyi/Huangshan/Huai | mirrored whole-level changes Wuyi/Huangshan/Huai | open crossings\n";
         }
         std::size_t points = 0, regions = 0, crossings = 0;
         for (const std::uint64_t runSeed : {std::uint64_t{0}, std::uint64_t{20261116}, std::uint64_t{20261202}})
@@ -128,6 +128,7 @@ int main(int argc, char** argv)
             for (const std::int64_t distance : {span * 16, span * 128, span * 1024})
             {
                 std::array<std::size_t, 3> contributes{};
+                std::array<std::size_t, 3> levelContributes{};
                 for (const auto& signs : {std::pair{1,1}, std::pair{-1,1}, std::pair{1,-1}, std::pair{-1,-1}})
                 {
                     currentX = signs.first * distance; currentY = signs.second * distance;
@@ -136,6 +137,7 @@ int main(int argc, char** argv)
                     reverse.EnableExpansion(seed, source, static_cast<double>(span));
                     const auto count = map.Modules().size();
                     std::array<std::size_t, 3> localChanges{};
+                    std::array<std::size_t, 3> localLevelChanges{};
                     double low = (std::numeric_limits<double>::infinity)(), high = 0;
                     for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x)
                     {
@@ -147,11 +149,19 @@ int main(int argc, char** argv)
                             "far preview must directly use the DEM field without origin-boundary residue");
                         low = (std::min)(low, terrain.level); high = (std::max)(high, terrain.level);
                         for (std::size_t i = 0; i < changed.size(); ++i)
-                            localChanges[i] += std::abs(changed[i](wx, wy).level - terrain.level) > 1e-5;
+                        {
+                            const double altered = changed[i](wx, wy).level;
+                            localChanges[i] += std::abs(altered - terrain.level) > 1e-5;
+                            localLevelChanges[i] += std::llround(altered) != cell.heightLevel;
+                        }
                         ++points;
                     }
                     Require(map.Modules().size() == count, "far survey must not allocate world chunks");
-                    for (std::size_t i = 0; i < contributes.size(); ++i) contributes[i] += localChanges[i];
+                    for (std::size_t i = 0; i < contributes.size(); ++i)
+                    {
+                        contributes[i] += localChanges[i];
+                        levelContributes[i] += localLevelChanges[i];
+                    }
                     const auto open = CheckGeneratedChunk(map, reverse, source, currentX - 4, currentY - 4);
                     crossings += open;
                     ++regions;
@@ -160,11 +170,15 @@ int main(int argc, char** argv)
                         report << seed << " | " << currentX << ',' << currentY << " | " << distance * moduleSize / 1000
                             << " | " << low * heightStep << ".." << high * heightStep << " | ";
                         for (const auto countChanged : localChanges) report << countChanged << ' ';
+                        report << "| ";
+                        for (const auto levelsChanged : localLevelChanges) report << levelsChanged << ' ';
                         report << "| " << open << '\n';
                     }
                 }
                 Require(std::all_of(contributes.begin(), contributes.end(), [](std::size_t count) { return count > 0; }),
                     "each actual DEM must influence distant terrain shape at every tested distance and seed");
+                Require(std::all_of(levelContributes.begin(), levelContributes.end(), [](std::size_t count) { return count > 0; }),
+                    "each DEM must change whole gameplay height levels, not just sub-level floating-point values");
             }
         }
         if (report.is_open())

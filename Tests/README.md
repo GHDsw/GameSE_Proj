@@ -58,3 +58,15 @@ Both the full CPU suite and `-Tests WaterBalanceTests` can be used with Debug or
 This solver starts dry, routes a finite runoff event, then applies recession. It does not yet
 simulate a resumable multi-year equilibrium or render the new water in the game.
 See `Doc/V3_WATER_BALANCE_STATUS.md` for units, ordering and remaining H2b work.
+
+## Distant DEM world verification
+
+`Tests/VerifyV3Environment.ps1 -Configuration Release -Tests FarDemTests` (or Debug)
+loads all three real regional DEM assets and checks 36 distant regions across four quadrants
+and three seeds. Axis distances range from 534.528km to 34,209.792km in game space.
+Reflecting each input DEM separately preserves the common patch span while checking its
+influence on both continuous height and whole gameplay levels. Preview sampling is read-only;
+generated cells, collision heights, seam movement and preparation order are checked together.
+The report is `.build/v3-environment/<Configuration>/tests/FarDemTests/far-dem-report.txt`.
+These checks validate transformed DEM use, not literal geographic placement or preservation
+of every original ridge. No terrain generation or height rules are changed by this test.

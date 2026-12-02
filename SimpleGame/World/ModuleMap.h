@@ -89,6 +89,11 @@ public:
     bool Validate() const; // Checks the original layout.
 
 private:
+    struct BoundarySample
+    {
+        std::int64_t x, y, level;
+        TerrainKind terrain;
+    };
     bool CanStep(Point from, Point to) const;
     void PrepareCell(std::int64_t x, std::int64_t y);
     MapSettings settings_;
@@ -98,6 +103,7 @@ private:
     std::optional<std::uint64_t> expansionSeed_;
     ExpansionSource expansionSource_;
     double expansionBlend_ = 256;
+    std::vector<BoundarySample> expansionBoundary_;
     std::map<std::pair<std::int64_t, std::int64_t>, std::size_t> extension_;
 };
 

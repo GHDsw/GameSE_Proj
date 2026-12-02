@@ -74,6 +74,12 @@ void ModuleMap::EnableExpansion(std::uint64_t seed, ExpansionSource source, doub
     expansionSource_ = std::move(source);
     expansionBlend_ = blendModules;
     expansionSeed_ = seed;
+    for (std::size_t i = 0; i < InitialCount(); ++i)
+    {
+        const auto& cell = modules_[i];
+        if (cell.x == 0 || cell.y == 0 || cell.x == settings_.width - 1 || cell.y == settings_.depth - 1)
+            expansionBoundary_.push_back({cell.x, cell.y, cell.heightLevel - settings_.baseLevel, cell.terrain});
+    }
     for (std::int64_t x = -1; x <= settings_.width; ++x)
     {
         PrepareCell(x, -1); PrepareCell(x, settings_.depth);
@@ -119,11 +125,33 @@ std::optional<ModuleInstance> ModuleMap::PreviewCell(std::int64_t x, std::int64_
             ^ (static_cast<std::uint64_t>(iy) * 0xc2b2ae3d27d4eb4fULL);
         return Random(state);
     };
-    const auto distance = (std::max)(std::abs(x - anchorX), std::abs(y - anchorY));
-    const double t = std::clamp(static_cast<double>(distance - 1) / expansionBlend_, 0.0, 1.0);
+    const double distance = std::hypot(static_cast<double>(x - anchorX), static_cast<double>(y - anchorY));
+    const double t = std::clamp((distance - 1) / expansionBlend_, 0.0, 1.0);
     const double blend = t * t * (3 - 2 * t);
     const auto target = expansionSource_(x,y);
-    const auto relative = anchor.heightLevel - settings_.baseLevel;
+    double relative = static_cast<double>(anchor.heightLevel - settings_.baseLevel);
+    std::array<double, 5> kinds{};
+    kinds[static_cast<std::size_t>(anchor.terrain)] = 1;
+    if (distance > 1 && blend < 1)
+    {
+        // Widen the boundary footprint with distance. Reusing only the nearest
+        // cell extrudes every small edge ridge into a kilometre-long wall.
+        const double radius = (distance - 1) * 0.20;
+        const double radiusSquared = radius * radius;
+        double total = 0, weightSum = 0;
+        kinds.fill(0);
+        for (const auto& sample : expansionBoundary_)
+        {
+            const double dx = static_cast<double>(sample.x - anchorX), dy = static_cast<double>(sample.y - anchorY);
+            const double kernel = radiusSquared / (radiusSquared + dx * dx + dy * dy);
+            const double weight = kernel * kernel;
+            total += sample.level * weight;
+            weightSum += weight;
+            kinds[static_cast<std::size_t>(sample.terrain)] += weight;
+        }
+        relative = total / weightSum;
+        for (auto& weight : kinds) weight /= weightSum;
+    }
     const double height = relative + (target.level - relative) * blend;
     if (!std::isfinite(height) || height < 0 || height >= 0x1p61)
         throw std::runtime_error("invalid DEM expansion height");
@@ -132,7 +160,9 @@ std::optional<ModuleInstance> ModuleMap::PreviewCell(std::int64_t x, std::int64_
         throw std::overflow_error("DEM expansion exceeds coordinate range");
     const auto level = settings_.baseLevel + delta;
     const auto decoration = hash(x, y);
-    const auto kind = blend < 0.5 ? anchor.terrain : target.terrain;
+    for (auto& weight : kinds) weight *= 1 - blend;
+    kinds[static_cast<std::size_t>(target.terrain)] += blend;
+    const auto kind = static_cast<TerrainKind>(std::max_element(kinds.begin(), kinds.end()) - kinds.begin());
     const bool groveStyle = kind == TerrainKind::Plain || kind == TerrainKind::Hill;
     return ModuleInstance{x, y, level, groveStyle ? 10u : 5u, static_cast<unsigned>(decoration % 4), 0, decoration, kind};
 }

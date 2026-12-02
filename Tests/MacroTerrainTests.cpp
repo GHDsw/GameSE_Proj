@@ -192,6 +192,43 @@ void CheckTemplateLibrary(ModuleMap map, const std::vector<MacroTerrain>& librar
     std::cout << "DEM library: all " << library.size() << " sources contribute; sampled relief "
         << low << " to " << high << " levels; patch joins and revisits passed.\n";
 }
+
+void CheckBoundaryTransition()
+{
+    MapSettings settings;
+    settings.width = settings.depth = 9;
+    std::vector<TerrainPlacement> cells;
+    for (int y = 0; y < settings.depth; ++y) for (int x = 0; x < settings.width; ++x)
+    {
+        const auto level = (std::min)(y, settings.depth - 1 - y);
+        unsigned ramps = 0;
+        if (y > 0) ramps |= Port(South);
+        if (y + 1 < settings.depth) ramps |= Port(North);
+        cells.push_back({level, ramps, level > 2 ? TerrainKind::Mountain : TerrainKind::Hill});
+    }
+    auto map = ModuleMap::FromTerrain(settings, cells, 0, 42);
+    map.EnableExpansion(42, [](std::int64_t, std::int64_t) { return ExpansionTerrain{}; }, 256);
+    for (int y = 0; y < settings.depth; ++y)
+        Require(map.PreviewCell(9, y)->heightLevel == cells[y * 9 + 8].level,
+            "the first outside row retains every original boundary height");
+    std::int64_t low = 100, high = 0;
+    for (int y = 0; y < settings.depth; ++y)
+    {
+        const auto level = map.PreviewCell(9 + 64, y)->heightLevel;
+        low = (std::min)(low, level); high = (std::max)(high, level);
+    }
+    Require(high - low <= 1, "small boundary ridges do not extrude into long parallel walls");
+    for (const auto& p : {std::pair{-64, -64}, std::pair{72, -64}, std::pair{-64, 72}, std::pair{72, 72}})
+    {
+        const auto level = map.PreviewCell(p.first, p.second)->heightLevel;
+        Require(std::abs(level - map.PreviewCell(p.first + 1, p.second)->heightLevel) <= 1
+            && std::abs(level - map.PreviewCell(p.first, p.second + 1)->heightLevel) <= 1,
+            "boundary smoothing remains continuous around all four corners");
+    }
+    Require(map.PreviewCell(9 + 300, 4)->heightLevel == 0,
+        "outside the transition, the DEM field fully replaces the starting boundary");
+    std::cout << "Boundary transition: exact first row, decaying ridge detail and four smooth corners.\n";
+}
 }
 
 int main()
@@ -200,6 +237,7 @@ int main()
     int x = 38, y = 34;
     try
     {
+        CheckBoundaryTransition();
         const world::WuyiMap dem("SimpleGame/Assets/WuyiElevation.bin");
         const auto terrain = GenerateMacroTerrain({}, [&](double x0, double y0)
         {

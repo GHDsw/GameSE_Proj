@@ -171,6 +171,24 @@ void CheckTemplateLibrary(ModuleMap map, const std::vector<MacroTerrain>& librar
         }
     Require(std::all_of(contributes.begin(),contributes.end(),[](bool value){return value;})
         && high-low>20, "all three real DEM templates contribute distinct low and high terrain");
+    std::array<int, 5> landforms{};
+    for (std::int64_t y = -4; y <= 4; ++y) for (std::int64_t x = -4; x <= 4; ++x)
+        for (int dy = 0; dy < 4; ++dy) for (int dx = 0; dx < 4; ++dx)
+            ++landforms[static_cast<std::size_t>(source(x * span + dx * span / 4, y * span + dy * span / 4).terrain)];
+    Require(landforms[static_cast<std::size_t>(TerrainKind::Plain)] > 0
+        && landforms[static_cast<std::size_t>(TerrainKind::Hill)] > 0
+        && landforms[static_cast<std::size_t>(TerrainKind::Mountain)] > 0,
+        "wide DEM landforms retain plains, hills and mountains despite gentle local slopes");
+    for (const std::int64_t period : {std::int64_t{64}, std::int64_t{256}, span})
+    {
+        int different = 0;
+        for (std::int64_t i = 0; i < 64; ++i)
+        {
+            const auto x = -span * 3 + i * span / 8, y = span * 2 + i * 17;
+            different += std::abs(source(x, y).level - source(x + period, y).level) > 0.001;
+        }
+        Require(different > 48, "DEM expansion does not exactly repeat at old tile or patch periods");
+    }
     auto reverse=map;
     map.EnableExpansion(seed,source,static_cast<double>(span));
     reverse.EnableExpansion(seed,source,static_cast<double>(span));
@@ -218,6 +236,8 @@ void CheckBoundaryTransition()
         low = (std::min)(low, level); high = (std::max)(high, level);
     }
     Require(high - low <= 1, "small boundary ridges do not extrude into long parallel walls");
+    Require(map.PreviewCell(9 + 64, 4)->terrain == TerrainKind::Plain,
+        "local boundary labels do not dominate the whole elevation transition");
     for (const auto& p : {std::pair{-64, -64}, std::pair{72, -64}, std::pair{-64, 72}, std::pair{72, 72}})
     {
         const auto level = map.PreviewCell(p.first, p.second)->heightLevel;
@@ -228,6 +248,46 @@ void CheckBoundaryTransition()
     Require(map.PreviewCell(9 + 300, 4)->heightLevel == 0,
         "outside the transition, the DEM field fully replaces the starting boundary");
     std::cout << "Boundary transition: exact first row, decaying ridge detail and four smooth corners.\n";
+}
+
+void CheckStreamedRoutes(const ModuleMap& initial, const std::vector<MacroTerrain>& library)
+{
+    const auto span = static_cast<std::int64_t>(DemExpansionBlend(library));
+    std::size_t steps = 0;
+    for (const std::uint64_t seed : {std::uint64_t{0}, std::uint64_t{20261116}})
+    {
+        const auto source = MakeDemExpansionSource(library, seed);
+        for (const auto& origin : {std::pair{span * 2 - 24, span * 2 - 24},
+            std::pair{-span * 2 - 24, span * 2 - 24}, std::pair{-span * 2 - 24, -span * 2 - 24}})
+        {
+            auto map = initial;
+            map.EnableExpansion(seed, source, static_cast<double>(span));
+            auto x = origin.first, y = origin.second;
+            const auto prepare = [&]
+            {
+                const auto chunkX = x / 8 - (x % 8 < 0 ? 1 : 0);
+                const auto chunkY = y / 8 - (y % 8 < 0 ? 1 : 0);
+                map.PrepareExpansionBlock(chunkX * 8, chunkY * 8, 8);
+            };
+            prepare();
+            const auto start = map.Center(*map.IndexAt(x, y));
+            auto position = start;
+            for (const auto d : {East, North, West, South}) for (int step = 0; step < 48; ++step)
+            {
+                x += directionX[d]; y += directionY[d];
+                prepare();
+                const auto target = map.Center(*map.IndexAt(x, y));
+                position = map.Move(position, {target.x - position.x, target.y - position.y});
+                Require(std::hypot(position.x - target.x, position.y - target.y) < 0.001,
+                    "streamed walking crosses signed chunk and DEM patch seams without being blocked");
+                ++steps;
+            }
+            Require(std::hypot(position.x - start.x, position.y - start.y) < 0.001,
+                "streamed walking returns to the same world position");
+        }
+    }
+    std::cout << "Streamed routes: " << steps << " module crossings (" << steps * moduleSize / 1000
+        << "km), 2 seeds and 3 signed patch-corner routes.\n";
 }
 }
 
@@ -275,6 +335,7 @@ int main()
         Require(library[1].maximum-library[1].minimum>1000 && library[2].maximum-library[2].minimum<400,
             "library contains a mountain DEM and a lower-relief plain DEM");
         CheckTemplateLibrary(full.map,library);
+        CheckStreamedRoutes(full.map, library);
         Require(full.map.Modules().size() == 4096 && full.routes.front().size() > 64,
             "full map has 4096 playable modules and a cross-region route");
         const auto end = full.map.Center(full.routes.front().back());

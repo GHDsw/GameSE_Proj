@@ -168,8 +168,24 @@ ExpansionSource MakeDemExpansionSource(const std::vector<MacroTerrain>& terrains
         const double level = field->Height(x,y);
         const double relief = (std::max)(std::abs(field->Height(x-1,y)-field->Height(x+1,y)),
             std::abs(field->Height(x,y-1)-field->Height(x,y+1)));
-        const auto kind = relief > 0.9 ? TerrainKind::Cliff : relief > 0.35 ? TerrainKind::Mountain
-            : relief > 0.08 ? TerrainKind::Hill : TerrainKind::Plain;
+        // A stretched DEM mountain may have gentle individual module edges.
+        // Classify its landform over a wider footprint, while cliffs still use
+        // the actual local height change that controls movement.
+        const auto radius = (std::max)(std::int64_t{1}, field->span / 32);
+        const std::array<double, 8> surrounding{{
+            field->Height(x+radius,y), field->Height(x-radius,y),
+            field->Height(x,y+radius), field->Height(x,y-radius),
+            field->Height(x+radius,y+radius), field->Height(x-radius,y-radius),
+            field->Height(x+radius,y-radius), field->Height(x-radius,y+radius)}};
+        const auto limits = std::minmax_element(surrounding.begin(), surrounding.end());
+        const double broadRelief = (std::max)(level, *limits.second) - (std::min)(level, *limits.first);
+        double valleyDepth = 0;
+        for (std::size_t i = 0; i < surrounding.size(); i += 2)
+            valleyDepth = (std::max)(valleyDepth, (std::min)(surrounding[i], surrounding[i+1]) - level);
+        const auto kind = relief > 0.9 ? TerrainKind::Cliff
+            : valleyDepth > 1.5 && broadRelief > 3 ? TerrainKind::Gorge
+            : (level > 18 && broadRelief > 1.5) || level > 32 ? TerrainKind::Mountain
+            : broadRelief > 0.8 || level > 6 ? TerrainKind::Hill : TerrainKind::Plain;
         return ExpansionTerrain{level,kind};
     };
 }

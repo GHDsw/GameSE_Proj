@@ -160,8 +160,13 @@ std::optional<ModuleInstance> ModuleMap::PreviewCell(std::int64_t x, std::int64_
         throw std::overflow_error("DEM expansion exceeds coordinate range");
     const auto level = settings_.baseLevel + delta;
     const auto decoration = hash(x, y);
-    for (auto& weight : kinds) weight *= 1 - blend;
-    kinds[static_cast<std::size_t>(target.terrain)] += blend;
+    // Local boundary labels should not mask the wider DEM's mountain regions
+    // throughout the much longer elevation transition.
+    const double kindDistance = (std::min)(expansionBlend_, (std::max)(settings_.width, settings_.depth) * 2.0);
+    const double kindT = std::clamp((distance - 1) / kindDistance, 0.0, 1.0);
+    const double kindBlend = kindT * kindT * (3 - 2 * kindT);
+    for (auto& weight : kinds) weight *= 1 - kindBlend;
+    kinds[static_cast<std::size_t>(target.terrain)] += kindBlend;
     const auto kind = static_cast<TerrainKind>(std::max_element(kinds.begin(), kinds.end()) - kinds.begin());
     const bool groveStyle = kind == TerrainKind::Plain || kind == TerrainKind::Hill;
     return ModuleInstance{x, y, level, groveStyle ? 10u : 5u, static_cast<unsigned>(decoration % 4), 0, decoration, kind};

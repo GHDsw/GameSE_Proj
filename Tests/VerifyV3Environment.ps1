@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
-    [ValidateSet('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests','ModuleMapTests','MacroTerrainTests')]
-    [string[]]$Tests = @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests','ModuleMapTests','MacroTerrainTests')
+    [ValidateSet('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests','ModuleMapTests','MacroTerrainTests','FarDemTests')]
+    [string[]]$Tests = @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests','ModuleMapTests','MacroTerrainTests','FarDemTests')
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -23,8 +23,8 @@ try {
         if ($Configuration -eq 'Debug') { $v3Flags += @('/Od','/RTC1','/MDd') }
         else { $v3Flags += '/O2' }
         $v3Sources = @("Tests/$v3Test.cpp")
-        if ($v3Test -in @('ModuleMapTests','MacroTerrainTests')) { $v3Sources += 'SimpleGame/World/ModuleMap.cpp' }
-        if ($v3Test -eq 'MacroTerrainTests') { $v3Sources += 'SimpleGame/World/MacroTerrain.cpp' }
+        if ($v3Test -in @('ModuleMapTests','MacroTerrainTests','FarDemTests')) { $v3Sources += 'SimpleGame/World/ModuleMap.cpp' }
+        if ($v3Test -in @('MacroTerrainTests','FarDemTests')) { $v3Sources += 'SimpleGame/World/MacroTerrain.cpp' }
         if ($v3Test -in @('EnvironmentTests','TerrainPresentationTests','TerrainCacheTests')) { $v3Sources += 'SimpleGame/World/Environment.cpp' }
         if ($v3Test -in @('EnvironmentTests','WatershedTests')) { $v3Sources += 'SimpleGame/World/CitySiteSurvey.cpp' }
         if ($v3Test -eq 'HydrologyTests') { $v3Sources += @('SimpleGame/World/Hydrology.cpp','SimpleGame/World/LakeTopology.cpp') }
@@ -34,7 +34,7 @@ try {
         & cl.exe @v3Flags @v3Sources "/Fo$v3Objects\" "/Fe$v3Output/$v3Test.exe"
         if ($LASTEXITCODE -ne 0) { throw "$v3Test compilation failed." }
         if ($v3Test -eq 'ContinentTests') { & (Join-Path $v3Output "$v3Test.exe") (Join-Path $v3Output 'continent-map.bmp') }
-        elseif ($v3Test -eq 'WatershedTests') { & (Join-Path $v3Output "$v3Test.exe") $v3Objects }
+        elseif ($v3Test -in @('WatershedTests','FarDemTests')) { & (Join-Path $v3Output "$v3Test.exe") $v3Objects }
         else { & (Join-Path $v3Output "$v3Test.exe") }
         if ($LASTEXITCODE -ne 0) { throw "$v3Test failed." }
     }

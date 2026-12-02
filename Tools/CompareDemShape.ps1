@@ -16,11 +16,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'DEM shape comparison compilation failed.' }
     & (Join-Path $shapeBuild 'CompareDemShape.exe') $OutputDirectory
     if ($LASTEXITCODE -ne 0) { throw 'DEM shape comparison failed.' }
+    $shapeOutputPath = (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath
     Add-Type -AssemblyName System.Drawing
     $shapeFiles = @('01-source','02-macro-raw','03-target','04-filtered','05-isolated-quantized','06-shape-change')
     $shapeLabels = @('1. 입력 DEM','2. 64×64 재표본','3. 높이 변환','4. 9×9 평활화','5. 정수 높이 시험','6. 원본 대비 형태 변화')
     foreach ($shapeRegion in @('WuyiRegion','HuangshanRegion','HuaiPlainRegion')) {
-        $shapeFolder = Join-Path $OutputDirectory $shapeRegion
+        $shapeFolder = Join-Path $shapeOutputPath $shapeRegion
         $shapeCanvas = [Drawing.Bitmap]::new(768, 584)
         $shapeGraphics = [Drawing.Graphics]::FromImage($shapeCanvas)
         $shapeFont = [Drawing.Font]::new('Malgun Gothic', 11)
@@ -30,10 +31,10 @@ try {
                 $shapeX=($shapeIndex % 3)*256
                 $shapeY=[Math]::Floor($shapeIndex/3)*292
                 $shapeGraphics.DrawString($shapeLabels[$shapeIndex],$shapeFont,[Drawing.Brushes]::White,$shapeX+5,$shapeY+7)
-                $shapeImage=[Drawing.Image]::FromFile((Join-Path $PWD (Join-Path $shapeFolder ($shapeFiles[$shapeIndex]+'.bmp'))))
+                $shapeImage=[Drawing.Image]::FromFile((Join-Path $shapeFolder ($shapeFiles[$shapeIndex]+'.bmp')))
                 try { $shapeGraphics.DrawImageUnscaled($shapeImage,$shapeX,$shapeY+36) } finally { $shapeImage.Dispose() }
             }
-            $shapeCanvas.Save((Join-Path $PWD (Join-Path $shapeFolder 'comparison.png')),[Drawing.Imaging.ImageFormat]::Png)
+            $shapeCanvas.Save((Join-Path $shapeFolder 'comparison.png'),[Drawing.Imaging.ImageFormat]::Png)
         } finally { $shapeFont.Dispose(); $shapeGraphics.Dispose(); $shapeCanvas.Dispose() }
     }
 } finally { Pop-Location }

@@ -70,3 +70,13 @@ generated cells, collision heights, seam movement and preparation order are chec
 The report is `.build/v3-environment/<Configuration>/tests/FarDemTests/far-dem-report.txt`.
 These checks validate transformed DEM use, not literal geographic placement or preservation
 of every original ridge. No terrain generation or height rules are changed by this test.
+
+## DEM conversion shape comparison
+
+`Tools/CompareDemShape.ps1` writes aligned stage images and numeric reports for all three
+regional DEM assets to `.build/dem-shape-comparison`. It reads the actual filtered expansion
+template through PrepareDemTemplate, rather than reimplementing the filter in the diagnostic.
+MacroTerrainTests covers a constant template, an interior impulse with known 9x9 mass,
+and the production filter's clamped edge behavior. The comparison executable checks its
+statistics against identity, affine, inverted and flat height fixtures before processing DEMs.
+See `Doc/WUXIA_DEM_MODULES.md` for units, normalization and comparison limits.

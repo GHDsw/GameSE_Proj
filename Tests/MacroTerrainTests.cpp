@@ -64,7 +64,14 @@ void CheckExpandedVillages()
             && world.affinity.Evaluate(west.residents[3].villager.id).personal == AffinitySystem::killedByPlayer,
             "revisiting a region does not reset residents or duplicate village plots");
     }
-    std::cout << "Expanded villages: signed regions, discovery-order terrain, cliff-blocked trade and revisits passed.\n";
+    auto borderMap = makeMap(false);
+    auto borderVillages = GenerateVillages(borderMap, 17, {0});
+    PrepareExpandedVillage(borderVillages, borderMap, 17, -1, 0);
+    Require(borderVillages.villages.size() == 2, "expansion adds a village beside the starting terrain");
+    borderVillages.affinity.RecordPlayerKill(borderVillages.villages.front().residents[3].villager.id);
+    Require(borderVillages.affinity.Evaluate(borderVillages.villages.back().residents[3].villager.id).surroundings == -45,
+        "trade links work across the initial DEM border");
+    std::cout << "Expanded villages: signed regions, discovery-order terrain, border trade, cliff blocks and revisits passed.\n";
 }
 void CheckVillages(const ModuleMap& map, std::uint64_t seed)
 {

@@ -106,6 +106,7 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     seed_ = seed;
     villageMap_ = macro_ && fullMap_ ? GenerateVillages(map_, seed) : VillageMap{};
     nextVillage_ = 0;
+    villageVisitLimit_ = 0;
     villageFeedback_.clear();
     const auto center = map_.Center(map_.Start());
     player_ = {center.x - 6, center.y};
@@ -332,6 +333,15 @@ void ModulePrototype::PrepareNearby()
     const BlockKey current{static_cast<std::int64_t>(std::floor(player_.x / blockMeters)),
         static_cast<std::int64_t>(std::floor(player_.y / blockMeters))};
     if (lastDrawBlock_ == current) return;
+    // Settle all regions intersecting the mesh window before caching any new block.
+    const auto firstX = VillageRegionAt((current.first - 1) * renderBlockModules);
+    const auto firstY = VillageRegionAt((current.second - 1) * renderBlockModules);
+    const auto lastX = VillageRegionAt((current.first + 2) * renderBlockModules - 1);
+    const auto lastY = VillageRegionAt((current.second + 2) * renderBlockModules - 1);
+    for (auto y = firstY; y <= lastY; ++y)
+        for (auto x = firstX; x <= lastX; ++x)
+            PrepareExpandedVillage(villageMap_, map_, seed_, x, y);
+
     for (auto it = expansionGeometry_.begin(); it != expansionGeometry_.end();)
     {
         if (std::abs(it->first.first - current.first) > 1 || std::abs(it->first.second - current.second) > 1)
@@ -427,9 +437,11 @@ void ModulePrototype::Attack(Strike kind)
 void ModulePrototype::VisitNextVillage()
 {
     if (editingSeed_ || atlasMode_ || villageMap_.villages.empty()) return;
+    // New villages may be discovered while jumping. Finish this cycle before adding them.
+    if (nextVillage_ == 0) villageVisitLimit_ = villageMap_.villages.size();
     player_ = map_.Center(villageMap_.villages[nextVillage_].center);
     villageFeedback_ = L"마을 " + std::to_wstring(nextVillage_ + 1) + L" | E 대화 · G 도움";
-    nextVillage_ = (nextVillage_ + 1) % villageMap_.villages.size();
+    nextVillage_ = (nextVillage_ + 1) % villageVisitLimit_;
     strikeTimer_ = 0;
     PrepareNearby();
 }
@@ -774,6 +786,15 @@ void ModulePrototype::RenderWorldAtlas(Renderer& renderer, const world::CameraVi
         }
     }
     const auto& position=map_.Modules()[map_.Sample(player_)->module];
+    for (const auto& village : villageMap_.villages)
+    {
+        const auto& cell = map_.Modules()[village.center];
+        const double vx = static_cast<double>(cell.x - worldFocus_.first) / worldStride_ + width / 2;
+        const double vy = static_cast<double>(cell.y - worldFocus_.second) / worldStride_ + width / 2;
+        if (vx >= 0 && vy >= 0 && vx < width && vy < width)
+            rect(left + static_cast<float>(vx + 0.15) * size, bottom + static_cast<float>(vy + 0.15) * size,
+                size * 0.7f, size * 0.7f, {0.92f,0.49f,0.84f,1});
+    }
     const double px=static_cast<double>(position.x-worldFocus_.first)/worldStride_+width/2;
     const double py=static_cast<double>(position.y-worldFocus_.second)/worldStride_+width/2;
     if (px>=0 && py>=0 && px<width && py<width)

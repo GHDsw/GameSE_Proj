@@ -63,6 +63,7 @@ private:
     ModuleMap map_;
     VillageMap villageMap_;
     std::size_t nextVillage_ = 0;
+    std::size_t villageVisitLimit_ = 0;
     std::wstring villageFeedback_;
     std::optional<MacroTerrain> macro_;
     std::vector<MacroTerrain> expansionTemplates_;

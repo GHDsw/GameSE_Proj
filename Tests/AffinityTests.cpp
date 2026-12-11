@@ -1,4 +1,5 @@
 #include "../SimpleGame/World/Affinity.h"
+#include "../SimpleGame/World/VillagePopulation.h"
 
 #include <iostream>
 #include <limits>
@@ -58,6 +59,16 @@ int main()
         world.AdjustPersonal(a, (std::numeric_limits<int>::max)());
         require(world.Evaluate(a).personal == 100 && world.Evaluate(a).disposition == 100,
             "personal and combined scores stay bounded");
+        AffinitySystem villages;
+        const auto west = wuxia::PopulateVillage(villages, 10, 100, 42);
+        const auto east = wuxia::PopulateVillage(villages, 20, 200, 42);
+        wuxia::ConnectVillageMerchants(villages, west, east);
+        villages.RecordPlayerKill(west[3].id);
+        require(villages.Evaluate(west[4].id).disposition == -35
+            && villages.Evaluate(west[7].id).disposition == 60
+            && villages.Evaluate(east[3].id).disposition == -45
+            && villages.Evaluate(east[2].id).disposition == 0,
+            "role relationships drive allies, rivals, trading partners and unrelated NPCs");
         std::cout << "Affinity tests passed: direct relationships, death, and faction overrides.\n";
     }
     catch (const std::exception& error)

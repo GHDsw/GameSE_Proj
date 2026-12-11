@@ -23,7 +23,7 @@ try {
         if ($Configuration -eq 'Debug') { $v3Flags += @('/Od','/RTC1','/MDd') }
         else { $v3Flags += '/O2' }
         $v3Sources = @("Tests/$v3Test.cpp")
-        if ($v3Test -eq 'AffinityTests') { $v3Sources += 'SimpleGame/World/Affinity.cpp' }
+        if ($v3Test -eq 'AffinityTests') { $v3Sources += @('SimpleGame/World/Affinity.cpp','SimpleGame/World/VillagePopulation.cpp') }
         if ($v3Test -in @('ModuleMapTests','MacroTerrainTests','FarDemTests')) { $v3Sources += 'SimpleGame/World/ModuleMap.cpp' }
         if ($v3Test -in @('MacroTerrainTests','FarDemTests')) { $v3Sources += 'SimpleGame/World/MacroTerrain.cpp' }
         if ($v3Test -in @('EnvironmentTests','TerrainPresentationTests','TerrainCacheTests')) { $v3Sources += 'SimpleGame/World/Environment.cpp' }

@@ -3,6 +3,7 @@
 #include "../Scene/Actor.h"
 #include "MacroTerrain.h"
 #include "PlayerMovement.h"
+#include "VillageMap.h"
 #include <memory>
 #include <string>
 
@@ -21,6 +22,8 @@ public:
     void TogglePreviewSize();
     void SelectRegion(int dx, int dy);
     bool ZoomWorldAtlas(int direction);
+    void VisitNextVillage();
+    void RenderResidents(Renderer& renderer, const world::CameraView& camera) const;
     bool EditingSeed() const { return editingSeed_; }
     void CancelSeedEdit();
     void Follow(world::CameraView& camera) const;
@@ -35,6 +38,7 @@ private:
     void RefreshWorldAtlas();
     void Attack(Strike kind);
     void MoveEnemy(double seconds);
+    void InteractWithResident(bool help);
     double PlayerHeight() const;
     int PreviewWidth() const;
     int PreviewDepth() const;
@@ -57,6 +61,9 @@ private:
     void DrawGeometry(Renderer& renderer, const Geometry& geometry, const world::CameraView& camera, float height) const;
 
     ModuleMap map_;
+    VillageMap villageMap_;
+    std::size_t nextVillage_ = 0;
+    std::wstring villageFeedback_;
     std::optional<MacroTerrain> macro_;
     std::vector<MacroTerrain> expansionTemplates_;
     std::vector<std::vector<std::size_t>> routes_;
@@ -87,5 +94,15 @@ public:
 private:
     const ModulePrototype& prototype_;
     bool enemy_;
+};
+
+class VillageResidentsActor final : public Actor
+{
+public:
+    explicit VillageResidentsActor(const ModulePrototype& prototype) : Actor({}, 0, {}), prototype_(prototype) {}
+    void Render(Renderer& renderer, const world::FloatingOrigin&, const world::CameraView& camera) const override
+    { prototype_.RenderResidents(renderer, camera); }
+private:
+    const ModulePrototype& prototype_;
 };
 }

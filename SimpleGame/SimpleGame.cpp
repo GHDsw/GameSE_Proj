@@ -805,6 +805,7 @@ void SpecialInput(int key, int, int)
             if (key == GLUT_KEY_F3) gModulePrototype->ToggleDebug();
             if (key == GLUT_KEY_F4) gModulePrototype->CycleAtlas();
             if (key == GLUT_KEY_F5) gModulePrototype->TogglePreviewSize();
+            if (key == GLUT_KEY_F6) gModulePrototype->VisitNextVillage();
             if (key == GLUT_KEY_LEFT) gModulePrototype->SelectRegion(-1, 0);
             if (key == GLUT_KEY_RIGHT) gModulePrototype->SelectRegion(1, 0);
             if (key == GLUT_KEY_DOWN) gModulePrototype->SelectRegion(0, -1);
@@ -945,6 +946,7 @@ int main(int argc, char** argv)
             gScene.AddRootActor(std::move(prototype));
             gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, true));
             gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, false));
+            gScene.AddRootActor(std::make_unique<wuxia::VillageResidentsActor>(*gModulePrototype));
             gCamera.pixelsPerMeter = 8;
             gModulePrototype->Follow(gCamera);
             gOrigin.Rebase(gCamera.position);

@@ -104,6 +104,9 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
         else map_.EnableExpansion(seed, MakeDemExpansionSource(expansionTemplates_,seed), DemExpansionBlend(expansionTemplates_));
     }
     seed_ = seed;
+    villageMap_ = macro_ && fullMap_ ? GenerateVillages(map_, seed) : VillageMap{};
+    nextVillage_ = 0;
+    villageFeedback_.clear();
     const auto center = map_.Center(map_.Start());
     player_ = {center.x - 6, center.y};
     enemy_ = {center.x + 6, center.y};
@@ -151,6 +154,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         const auto& model = ModuleMap::Template(instance.templateId);
         const auto center = map_.Center(cell);
         const auto level = map_.Level(cell);
+        const bool villagePlot = cell < villageMap_.occupiedPlots.size() && villageMap_.occupiedPlots[cell];
         const auto warmth = static_cast<float>(level / (level + 6));
         RenderTint ground{0.38f + 0.35f * warmth, 0.49f + 0.04f * warmth, 0.35f - 0.09f * warmth, 1};
         if (map_.TerrainDriven()) ground = Shade(TerrainTint(instance.terrain), 0.86f + 0.24f * warmth);
@@ -173,7 +177,12 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     ramp |= std::abs(along) < portalHalfWidth && inward < rampDepth;
                 }
                 const bool inArena = mid.x > arena.left && mid.x < arena.right && mid.y > arena.bottom && mid.y < arena.top;
-                if (!ramp) Plate(r, level, Shade(ground, inArena ? 1.10f : 1.0f), draw);
+                if (!ramp)
+                {
+                    const auto color = villagePlot && inArena ? RenderTint{0.54f,0.48f,0.38f,1}
+                        : Shade(ground, inArena ? 1.10f : 1.0f);
+                    Plate(r, level, color, draw);
+                }
             }
         constexpr RenderTint border{0.47f, 0.43f, 0.33f, 1}, rampColor{0.72f, 0.65f, 0.46f, 1};
         for (int d = 0; d < 4; ++d)
@@ -222,6 +231,22 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         for (const auto obstacle : model.obstacles)
         {
             const auto shape = map_.Placed(cell, obstacle);
+            if (villagePlot)
+            {
+                // The existing collision footprint also bounds the building.
+                const double eave = level + 3;
+                Box(shape, level, eave, {0.63f, 0.45f, 0.29f, 1}, draw);
+                Box(shape, eave, eave + 0.25, {0.22f, 0.26f, 0.28f, 1}, draw);
+                const double mx = (shape.left + shape.right) * 0.5;
+                const Point a{shape.left, shape.bottom}, b{shape.right, shape.bottom};
+                const Point c{shape.right, shape.top}, d{shape.left, shape.top};
+                const Point ridgeA{mx, shape.bottom}, ridgeB{mx, shape.top};
+                draw({{{a,eave+0.25}, {d,eave+0.25}, {ridgeB,eave+1.3}, {ridgeA,eave+1.3}}}, {0.28f,0.33f,0.34f,1});
+                draw({{{b,eave+0.25}, {ridgeA,eave+1.3}, {ridgeB,eave+1.3}, {c,eave+0.25}}}, {0.36f,0.40f,0.40f,1});
+                draw({{{a,eave+0.25}, {b,eave+0.25}, {ridgeA,eave+1.3}, {ridgeA,eave+1.3}}}, {0.44f,0.30f,0.20f,1});
+                draw({{{c,eave+0.25}, {d,eave+0.25}, {ridgeB,eave+1.3}, {ridgeB,eave+1.3}}}, {0.44f,0.30f,0.20f,1});
+                continue;
+            }
             const double height = 1.6 + (instance.decorationSeed % 5) * 0.20;
             constexpr RenderTint rock{0.56f, 0.57f, 0.55f, 1}, wood{0.53f, 0.34f, 0.21f, 1};
             Box(shape, level, level + height, model.visualStyle ? wood : rock, draw);
@@ -376,6 +401,75 @@ void ModulePrototype::Attack(Strike kind)
         --enemyHealth_;
         std::cout << "공격 명중 | 적 체력 " << enemyHealth_ << "/3\n";
     }
+    const auto playerGround = map_.Sample(player_);
+    if (!playerGround) return;
+    VillageResident* hit = nullptr;
+    double closest = 8;
+    for (auto& village : villageMap_.villages) for (auto& resident : village.residents)
+    {
+        if (resident.health <= 0) continue;
+        const auto distance = std::hypot(resident.position.x - player_.x, resident.position.y - player_.y);
+        if (distance >= closest || !StrikeContains(kind, player_, facing_, resident.position)) continue;
+        const auto ground = map_.Sample(resident.position);
+        if (!ground || ground->module != playerGround->module || std::abs(ground->elevation - strikeHeight_) >= 0.25)
+            continue;
+        closest = distance;
+        hit = &resident;
+    }
+    if (!hit) return;
+    --hit->health;
+    villageMap_.affinity.AdjustPersonal(hit->villager.id, -40);
+    if (hit->health == 0) villageMap_.affinity.RecordPlayerKill(hit->villager.id);
+    villageFeedback_ = std::wstring(VillageRoleName(hit->villager.role)) + L" | 체력 "
+        + std::to_wstring(hit->health) + L"/3";
+}
+
+void ModulePrototype::VisitNextVillage()
+{
+    if (editingSeed_ || atlasMode_ || villageMap_.villages.empty()) return;
+    player_ = map_.Center(villageMap_.villages[nextVillage_].center);
+    villageFeedback_ = L"마을 " + std::to_wstring(nextVillage_ + 1) + L" | E 대화 · G 도움";
+    nextVillage_ = (nextVillage_ + 1) % villageMap_.villages.size();
+    strikeTimer_ = 0;
+    PrepareNearby();
+}
+
+void ModulePrototype::InteractWithResident(bool help)
+{
+    const auto playerGround = map_.Sample(player_);
+    if (!playerGround) return;
+    VillageResident* nearby = nullptr;
+    double closest = 5;
+    for (auto& village : villageMap_.villages) for (auto& resident : village.residents)
+    {
+        if (resident.health <= 0 || std::abs(resident.elevation - playerGround->elevation) >= 0.25) continue;
+        const auto distance = std::hypot(resident.position.x - player_.x, resident.position.y - player_.y);
+        if (distance >= closest) continue;
+        const auto ground = map_.Sample(resident.position);
+        if (!ground || ground->module != playerGround->module) continue;
+        closest = distance;
+        nearby = &resident;
+    }
+    if (!nearby)
+    {
+        villageFeedback_ = L"대화할 주민 가까이로 이동하세요.";
+        return;
+    }
+    if (help && !nearby->helped)
+    {
+        villageMap_.affinity.AdjustPersonal(nearby->villager.id, 45);
+        nearby->helped = true;
+    }
+    const auto affinity = villageMap_.affinity.Evaluate(nearby->villager.id);
+    const auto disposition = *affinity.disposition;
+    const wchar_t* response = disposition >= 35 ? L"어서 오시오."
+        : disposition <= -35 ? L"볼일 없으니 돌아가시오." : L"무슨 일이오?";
+    std::wostringstream feedback;
+    feedback << VillageRoleName(nearby->villager.role) << L" #" << nearby->villager.id << L" | " << response
+        << L" | 개인 " << affinity.personal << L" | 인연 " << affinity.surroundings;
+    if (affinity.faction) feedback << L" | 소속 " << *affinity.faction;
+    feedback << L" | 태도 " << disposition;
+    villageFeedback_ = feedback.str();
 }
 
 void ModulePrototype::CancelSeedEdit() { editingSeed_ = false; seedInput_.clear(); }
@@ -427,6 +521,8 @@ void ModulePrototype::Key(unsigned char key)
     case '1': if (!atlasMode_) Attack(Strike::Slash); break;
     case '2': if (!atlasMode_) Attack(Strike::Pierce); break;
     case '3': if (!atlasMode_) Attack(Strike::Hit); break;
+    case 'e': case 'E': if (!atlasMode_) InteractWithResident(false); break;
+    case 'g': case 'G': if (!atlasMode_) InteractWithResident(true); break;
     case ' ': if (!atlasMode_) player_ = map_.Move(player_, {facing_.x * 3, facing_.y * 3}); break;
     case 'f': case 'F': if (!atlasMode_) player_ = map_.Move(player_, {facing_.x * 6, facing_.y * 6}); break;
     }
@@ -524,6 +620,8 @@ std::wstring ModulePrototype::Title(double fps) const
     }
     else
     {
+        if (!villageFeedback_.empty()) title << L" | " << villageFeedback_;
+        else if (!villageMap_.villages.empty()) title << L" | F6 마을";
         title.precision(1);
         title << std::fixed << L" | XY " << player_.x << L',' << player_.y << L" | Z " << ground->elevation
             << L"m | 층 " << module.heightLevel << (ground->ramp >= 0 ? L" | 경사로" : L"");
@@ -613,6 +711,31 @@ void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& 
     {
         const world::ScreenPoint marker[]{{-3, 21}, {3, 21}, {3, 25}, {-3, 25}};
         renderer.DrawSolidQuad(marker, color.red, color.green, color.blue, 1);
+    }
+}
+
+void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraView& camera) const
+{
+    if (atlasMode_ || villageMap_.villages.empty()) return;
+    const double height = PlayerHeight();
+    const auto draw = [&](const Face& face, RenderTint tint) { DrawFace(renderer, face, tint, camera, height); };
+    constexpr std::array<RenderTint, 6> coats{{{0.67f,0.38f,0.31f,1}, {0.29f,0.39f,0.49f,1},
+        {0.57f,0.68f,0.55f,1}, {0.75f,0.58f,0.29f,1}, {0.54f,0.31f,0.32f,1}, {0.41f,0.46f,0.31f,1}}};
+    for (const auto& village : villageMap_.villages) for (const auto& resident : village.residents)
+    {
+        if (resident.health <= 0) continue;
+        const auto p = resident.position;
+        const float x = static_cast<float>(p.x - camera.position.x - camera.offset.x);
+        const float y = static_cast<float>(p.y - camera.position.z - camera.offset.z);
+        const auto screen = world::ProjectElevated(x, y, static_cast<float>(resident.elevation - height), camera.pixelsPerMeter);
+        if (std::abs(screen.x) > camera.width * 0.5f + 80 || std::abs(screen.y) > camera.height * 0.5f + 80) continue;
+        const auto h = resident.elevation;
+        const auto tint = coats[static_cast<std::size_t>(resident.villager.role)];
+        // Draw a flat upright figure with a fixed width along the camera plane.
+        const Point left{p.x - 0.40, p.y + 0.40}, right{p.x + 0.40, p.y - 0.40};
+        Wall(left, right, h, h, h + 1.35, h + 1.35, tint, draw);
+        Wall({p.x-0.24,p.y+0.24}, {p.x+0.24,p.y-0.24},
+            h+1.35, h+1.35, h+1.85, h+1.85, {0.77f,0.62f,0.48f,1}, draw);
     }
 }
 
@@ -730,6 +853,12 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
         const auto& start = map_.Modules()[map_.Start()];
         rectangle(x0 + (start.x + 0.24f) * size, y0 + (start.y + 0.24f) * size,
             size * 0.52f, size * 0.52f, {0.35f,0.96f,0.81f,1});
+        for (const auto& village : villageMap_.villages)
+        {
+            const auto& center = map_.Modules()[village.center];
+            rectangle(x0 + (center.x + 0.1f) * size, y0 + (center.y + 0.1f) * size,
+                size * 0.8f, size * 0.8f, {0.92f,0.49f,0.84f,1});
+        }
     }
     constexpr RenderTint outline{0.96f,0.90f,0.68f,1};
     const auto position = map_.Modules()[map_.Sample(player_)->module];

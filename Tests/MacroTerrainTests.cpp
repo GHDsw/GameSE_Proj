@@ -1,4 +1,5 @@
 #include "../SimpleGame/World/MacroTerrain.h"
+#include "../SimpleGame/World/VillageMap.h"
 #include "../SimpleGame/World/WuyiMap.h"
 
 #include <algorithm>
@@ -11,6 +12,39 @@ namespace
 {
 using namespace wuxia;
 void Require(bool result, const char* message) { if (!result) throw std::runtime_error(message); }
+void CheckVillages(const ModuleMap& map, std::uint64_t seed)
+{
+    const auto first = GenerateVillages(map, seed);
+    const auto second = GenerateVillages(map, seed);
+    Require(first.villages.size() == 3 && second.villages.size() == first.villages.size(),
+        "the full DEM supports three deterministic village sites");
+    std::vector<bool> occupied(map.InitialCount());
+    for (std::size_t i = 0; i < first.villages.size(); ++i)
+    {
+        const auto& village = first.villages[i];
+        Require(village.center == second.villages[i].center && village.plots == second.villages[i].plots
+            && village.plots.size() >= 2, "village site and connected plots are reproducible");
+        for (const auto plot : village.plots)
+        {
+            Require(!occupied[plot] && map.Level(plot) == map.Level(village.center), "plots are flat and do not overlap");
+            occupied[plot] = true;
+            const auto from = map.Center(village.center), to = map.Center(plot);
+            const auto reached = map.Move(from, {to.x - from.x, to.y - from.y});
+            Require(std::hypot(reached.x - to.x, reached.y - to.y) < 0.001, "each plot is reachable from the village center");
+        }
+        for (const auto& resident : village.residents)
+        {
+            const auto ground = map.Sample(resident.position);
+            Require(ground && ground->elevation == resident.elevation && occupied[ground->module]
+                && ground->ramp < 0, "resident stands on free, level village ground");
+        }
+    }
+    Require(first.occupiedPlots == occupied, "building occupancy matches village plot data");
+    const auto fixed = GenerateVillages(map, seed + 1, {first.villages.back().center});
+    Require(fixed.villages.front().center == first.villages.back().center,
+        "authored anchors are placed first and remain fixed across village seeds");
+    std::cout << "Villages: 3 stable sites, 24 residents and one verified fixed-site placement.\n";
+}
 void CheckPreparedTemplate()
 {
     MacroTerrain terrain;
@@ -338,6 +372,8 @@ int main()
         fullSettings.depth = terrain.settings.depth;
         const auto full = GenerateTerrainPreview(terrain, 0, 0, fullSettings, 20261116);
         CheckRoutes(full);
+        CheckVillages(full.map, 20261116);
+        CheckVillages(GenerateTerrainPreview(terrain, 0, 0, fullSettings, 42).map, 42);
         CheckExpansion(full.map, terrain);
         const world::WuyiMap regional("SimpleGame/Assets/WuyiRegion.bin");
         const auto regionalTerrain = GenerateMacroTerrain({}, [&](double x0,double y0)

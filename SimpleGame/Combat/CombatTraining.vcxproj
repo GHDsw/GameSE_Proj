@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{F8D867D4-74F8-4C60-BE30-9D5E3B4F151A}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)' == 'Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)' == 'Release'">false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)..\..\.build\wuxia-combat\$(Configuration)\</OutDir>
+    <IntDir>$(OutDir)obj\</IntDir>
+    <LinkIncremental Condition="'$(Configuration)' == 'Release'">false</LinkIncremental>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <WarningLevel>Level4</WarningLevel>
+      <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(WindowsSdkDir)Include\$(WindowsTargetPlatformVersion)\cppwinrt;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation Condition="'$(Configuration)' == 'Release'">false</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(ProjectDir)..\Dependencies\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>freeglut.lib;glew32.lib;opengl32.lib;windowsapp.lib;windowscodecs.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="Combat.cpp" />
+    <ClCompile Include="CombatTraining.cpp" />
+    <ClCompile Include="CombatModels.cpp" />
+    <ClCompile Include="TrainingText.cpp" />
+    <ClCompile Include="..\Renderer.cpp" />
+    <ClCompile Include="..\RendererQuad.cpp" />
+    <ClInclude Include="Combat.h" />
+    <ClInclude Include="CombatModels.h" />
+    <ClInclude Include="TrainingArts.h" />
+    <ClInclude Include="TrainingText.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CopyTrainingRuntime" AfterTargets="Build">
+    <ItemGroup>
+      <Shaders Include="$(ProjectDir)..\Shaders\SolidRect.fs;$(ProjectDir)..\Shaders\SolidRect.vs" />
+      <Libraries Include="$(ProjectDir)..\..\x64\$(Configuration)\freeglut.dll;$(ProjectDir)..\..\x64\$(Configuration)\glew32.dll" />
+      <Models Include="$(ProjectDir)..\Assets\Wuxia\*_Animated.glb;$(ProjectDir)..\Assets\Wuxia\Wuxia_Weapon_*.glb;$(ProjectDir)..\Assets\Wuxia\Wuxia_Environment_Low_Rock.glb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(Shaders)" DestinationFolder="$(OutDir)Shaders" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(Libraries)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(Models)" DestinationFolder="$(OutDir)Assets\Wuxia" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

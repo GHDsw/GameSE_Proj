@@ -2,6 +2,7 @@
 
 #include "ModuleMap.h"
 #include "VillagePopulation.h"
+#include <set>
 
 namespace wuxia
 {
@@ -24,8 +25,13 @@ struct VillageMap
     std::vector<Village> villages;
     AffinitySystem affinity;
     std::vector<bool> occupiedPlots;
+    std::set<std::pair<std::int64_t, std::int64_t>> surveyedRegions;
 };
 
+inline constexpr int villageRegionSize = 16;
+std::int64_t VillageRegionAt(std::int64_t module);
+void PrepareExpandedVillage(VillageMap& villages, ModuleMap& map, std::uint64_t seed,
+    std::int64_t regionX, std::int64_t regionY);
 VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed,
     const std::vector<std::size_t>& fixedSites = {});
 }

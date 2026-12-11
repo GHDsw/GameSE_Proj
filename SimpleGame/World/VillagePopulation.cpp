@@ -34,8 +34,13 @@ VillageRoster PopulateVillage(AffinitySystem& affinity, FactionId faction, NpcId
 
 void ConnectVillageMerchants(AffinitySystem& affinity, const VillageRoster& first, const VillageRoster& second)
 {
-    affinity.SetRelationship(first[3].id, second[3].id, 45);
-    affinity.SetRelationship(second[3].id, first[3].id, 45);
+    ConnectVillageMerchants(affinity, first[3].id, second[3].id);
+}
+
+void ConnectVillageMerchants(AffinitySystem& affinity, NpcId first, NpcId second)
+{
+    affinity.SetRelationship(first, second, 45);
+    affinity.SetRelationship(second, first, 45);
 }
 
 const wchar_t* VillageRoleName(VillageRole role)

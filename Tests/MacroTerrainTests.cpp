@@ -12,6 +12,60 @@ namespace
 {
 using namespace wuxia;
 void Require(bool result, const char* message) { if (!result) throw std::runtime_error(message); }
+void CheckExpandedVillages()
+{
+    MapSettings settings;
+    settings.width = settings.depth = 4;
+    const auto makeMap = [&](bool cliff)
+    {
+        auto map = ModuleMap::FromTerrain(settings, std::vector<TerrainPlacement>(16), 0, 17);
+        map.EnableExpansion(17, [cliff](std::int64_t x, std::int64_t)
+        {
+            return cliff && x == -112 ? ExpansionTerrain{20, TerrainKind::Cliff} : ExpansionTerrain{};
+        }, 1);
+        return map;
+    };
+    Require(VillageRegionAt(-1) == -1 && VillageRegionAt(-16) == -1 && VillageRegionAt(-17) == -2,
+        "village regions divide signed coordinates by floor");
+    for (const bool cliff : {false, true})
+    {
+        auto map = makeMap(cliff);
+        VillageMap world;
+        PrepareExpandedVillage(world, map, 17, -8, -8);
+        PrepareExpandedVillage(world, map, 17, -7, -8);
+        Require(world.villages.size() == 2, "both distant regions have accessible plots");
+        const auto& west = world.villages[0];
+        const auto& east = world.villages[1];
+        world.affinity.RecordPlayerKill(west.residents[3].villager.id);
+        Require(world.affinity.Evaluate(east.residents[3].villager.id).surroundings == (cliff ? 0 : -45),
+            "trade ties require a real walking route even when two villages are nearby");
+
+        auto reversedMap = makeMap(cliff);
+        VillageMap reversed;
+        PrepareExpandedVillage(reversed, reversedMap, 17, -7, -8);
+        PrepareExpandedVillage(reversed, reversedMap, 17, -8, -8);
+        Require(reversed.villages.size() == 2, "reversing discovery keeps both village sites");
+        for (std::size_t i = 0; i < world.villages.size(); ++i)
+        {
+            const auto& a = world.villages[i];
+            const auto& b = reversed.villages[1 - i];
+            const auto p = map.Center(a.center), q = reversedMap.Center(b.center);
+            Require(p.x == q.x && p.y == q.y, "region site is independent of discovery order");
+            for (const auto& resident : a.residents)
+            {
+                const auto ground = map.Sample(resident.position);
+                Require(ground && world.occupiedPlots[ground->module] && ground->elevation == resident.elevation,
+                    "distant residents stand on the generated terrain");
+            }
+        }
+        const auto count = map.Modules().size();
+        PrepareExpandedVillage(world, map, 17, -8, -8);
+        Require(world.villages.size() == 2 && map.Modules().size() == count
+            && world.affinity.Evaluate(west.residents[3].villager.id).personal == AffinitySystem::killedByPlayer,
+            "revisiting a region does not reset residents or duplicate village plots");
+    }
+    std::cout << "Expanded villages: signed regions, discovery-order terrain, cliff-blocked trade and revisits passed.\n";
+}
 void CheckVillages(const ModuleMap& map, std::uint64_t seed)
 {
     const auto first = GenerateVillages(map, seed);
@@ -353,6 +407,7 @@ int main()
     {
         CheckPreparedTemplate();
         CheckBoundaryTransition();
+        CheckExpandedVillages();
         const world::WuyiMap dem("SimpleGame/Assets/WuyiElevation.bin");
         const auto terrain = GenerateMacroTerrain({}, [&](double x0, double y0)
         {

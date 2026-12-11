@@ -12,6 +12,93 @@ namespace
 constexpr int unreachable = (std::numeric_limits<int>::max)();
 constexpr int tradeDistance = 32;
 constexpr std::size_t villageTarget = 3;
+using Cell = std::pair<std::int64_t, std::int64_t>;
+
+Cell Adjacent(Cell cell, int direction)
+{
+    return {cell.first + directionX[direction], cell.second + directionY[direction]};
+}
+
+class VillageSurvey
+{
+public:
+    explicit VillageSurvey(const ModuleMap& map) : map_(map) {}
+
+    const std::optional<ModuleInstance>& At(Cell cell)
+    {
+        const auto found = cells_.find(cell);
+        if (found != cells_.end()) return found->second;
+        return cells_.emplace(cell, map_.PreviewCell(cell.first, cell.second)).first->second;
+    }
+
+    SeamKind Seam(Cell cell, int direction)
+    {
+        const auto& from = At(cell);
+        const auto& to = At(Adjacent(cell, direction));
+        return from && to ? map_.SeamBetween(*from, *to, direction) : SeamKind::Closed;
+    }
+
+private:
+    const ModuleMap& map_;
+    std::map<Cell, std::optional<ModuleInstance>> cells_;
+};
+
+Village PlaceResidents(const ModuleMap& map, std::size_t center, std::vector<std::size_t> plots, const VillageRoster& roster)
+{
+    Village village{center, std::move(plots), {}};
+    for (std::size_t i = 0; i < roster.size(); ++i)
+    {
+        const auto plot = village.plots[i % village.plots.size()];
+        auto position = map.Center(plot);
+        const auto slot = i / village.plots.size();
+        position.x += slot % 2 ? 5 : -5;
+        position.y += slot < 2 ? -5 : 5;
+        village.residents[i] = {roster[i], position, map.Level(plot)};
+    }
+    return village;
+}
+
+NpcId Merchant(const Village& village)
+{
+    return std::find_if(village.residents.begin(), village.residents.end(), [](const auto& resident)
+    { return resident.villager.role == VillageRole::Merchant; })->villager.id;
+}
+
+void ConnectNearbyVillages(VillageMap& villages, const ModuleMap& map, VillageSurvey& survey)
+{
+    const auto& current = villages.villages.back();
+    const auto& origin = map.Modules()[current.center];
+    const Cell start{origin.x, origin.y};
+    std::map<Cell, NpcId> destinations;
+    for (std::size_t i = 0; i + 1 < villages.villages.size(); ++i)
+    {
+        const auto& other = villages.villages[i];
+        const auto& cell = map.Modules()[other.center];
+        if (std::abs(cell.x - origin.x) + std::abs(cell.y - origin.y) <= tradeDistance)
+            destinations.emplace(Cell{cell.x, cell.y}, Merchant(other));
+    }
+    if (destinations.empty()) return;
+
+    std::set<Cell> visited{start};
+    std::vector<std::pair<Cell, int>> queue{{start, 0}};
+    for (std::size_t i = 0; i < queue.size() && !destinations.empty(); ++i)
+    {
+        const auto [cell, distance] = queue[i];
+        if (const auto found = destinations.find(cell); found != destinations.end())
+        {
+            ConnectVillageMerchants(villages.affinity, Merchant(current), found->second);
+            destinations.erase(found);
+        }
+        if (distance == tradeDistance) continue;
+        for (int d = North; d <= West; ++d)
+        {
+            const auto next = Adjacent(cell, d);
+            if (visited.count(next) || survey.Seam(cell, d) == SeamKind::Closed) continue;
+            visited.insert(next);
+            queue.emplace_back(next, distance + 1);
+        }
+    }
+}
 
 std::vector<int> WalkDistances(const ModuleMap& map, std::size_t start)
 {
@@ -63,17 +150,8 @@ VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed, const std:
             if (distance[result.villages[i].center] <= tradeDistance)
                 ConnectVillageMerchants(result.affinity, rosters[i], roster);
 
-        Village village{center, std::move(plots), {}};
+        auto village = PlaceResidents(map, center, std::move(plots), roster);
         for (const auto plot : village.plots) result.occupiedPlots[plot] = true;
-        for (std::size_t i = 0; i < roster.size(); ++i)
-        {
-            const auto plot = village.plots[i % village.plots.size()];
-            auto position = map.Center(plot);
-            const auto slot = i / village.plots.size();
-            position.x += slot % 2 ? 5 : -5;
-            position.y += slot < 2 ? -5 : 5;
-            village.residents[i] = {roster[i], position, map.Level(plot)};
-        }
         rosters.push_back(roster);
         routes.push_back(distance);
         result.villages.push_back(std::move(village));
@@ -110,5 +188,79 @@ VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed, const std:
         addVillage(*best, FlatPlots(map, *best, result.occupiedPlots));
     }
     return result;
+}
+
+std::int64_t VillageRegionAt(std::int64_t module)
+{
+    return module / villageRegionSize - (module % villageRegionSize < 0 ? 1 : 0);
+}
+
+void PrepareExpandedVillage(VillageMap& villages, ModuleMap& map, std::uint64_t seed,
+    std::int64_t regionX, std::int64_t regionY)
+{
+    constexpr auto limit = (std::int64_t{1} << 44) / villageRegionSize - 1;
+    if (regionX <= -limit || regionX >= limit || regionY <= -limit || regionY >= limit) return;
+    const auto left = regionX * villageRegionSize, bottom = regionY * villageRegionSize;
+    const auto right = left + villageRegionSize, top = bottom + villageRegionSize;
+    if (left < map.Settings().width && right > 0 && bottom < map.Settings().depth && top > 0) return;
+    if (!villages.surveyedRegions.emplace(regionX, regionY).second) return;
+
+    VillageSurvey survey(map);
+    const auto inside = [&](Cell cell)
+    { return cell.first >= left && cell.first < right && cell.second >= bottom && cell.second < top; };
+    const auto regionSeed = seed ^ (static_cast<std::uint64_t>(regionX) * 0x9e3779b97f4a7c15ULL)
+        ^ (static_cast<std::uint64_t>(regionY) * 0xc2b2ae3d27d4eb4fULL);
+    std::set<Cell> visited;
+    std::vector<Cell> best;
+    std::tuple<int, int, std::uint64_t> bestRank{};
+    for (auto y = bottom; y < top; ++y) for (auto x = left; x < right; ++x)
+    {
+        const Cell origin{x, y};
+        if (!survey.At(origin) || !visited.insert(origin).second) continue;
+        std::vector<Cell> component{origin};
+        unsigned exits = 0;
+        for (std::size_t i = 0; i < component.size(); ++i)
+            for (int d = North; d <= West; ++d)
+            {
+                const auto next = Adjacent(component[i], d);
+                if (survey.Seam(component[i], d) == SeamKind::Closed) continue;
+                if (!inside(next)) exits |= Port(d);
+                else if (visited.insert(next).second) component.push_back(next);
+            }
+        // A settlement needs a route through the region, rather than an isolated plateau.
+        if (!exits || !(exits & (exits - 1))) continue;
+        for (const auto& cell : component)
+        {
+            constexpr int margin = 3;
+            if (cell.first < left + margin || cell.first >= right - margin
+                || cell.second < bottom + margin || cell.second >= top - margin) continue;
+            const auto& terrain = *survey.At(cell);
+            if (terrain.terrain == TerrainKind::Cliff || terrain.terrain == TerrainKind::Gorge) continue;
+            std::vector<Cell> plots{cell};
+            for (int d = North; d <= West; ++d)
+                if (survey.Seam(cell, d) == SeamKind::Flat) plots.push_back(Adjacent(cell, d));
+            if (plots.size() < 2) continue;
+            const auto centerDistance = std::abs(cell.first - left - villageRegionSize / 2)
+                + std::abs(cell.second - bottom - villageRegionSize / 2);
+            const int mountain = terrain.terrain == TerrainKind::Mountain ? 2 : 0;
+            const auto rank = std::make_tuple(mountain + 2 * (5 - static_cast<int>(plots.size())),
+                static_cast<int>(centerDistance), terrain.decorationSeed ^ regionSeed);
+            if (best.empty() || rank < bestRank) { best = std::move(plots); bestRank = rank; }
+        }
+    }
+    if (best.empty()) return;
+
+    const auto center = best.front();
+    map.PrepareExpansionBlock(center.first, center.second, 1);
+    std::vector<std::size_t> plots;
+    for (const auto& cell : best) plots.push_back(*map.IndexAt(cell.first, cell.second));
+    const auto index = villages.villages.size();
+    const auto roster = PopulateVillage(villages.affinity, index + 1, index * villagePopulation + 1, regionSeed);
+    const auto centerIndex = plots.front();
+    auto village = PlaceResidents(map, centerIndex, std::move(plots), roster);
+    villages.occupiedPlots.resize(map.Modules().size());
+    for (const auto plot : village.plots) villages.occupiedPlots[plot] = true;
+    villages.villages.push_back(std::move(village));
+    ConnectNearbyVillages(villages, map, survey);
 }
 }

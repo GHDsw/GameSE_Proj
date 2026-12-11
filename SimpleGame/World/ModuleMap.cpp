@@ -175,11 +175,18 @@ SeamKind ModuleMap::Seam(std::size_t index, int direction) const
 {
     const auto next = Neighbor(index, direction);
     if (!next) return SeamKind::Closed;
-    if (modules_[index].heightLevel == modules_[*next].heightLevel) return SeamKind::Flat;
-    if (index >= InitialCount() || *next >= InitialCount())
-        return std::abs(modules_[index].heightLevel - modules_[*next].heightLevel) == 1
+    return SeamBetween(modules_[index], modules_[*next], direction);
+}
+
+SeamKind ModuleMap::SeamBetween(const ModuleInstance& from, const ModuleInstance& to, int direction) const
+{
+    if (from.heightLevel == to.heightLevel) return SeamKind::Flat;
+    const auto initial = [&](const ModuleInstance& cell)
+    { return cell.x >= 0 && cell.y >= 0 && cell.x < settings_.width && cell.y < settings_.depth; };
+    if (!initial(from) || !initial(to))
+        return std::abs(from.heightLevel - to.heightLevel) == 1
             ? SeamKind::Ramp : SeamKind::Closed;
-    return modules_[index].ports & Port(direction) ? SeamKind::Ramp : SeamKind::Closed;
+    return from.ports & Port(direction) ? SeamKind::Ramp : SeamKind::Closed;
 }
 Point ModuleMap::Center(std::size_t index) const
 {

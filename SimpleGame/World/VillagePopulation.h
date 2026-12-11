@@ -16,5 +16,6 @@ using VillageRoster = std::array<Villager, villagePopulation>;
 
 VillageRoster PopulateVillage(AffinitySystem& affinity, FactionId faction, NpcId firstNpc, std::uint64_t seed);
 void ConnectVillageMerchants(AffinitySystem& affinity, const VillageRoster& first, const VillageRoster& second);
+void ConnectVillageMerchants(AffinitySystem& affinity, NpcId first, NpcId second);
 const wchar_t* VillageRoleName(VillageRole role);
 }

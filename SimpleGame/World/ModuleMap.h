@@ -82,6 +82,7 @@ public:
     Point Edge(std::size_t index, int direction, double inward = 0) const;
     std::optional<std::size_t> Neighbor(std::size_t index, int direction) const;
     SeamKind Seam(std::size_t index, int direction) const;
+    SeamKind SeamBetween(const ModuleInstance& from, const ModuleInstance& to, int direction) const;
     Rect Placed(std::size_t index, Rect local) const;
     double Level(std::size_t index) const;
     std::optional<Ground> Sample(Point point, double radius = characterRadius) const;

@@ -99,7 +99,8 @@ struct DebugPanel::Impl
     bool Refresh(const DebugPanelData& data, int panelWidth, int panelHeight)
     {
         if (width == panelWidth && height == panelHeight && previous.heading == data.heading
-            && previous.rows == data.rows && previous.controls == data.controls && previous.feedback == data.feedback)
+            && previous.rows == data.rows && previous.controls == data.controls && previous.feedback == data.feedback
+            && previous.selectedRow == data.selectedRow)
             return true;
         BITMAPINFO info{};
         info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -130,10 +131,13 @@ struct DebugPanel::Impl
         line(data.heading, 0, 34, RGB(219, 245, 239));
         SelectObject(dc, body);
         int y = 40;
-        for (const auto& row : data.rows)
+        const auto visibleRows = static_cast<std::size_t>((std::max)(1, (panelHeight - 67) / 22));
+        const auto first = data.selectedRow && *data.selectedRow >= visibleRows ? *data.selectedRow + 1 - visibleRows : 0;
+        for (auto i = first; i < data.rows.size(); ++i)
         {
             if (y + 22 > panelHeight - 27) break;
-            line(row, y, 22, RGB(230, 237, 241));
+            if (data.selectedRow == i) fill({8, y, panelWidth - 8, y + 22}, RGB(48, 76, 76));
+            line(data.rows[i], y, 22, RGB(230, 237, 241));
             y += 22;
         }
         if (!data.feedback.empty() && y + 28 <= panelHeight - 27)

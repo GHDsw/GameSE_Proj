@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@ struct DebugPanelData
     std::vector<std::wstring> rows;
     std::vector<std::wstring> feedback;
     std::wstring controls;
+    std::optional<std::size_t> selectedRow;
 };
 
 class DebugPanel

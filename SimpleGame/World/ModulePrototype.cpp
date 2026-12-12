@@ -91,29 +91,18 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
 {
     siteCells_.clear();
     approach_.clear();
-    nextSite_ = 0;
+    destination_ = 0;
+    destinationsOpen_ = false;
     if (macro_)
     {
         MapSettings settings;
         settings.width = fullMap_ ? macro_->settings.width : PreviewWidth();
         settings.depth = fullMap_ ? macro_->settings.depth : PreviewDepth();
         if (fullMap_ && world_ == ModuleWorld::Wudang) siteCells_ = WudangSiteCells(settings.width, settings.depth);
+        if (fullMap_ && world_ == ModuleWorld::Jianghu) siteCells_ = JianghuSiteCells(settings.width, settings.depth);
         auto preview = GenerateTerrainPreview(*macro_, fullMap_ ? 0 : regionX_, fullMap_ ? 0 : regionY_, settings, seed, siteCells_);
         map_ = std::move(preview.map);
         routes_ = std::move(preview.routes);
-        if (!siteCells_.empty())
-        {
-            approach_.resize(map_.InitialCount());
-            const auto& path = routes_.front();
-            for (std::size_t i = 1; i < path.size(); ++i)
-                for (int d = North; d <= West; ++d)
-                    if (map_.Neighbor(path[i - 1], d) == path[i])
-                    {
-                        approach_[path[i - 1]] |= Port(d);
-                        approach_[path[i]] |= Port(Opposite(d));
-                        break;
-                    }
-        }
     }
     else map_ = ModuleMap::Generate({}, seed);
     if (macro_ && fullMap_ && world_ == ModuleWorld::Expanded)
@@ -124,6 +113,7 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     }
     seed_ = seed;
     villageMap_ = macro_ && fullMap_ ? GenerateVillages(map_, seed, {}, siteCells_) : VillageMap{};
+    if (!siteCells_.empty()) approach_ = BuildSettlementRoads(map_, routes_.front(), villageMap_);
     nextVillage_ = 0;
     villageVisitLimit_ = 0;
     villageFeedback_.clear();
@@ -185,7 +175,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         const auto site = std::find(siteCells_.begin(), siteCells_.end(), cell);
         const auto siteNumber = static_cast<std::size_t>(site - siteCells_.begin());
         const unsigned approach = cell < approach_.size() ? approach_[cell] : 0;
-        constexpr RenderTint trail{0.74f, 0.65f, 0.48f, 1};
+        constexpr RenderTint trail{0.80f, 0.62f, 0.39f, 1};
         for (std::size_t x = 1; x < cuts.size(); ++x)
             for (std::size_t y = 1; y < cuts.size(); ++y)
             {
@@ -208,13 +198,16 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     Plate(r, level, color, draw);
                 }
             }
+        if (approach)
+            Plate({center.x - 2, center.y - 2, center.x + 2, center.y + 2}, level + 0.024, trail, draw);
         constexpr RenderTint border{0.47f, 0.43f, 0.33f, 1}, rampColor{0.72f, 0.65f, 0.46f, 1};
         for (int d = 0; d < 4; ++d)
         {
+            const auto seamKind = map_.Seam(cell, d);
             if (approach & Port(d))
             {
-                const auto end = map_.Edge(cell, d, map_.Seam(cell, d) == SeamKind::Ramp ? rampDepth : 0);
-                const double x = std::abs(directionY[d]) * 1.45, y = std::abs(directionX[d]) * 1.45;
+                const auto end = map_.Edge(cell, d, seamKind == SeamKind::Ramp ? rampDepth : 0);
+                const double x = std::abs(directionY[d]) * 2, y = std::abs(directionX[d]) * 2;
                 Plate({(std::min)(center.x, end.x) - x, (std::min)(center.y, end.y) - y,
                     (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.02, trail, draw);
             }
@@ -227,7 +220,6 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     (std::max)({a.x,b.x,c.x,e.x}), (std::max)({a.y,b.y,c.y,e.y})};
                 Box(top, -1.2, level + 0.5, border, draw);
             };
-            const auto seamKind = map_.Seam(cell, d);
             if (seamKind == SeamKind::Flat) continue;
             if (seamKind == SeamKind::Closed)
             {
@@ -246,6 +238,11 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             const Point c = portalPoint(cell, d, 0, portalHalfWidth);
             const Point e = portalPoint(cell, d, 0, -portalHalfWidth);
             draw({{{a, level}, {b, level}, {c, seam}, {e, seam}}}, rampColor);
+            if (approach & Port(d))
+                draw({{{portalPoint(cell, d, rampDepth, -2), level + 0.02},
+                    {portalPoint(cell, d, rampDepth, 2), level + 0.02},
+                    {portalPoint(cell, d, 0, 2), seam + 0.02},
+                    {portalPoint(cell, d, 0, -2), seam + 0.02}}}, trail);
             const auto side = Shade(rampColor, 0.68f);
             Wall(a, e, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
             Wall(b, c, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
@@ -406,7 +403,7 @@ double ModulePrototype::PlayerHeight() const { return map_.Sample(player_)->elev
 void ModulePrototype::Tick(double seconds, world::MovementInput input)
 {
     seconds = std::clamp(seconds, 0.0, 0.05);
-    if (editingSeed_ || atlasMode_) return;
+    if (editingSeed_ || atlasMode_ || destinationsOpen_) return;
     const float x = static_cast<float>(input.right) - input.left, y = static_cast<float>(input.forward) - input.backward;
     const auto length = std::hypot(x, y);
     if (length > 0)
@@ -484,13 +481,18 @@ void ModulePrototype::VisitNextVillage()
     PrepareNearby();
 }
 
-void ModulePrototype::VisitNextWudangSite()
+void ModulePrototype::ToggleDestinations()
 {
-    if (atlasMode_ || editingSeed_ || siteCells_.empty()) return;
-    player_ = map_.Center(siteCells_[nextSite_]);
-    nextSite_ = (nextSite_ + 1) % siteCells_.size();
-    strikeTimer_ = 0;
-    villageFeedback_.clear();
+    if (editingSeed_ || (siteCells_.empty() && villageMap_.villages.empty())) return;
+    destinationsOpen_ = !destinationsOpen_;
+}
+
+void ModulePrototype::SelectDestination(int step)
+{
+    const auto count = siteCells_.size() + villageMap_.villages.size();
+    if (!destinationsOpen_) return;
+    if (step < 0) destination_ = destination_ ? destination_ - 1 : count - 1;
+    else if (step > 0) destination_ = (destination_ + 1) % count;
 }
 
 void ModulePrototype::InteractWithResident(bool help)
@@ -534,6 +536,21 @@ void ModulePrototype::InteractWithResident(bool help)
 void ModulePrototype::CancelSeedEdit() { editingSeed_ = false; seedInput_.clear(); }
 void ModulePrototype::Key(unsigned char key)
 {
+    if (destinationsOpen_)
+    {
+        if (key == '\r' || key == '\n')
+        {
+            const auto cell = destination_ < siteCells_.size() ? siteCells_[destination_]
+                : villageMap_.villages[destination_ - siteCells_.size()].center;
+            player_ = map_.Center(cell);
+            destinationsOpen_ = false;
+            atlasMode_ = 0;
+            strikeTimer_ = 0;
+            villageFeedback_.clear();
+            PrepareNearby();
+        }
+        return;
+    }
     if (editingSeed_)
     {
         if (key >= '0' && key <= '9' && seedInput_.size() < 20) seedInput_ += static_cast<char>(key);
@@ -658,7 +675,24 @@ void ModulePrototype::Follow(world::CameraView& camera) const
 DebugPanelData ModulePrototype::Diagnostics() const
 {
     DebugPanelData panel;
-    panel.heading = world_ == ModuleWorld::Wudang ? L"무당산  ·  지형 디버그" : L"강호  ·  지형 디버그";
+    const auto& sites = world_ == ModuleWorld::Jianghu ? jianghuSites : wudangSites;
+    if (destinationsOpen_)
+    {
+        panel.heading = L"이동할 거점 선택";
+        const auto count = siteCells_.size() + villageMap_.villages.size();
+        const auto first = destination_ / 7 * 7;
+        panel.selectedRow = destination_ - first;
+        for (auto i = first; i < (std::min)(first + 7, count); ++i)
+        {
+            const auto name = i < siteCells_.size() ? std::wstring(sites[i].name)
+                : L"마을 " + std::to_wstring(i - siteCells_.size() + 1);
+            panel.rows.push_back((i == destination_ ? L"▶  " : L"     ") + name);
+        }
+        panel.controls = L"↑↓ 선택   Enter 이동   Esc / F7 닫기";
+        return panel;
+    }
+    panel.heading = world_ == ModuleWorld::Wudang ? L"무당산  ·  지형 디버그" :
+        world_ == ModuleWorld::Jianghu ? L"중원 강호  ·  지형 디버그" : L"강호  ·  지형 디버그";
     const auto add = [&](const auto&... values)
     {
         std::wostringstream line;
@@ -687,7 +721,7 @@ DebugPanelData ModulePrototype::Diagnostics() const
         {
             add(L"선택 영역  ", regionX_, L", ", regionY_);
             if (!siteCells_.empty() && atlasMode_ == 5)
-                panel.feedback = {L"금빛 산길  현악문 → 자소궁 → 태화궁"};
+                panel.feedback = {L"금색 도로  ·  흰색 거점  ·  보라색 마을"};
         }
         panel.controls = L"방향키 이동   Enter 입장   F4 지도   F2 패널";
     }
@@ -706,10 +740,9 @@ DebugPanelData ModulePrototype::Diagnostics() const
         }
         add(L"훈련 상대 체력  ", enemyHealth_, L"/3  ·  발견한 마을 ", villageMap_.villages.size());
         const auto site = std::find(siteCells_.begin(), siteCells_.end(), ground->module);
-        if (site != siteCells_.end()) add(L"거점  ", wudangSites[site - siteCells_.begin()].name);
+        if (site != siteCells_.end()) add(L"거점  ", sites[site - siteCells_.begin()].name);
         panel.feedback = villageFeedback_;
-        panel.controls = siteCells_.empty() ? L"F2 패널   F3 경계   F4 지도   F6 마을"
-            : L"F2 패널   F4 지도   F6 마을   F7 거점";
+        panel.controls = L"F2 패널   F4 지도   F6 마을   F7 이동";
     }
     return panel;
 }
@@ -931,16 +964,14 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
         }
         if (!approach_.empty())
         {
-            const auto& path = routes_.front();
             const float thickness = (std::max)(2.0f, size * 0.24f);
-            for (std::size_t i = 1; i < path.size(); ++i)
+            for (std::size_t i = 0; i < approach_.size(); ++i)
             {
-                const auto& a = map_.Modules()[path[i - 1]];
-                const auto& b = map_.Modules()[path[i]];
-                const float x = x0 + ((std::min)(a.x, b.x) + 0.5f) * size;
-                const float y = y0 + ((std::min)(a.y, b.y) + 0.5f) * size;
-                rectangle(x - thickness * 0.5f, y - thickness * 0.5f,
-                    std::abs(a.x - b.x) * size + thickness, std::abs(a.y - b.y) * size + thickness, {1,0.78f,0.28f,1});
+                const auto& a = map_.Modules()[i];
+                const float x = x0 + (a.x + 0.5f) * size - thickness * 0.5f;
+                const float y = y0 + (a.y + 0.5f) * size - thickness * 0.5f;
+                if (approach_[i] & Port(East)) rectangle(x, y, size + thickness, thickness, {1,0.78f,0.28f,1});
+                if (approach_[i] & Port(North)) rectangle(x, y, thickness, size + thickness, {1,0.78f,0.28f,1});
             }
         }
         else

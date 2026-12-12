@@ -10,7 +10,7 @@
 
 namespace wuxia
 {
-enum class ModuleWorld { Expanded, Wudang };
+enum class ModuleWorld { Expanded, Wudang, Jianghu };
 
 class ModulePrototype final : public Actor
 {
@@ -26,7 +26,10 @@ public:
     void SelectRegion(int dx, int dy);
     bool ZoomWorldAtlas(int direction);
     void VisitNextVillage();
-    void VisitNextWudangSite();
+    void ToggleDestinations();
+    void SelectDestination(int step);
+    void CancelDestinations() { destinationsOpen_ = false; }
+    bool DestinationsOpen() const { return destinationsOpen_; }
     void RenderResidents(Renderer& renderer, const world::CameraView& camera) const;
     bool EditingSeed() const { return editingSeed_; }
     void CancelSeedEdit();
@@ -74,7 +77,8 @@ private:
     std::vector<std::vector<std::size_t>> routes_;
     std::vector<std::size_t> siteCells_;
     std::vector<unsigned> approach_;
-    std::size_t nextSite_ = 0;
+    std::size_t destination_ = 0;
+    bool destinationsOpen_ = false;
     int regionX_ = 0, regionY_ = 0, atlasMode_ = 0;
     bool fullMap_ = true;
     ModuleWorld world_;

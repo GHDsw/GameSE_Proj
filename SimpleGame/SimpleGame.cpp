@@ -591,6 +591,7 @@ bool IsHeld(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 DebugPanelData CollectDiagnostics()
 {
     auto panel = gModulePrototype ? gModulePrototype->Diagnostics() : DebugPanelData{};
+    if (gModulePrototype && gModulePrototype->DestinationsOpen()) return panel;
     const auto add = [&](const auto&... values)
     {
         std::wostringstream line;
@@ -681,7 +682,8 @@ void RenderScene()
         }
         VerifyRenderCacheFrame();
         VerifyTravelFrame();
-        if (gDebugPanel && (gShowDebugPanel || (gModulePrototype && gModulePrototype->EditingSeed())))
+        if (gDebugPanel && (gShowDebugPanel || (gModulePrototype
+            && (gModulePrototype->EditingSeed() || gModulePrototype->DestinationsOpen()))))
         {
             if (gDebugRefresh || now - gLastDebugSample >= std::chrono::milliseconds(200))
             {
@@ -744,7 +746,8 @@ void KeyInput(unsigned char key, int, int)
     {
         if (key == 27)
         {
-            if (gModulePrototype->EditingSeed()) gModulePrototype->CancelSeedEdit();
+            if (gModulePrototype->DestinationsOpen()) gModulePrototype->CancelDestinations();
+            else if (gModulePrototype->EditingSeed()) gModulePrototype->CancelSeedEdit();
             else glutLeaveMainLoop();
             return;
         }
@@ -833,11 +836,17 @@ void SpecialInput(int key, int, int)
     {
         try
         {
+            if (key == GLUT_KEY_F7) { gModulePrototype->ToggleDestinations(); return; }
+            if (gModulePrototype->DestinationsOpen())
+            {
+                if (key == GLUT_KEY_UP) gModulePrototype->SelectDestination(-1);
+                if (key == GLUT_KEY_DOWN) gModulePrototype->SelectDestination(1);
+                return;
+            }
             if (key == GLUT_KEY_F3) gModulePrototype->ToggleDebug();
             if (key == GLUT_KEY_F4) gModulePrototype->CycleAtlas();
             if (key == GLUT_KEY_F5) gModulePrototype->TogglePreviewSize();
             if (key == GLUT_KEY_F6) gModulePrototype->VisitNextVillage();
-            if (key == GLUT_KEY_F7) gModulePrototype->VisitNextWudangSite();
             if (key == GLUT_KEY_LEFT) gModulePrototype->SelectRegion(-1, 0);
             if (key == GLUT_KEY_RIGHT) gModulePrototype->SelectRegion(1, 0);
             if (key == GLUT_KEY_DOWN) gModulePrototype->SelectRegion(0, -1);
@@ -893,7 +902,7 @@ std::filesystem::path WuyiElevationPath()
 }
 int main(int argc, char** argv)
 {
-    bool wuyiMap = false, wudangDem = false, moduleOnly = false, syntheticDem = false;
+    bool wuyiMap = false, wudangDem = false, jianghuDem = false, moduleOnly = false, syntheticDem = false;
     for (int i = 1; i < argc; ++i)
     {
         constexpr const char* imagePrefix = "--verify-render-cache-image=";
@@ -905,12 +914,14 @@ int main(int argc, char** argv)
         const bool procedural = std::strcmp(argv[i], "--procedural-world") == 0;
         const bool wuyi = std::strcmp(argv[i], "--wuyi-world") == 0;
         const bool wudang = std::strcmp(argv[i], "--wudang-dem") == 0;
+        const bool jianghu = std::strcmp(argv[i], "--jianghu-dem") == 0;
         const bool oldModules = std::strcmp(argv[i], "--module-only") == 0;
         const bool synthetic = std::strcmp(argv[i], "--synthetic-dem") == 0;
-        if (verify || image || travel || travelCapture || procedural || wuyi || wudang || oldModules || synthetic)
+        if (verify || image || travel || travelCapture || procedural || wuyi || wudang || jianghu || oldModules || synthetic)
         {
             wuyiMap |= wuyi;
             wudangDem |= wudang;
+            jianghuDem |= jianghu;
             moduleOnly |= oldModules;
             syntheticDem |= synthetic;
             gProceduralWorld |= procedural;
@@ -923,9 +934,10 @@ int main(int argc, char** argv)
         }
     }
     argv[argc] = nullptr;
-    if (wudangDem && (wuyiMap || moduleOnly || syntheticDem || gProceduralWorld || gVerifyRenderCache || gVerifyTravel))
+    if ((wudangDem || jianghuDem) && ((wudangDem && jianghuDem) || wuyiMap || moduleOnly || syntheticDem
+            || gProceduralWorld || gVerifyRenderCache || gVerifyTravel))
     {
-        std::cerr << "--wudang-dem must be used alone.\n";
+        std::cerr << "Select a single terrain mode.\n";
         return 1;
     }
     if (gVerifyRenderCache && gVerifyTravel)
@@ -953,13 +965,13 @@ int main(int argc, char** argv)
         {
             std::optional<wuxia::MacroTerrain> macro;
             std::vector<wuxia::MacroTerrain> expansionTemplates;
-            if (wudangDem)
+            if (wudangDem || jianghuDem)
             {
-                const auto asset = WuyiElevationPath().parent_path() / "WudangElevation.bin";
+                const auto asset = WuyiElevationPath().parent_path() / (jianghuDem ? "JianghuElevation.bin" : "WudangElevation.bin");
                 const world::WuyiMap dem(asset);
                 macro = wuxia::GenerateMacroTerrain({}, [&](double x, double y)
                 { return dem.Height(static_cast<float>(x), static_cast<float>(world::WuyiMap::extent - y)); });
-                std::cout << "무당산 | 사전 변환한 실지형 사용\n";
+                std::cout << (jianghuDem ? "중원 강호" : "무당산") << " | 사전 변환한 실지형 사용\n";
             }
             else if (!moduleOnly)
             {
@@ -990,7 +1002,8 @@ int main(int argc, char** argv)
                 }
             }
             auto prototype = std::make_unique<wuxia::ModulePrototype>(20261116, std::move(macro),
-                std::move(expansionTemplates), wudangDem ? wuxia::ModuleWorld::Wudang : wuxia::ModuleWorld::Expanded);
+                std::move(expansionTemplates), jianghuDem ? wuxia::ModuleWorld::Jianghu
+                    : wudangDem ? wuxia::ModuleWorld::Wudang : wuxia::ModuleWorld::Expanded);
             gModulePrototype = prototype.get();
             gScene.AddRootActor(std::move(prototype));
             gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, true));
@@ -1029,7 +1042,8 @@ int main(int argc, char** argv)
         MoveTo(gVerificationStart);
     }
     gLastUpdate = gLastDiagnostics = Clock::now();
-    if (gWindow) SetWindowTextW(gWindow, wudangDem ? L"무당산 · 무협 프로토타입" : L"무협 프로토타입");
+    if (gWindow) SetWindowTextW(gWindow, jianghuDem ? L"중원 강호 · 무협 프로토타입"
+        : wudangDem ? L"무당산 · 무협 프로토타입" : L"무협 프로토타입");
     if (!gVerifyRenderCache && !gVerifyTravel)
     {
         try { gDebugPanel = std::make_unique<DebugPanel>(); }

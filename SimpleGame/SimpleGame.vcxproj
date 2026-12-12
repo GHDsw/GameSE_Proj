@@ -242,6 +242,7 @@
       <RuntimeShaders Include="$(ProjectDir)Shaders\*.vs;$(ProjectDir)Shaders\*.fs" />
       <RuntimeAssets Include="$(ProjectDir)Assets\WuyiElevation.bin;$(ProjectDir)Assets\WuyiElevation.txt;$(ProjectDir)Assets\WuyiElevation.json" />
       <RuntimeAssets Include="$(ProjectDir)Assets\WudangElevation.bin;$(ProjectDir)Assets\WudangElevation.txt;$(ProjectDir)Assets\WudangElevation.json" />
+      <RuntimeAssets Include="$(ProjectDir)Assets\JianghuElevation.bin;$(ProjectDir)Assets\JianghuElevation.txt;$(ProjectDir)Assets\JianghuElevation.json" />
       <RuntimeAssets Include="$(ProjectDir)Assets\WuyiRegion.bin;$(ProjectDir)Assets\WuyiRegion.json" />
       <RuntimeAssets Include="$(ProjectDir)Assets\HuangshanRegion.bin;$(ProjectDir)Assets\HuangshanRegion.json;$(ProjectDir)Assets\HuaiPlainRegion.bin;$(ProjectDir)Assets\HuaiPlainRegion.json" />
       <RuntimeLibraries Include="$(ProjectDir)..\x64\$(Configuration)\*.dll" Condition="'$(Platform)'=='x64'" />

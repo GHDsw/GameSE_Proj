@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "ModulePrototype.h"
+#include "TerrainOcclusion.h"
 #include "TerrainPresentation.h"
 #include "WuyiMap.h"
 
@@ -17,6 +18,8 @@ namespace
 constexpr float depthRange = 16384;
 constexpr int previewModules = 5, renderBlockModules = 8;
 constexpr double pi = 3.14159265358979323846;
+constexpr double halfModule = moduleSize * 0.5, rampStart = halfModule - rampDepth;
+constexpr std::array tileCuts{-halfModule, -rampStart, -portalHalfWidth, portalHalfWidth, rampStart, halfModule};
 struct Vertex { Point point; double height; };
 using Face = std::array<Vertex, 4>;
 using RenderTint = ActorColor;
@@ -29,11 +32,49 @@ RenderTint TerrainTint(TerrainKind kind)
     return palette[static_cast<unsigned>(kind)];
 }
 
+Face FlatFace(Rect rect, double height)
+{
+    return {{{{rect.left, rect.bottom}, height}, {{rect.right, rect.bottom}, height},
+        {{rect.right, rect.top}, height}, {{rect.left, rect.top}, height}}};
+}
+
 template<class Draw>
 void Plate(Rect rect, double height, RenderTint color, Draw draw)
 {
-    draw({{{{rect.left, rect.bottom}, height}, {{rect.right, rect.bottom}, height},
-        {{rect.right, rect.top}, height}, {{rect.left, rect.top}, height}}}, color);
+    draw(FlatFace(rect, height), color);
+}
+
+Point PortalPoint(const ModuleMap& map, std::size_t cell, int direction, double inward, double along)
+{
+    auto point = map.Edge(cell, direction, inward);
+    point.x += directionY[direction] * along;
+    point.y -= directionX[direction] * along;
+    return point;
+}
+
+template<class Draw>
+void ForEachFlatTileRect(const ModuleMap& map, std::size_t cell, Draw draw)
+{
+    std::array<bool, 4> ramps{};
+    for (int d = North; d <= West; ++d) ramps[d] = map.Seam(cell, d) == SeamKind::Ramp;
+    const auto center = map.Center(cell);
+    for (std::size_t x = 1; x < tileCuts.size(); ++x)
+        for (std::size_t y = 1; y < tileCuts.size(); ++y)
+        {
+            if ((x == 3 && ((y == 1 && ramps[South]) || (y == 5 && ramps[North])))
+                || (y == 3 && ((x == 1 && ramps[West]) || (x == 5 && ramps[East])))) continue;
+            draw(Rect{center.x + tileCuts[x - 1], center.y + tileCuts[y - 1],
+                center.x + tileCuts[x], center.y + tileCuts[y]});
+        }
+}
+
+Face TileRamp(const ModuleMap& map, std::size_t cell, int d)
+{
+    const double level = map.Level(cell), seam = (level + map.Level(*map.Neighbor(cell, d))) * 0.5;
+    return {{{PortalPoint(map,cell,d,rampDepth,-portalHalfWidth), level},
+        {PortalPoint(map,cell,d,rampDepth,portalHalfWidth), level},
+        {PortalPoint(map,cell,d,0,portalHalfWidth), seam},
+        {PortalPoint(map,cell,d,0,-portalHalfWidth), seam}}};
 }
 
 template<class Draw>
@@ -90,6 +131,31 @@ Renderer::SurfaceVertex ToWorldVertex(Vertex v, RenderTint color)
     const auto x = static_cast<float>(v.point.x), y = static_cast<float>(v.point.y), h = static_cast<float>(v.height);
     return {world::ProjectElevated(x, y, h, 1), world::TerrainViewDepth(x, y, h),
         color.red, color.green, color.blue, color.alpha};
+}
+
+auto TileFooting(const ModuleMap& map, std::size_t cell, world::WorldPosition anchor)
+{
+    constexpr auto divisions = tileCuts.size() - 1;
+    std::array<world::OcclusionTriangle, 2 * divisions * divisions> triangles;
+    std::size_t nextTriangle = 0;
+    const auto project = [&](Vertex vertex)
+    {
+        vertex.point.x -= anchor.x;
+        vertex.point.y -= anchor.z;
+        const auto projected = ToWorldVertex(vertex, {});
+        return world::OcclusionVertex{projected.point, projected.depth};
+    };
+    const auto append = [&](const Face& face)
+    {
+        const auto a = project(face[0]), b = project(face[1]), c = project(face[2]), d = project(face[3]);
+        triangles[nextTriangle++] = {a, b, c};
+        triangles[nextTriangle++] = {a, c, d};
+    };
+    const auto level = map.Level(cell);
+    ForEachFlatTileRect(map, cell, [&](Rect rect) { append(FlatFace(rect, level)); });
+    for (int d = North; d <= West; ++d)
+        if (map.Seam(cell, d) == SeamKind::Ramp) append(TileRamp(map, cell, d));
+    return triangles;
 }
 
 struct VisibilityProbe { world::ScreenPoint point; float depth; };
@@ -308,11 +374,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         }
     };
     const auto portalPoint = [&](std::size_t cell, int d, double inward, double along)
-    {
-        auto p = map_.Edge(cell, d, inward);
-        p.x += directionY[d] * along; p.y -= directionX[d] * along;
-        return p;
-    };
+    { return PortalPoint(map_, cell, d, inward, along); };
     const auto drawTerrain = [&](std::size_t cell)
     {
         const auto groundStart = count();
@@ -325,8 +387,6 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         RenderTint ground{0.38f + 0.35f * warmth, 0.49f + 0.04f * warmth, 0.35f - 0.09f * warmth, 1};
         if (map_.TerrainDriven()) ground = Shade(TerrainTint(instance.terrain), 0.86f + 0.24f * warmth);
         if (model.visualStyle) ground = Shade(ground, 0.90f);
-        constexpr double rampStart = moduleSize * 0.5 - rampDepth;
-        constexpr std::array cuts{-16.0, -rampStart, -portalHalfWidth, portalHalfWidth, rampStart, 16.0};
         const auto arena = map_.Placed(cell, model.arena);
         const auto plot = compounds_.plots.find(cell);
         const bool inCompound = plot != compounds_.plots.end();
@@ -337,28 +397,14 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         const unsigned roads = approach | internal;
         constexpr RenderTint trail{0.80f, 0.62f, 0.39f, 1};
         const auto compoundRoad = Shade(palette.stone, 1.18f);
-        for (std::size_t x = 1; x < cuts.size(); ++x)
-            for (std::size_t y = 1; y < cuts.size(); ++y)
-            {
-                const Rect r{center.x + cuts[x - 1], center.y + cuts[y - 1], center.x + cuts[x], center.y + cuts[y]};
-                // Ramp rectangles occupy the same footprint as their collision surface.
-                bool ramp = false;
-                const Point mid{(r.left + r.right) / 2, (r.bottom + r.top) / 2};
-                for (int d = 0; d < 4; ++d)
-                {
-                    if (map_.Seam(cell, d) != SeamKind::Ramp) continue;
-                    const double along = (mid.x - center.x) * directionY[d] - (mid.y - center.y) * directionX[d];
-                    const double inward = 16 - (mid.x - center.x) * directionX[d] - (mid.y - center.y) * directionY[d];
-                    ramp |= std::abs(along) < portalHalfWidth && inward < rampDepth;
-                }
-                const bool inArena = mid.x > arena.left && mid.x < arena.right && mid.y > arena.bottom && mid.y < arena.top;
-                if (!ramp)
-                {
-                    const auto color = villagePlot && inArena ? RenderTint{0.54f,0.48f,0.38f,1}
-                        : Shade(ground, inArena && !inCompound ? 1.10f : 1.0f);
-                    Plate(r, level, color, draw);
-                }
-            }
+        ForEachFlatTileRect(map_, cell, [&](Rect rect)
+        {
+            const Point mid{(rect.left + rect.right) / 2, (rect.bottom + rect.top) / 2};
+            const bool inArena = mid.x > arena.left && mid.x < arena.right && mid.y > arena.bottom && mid.y < arena.top;
+            const auto color = villagePlot && inArena ? RenderTint{0.54f,0.48f,0.38f,1}
+                : Shade(ground, inArena && !inCompound ? 1.10f : 1.0f);
+            Plate(rect, level, color, draw);
+        });
         if (roads)
             Plate({center.x - 2, center.y - 2, center.x + 2, center.y + 2}, level + 0.024,
                 internal ? compoundRoad : trail, draw);
@@ -404,21 +450,18 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 continue;
             }
             barrier(-16, -portalHalfWidth); barrier(portalHalfWidth, 16);
-            const double other = map_.Level(*map_.Neighbor(cell, d));
-            const double seam = (level + other) * 0.5;
-            const Point a = portalPoint(cell, d, rampDepth, -portalHalfWidth);
-            const Point b = portalPoint(cell, d, rampDepth, portalHalfWidth);
-            const Point c = portalPoint(cell, d, 0, portalHalfWidth);
-            const Point e = portalPoint(cell, d, 0, -portalHalfWidth);
-            draw({{{a, level}, {b, level}, {c, seam}, {e, seam}}}, rampColor);
+            const auto ramp = TileRamp(map_, cell, d);
+            const auto [a, b, c, e] = ramp;
+            const double seam = c.height;
+            draw(ramp, rampColor);
             if (roads & Port(d))
                 draw({{{portalPoint(cell, d, rampDepth, -2), level + 0.02},
                     {portalPoint(cell, d, rampDepth, 2), level + 0.02},
                     {portalPoint(cell, d, 0, 2), seam + 0.02},
                     {portalPoint(cell, d, 0, -2), seam + 0.02}}}, roadColor);
             const auto side = Shade(rampColor, 0.68f);
-            Wall(a, e, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
-            Wall(b, c, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
+            Wall(a.point, e.point, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
+            Wall(b.point, c.point, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
             for (int stripe = 1; stripe < 5; ++stripe)
             {
                 const double near = rampDepth * stripe / 5;
@@ -1045,8 +1088,17 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
 {
     const auto view = world::MakeTerrainViewTransform(geometry.anchor, camera, height, depthRange);
     const auto probes = PlayerProbes(player_, height, geometry.anchor);
-    const auto ground = map_.Sample(player_);
+    const auto ground = *map_.Sample(player_);
+    const auto footing = TileFooting(map_, ground.module, geometry.anchor);
+    auto footingBounds = footing.front().bounds;
+    for (const auto& face : footing)
+    {
+        footingBounds.Include({face.bounds.left, face.bounds.bottom});
+        footingBounds.Include({face.bounds.right, face.bounds.top});
+    }
     const auto& vertices = geometry.surface->vertices;
+    const auto projected = [](const Renderer::SurfaceVertex& vertex)
+    { return world::OcclusionVertex{vertex.point, vertex.depth}; };
     const auto inside = [](const VisibilityProbe& probe, const auto& bounds)
     {
         return probe.point.x >= bounds.left && probe.point.x <= bounds.right
@@ -1054,12 +1106,22 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
     };
     const auto covers = [&](const Occluder& object)
     {
-        if (ground && object.groundCell == ground->module) return false;
+        if (object.groundCell == ground.module) return false;
         for (const auto& probe : probes)
         {
             if (!inside(probe, object)) continue;
             for (auto i = object.mesh.first; i < object.mesh.first + object.mesh.count; i += 3)
                 if (TriangleCovers(vertices[i], vertices[i + 1], vertices[i + 2], probe)) return true;
+        }
+        constexpr auto noGround = static_cast<std::size_t>(-1);
+        if (object.groundCell == noGround || !footingBounds.Overlaps({object.left, object.right, object.bottom, object.top}))
+            return false;
+        for (auto i = object.mesh.first; i < object.mesh.first + object.mesh.count; i += 3)
+        {
+            const world::OcclusionTriangle triangle{projected(vertices[i]), projected(vertices[i + 1]), projected(vertices[i + 2])};
+            if (!footingBounds.Overlaps(triangle.bounds)) continue;
+            if (std::any_of(footing.begin(), footing.end(), [&](const auto& face) { return world::CoversFooting(triangle, face); }))
+                return true;
         }
         return false;
     };
@@ -1078,7 +1140,8 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
         const float bottom = block.bottom * view.scaleY + view.offsetY, top = block.top * view.scaleY + view.offsetY;
         if (right < -1 || left > 1 || top < -1 || bottom > 1) continue;
         auto opaqueStart = block.terrain.first;
-        if (std::any_of(probes.begin(), probes.end(), [&](const auto& probe) { return inside(probe, block); }))
+        if (footingBounds.Overlaps({block.left, block.right, block.bottom, block.top}) ||
+            std::any_of(probes.begin(), probes.end(), [&](const auto& probe) { return inside(probe, block); }))
             for (auto i = block.firstOccluder; i < block.endOccluder; ++i)
             {
                 const auto& object = geometry.occluders[i];

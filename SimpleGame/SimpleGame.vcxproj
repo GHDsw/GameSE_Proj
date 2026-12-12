@@ -175,6 +175,7 @@
     <ClInclude Include="World\VillageMap.h" />
     <ClInclude Include="World\MacroTerrain.h" />
     <ClInclude Include="World\WudangSites.h" />
+    <ClInclude Include="World\TerrainOcclusion.h" />
     <None Include="World\FactionSites.inc" />
     <ClInclude Include="World\CompoundLayout.h" />
     <ClInclude Include="World\ModulePrototype.h" />

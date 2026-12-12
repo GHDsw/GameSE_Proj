@@ -2,6 +2,7 @@
 #include <iostream>
 #include <limits>
 #include "../SimpleGame/World/TerrainPresentation.h"
+#include "../SimpleGame/World/TerrainOcclusion.h"
 #include "../SimpleGame/World/ViewProjection.h"
 int main()
 {
@@ -34,6 +35,20 @@ int main()
     check(std::abs(nearPoint.x - farPoint.x) < 0.001 && std::abs(nearPoint.y - farPoint.y) < 0.001
         && world::TerrainViewDepth(-4, -4, 4) < world::TerrainViewDepth(0, 0, 0),
         "foreground high terrain occludes a background point on the same view ray");
+    const world::OcclusionTriangle tile{{{0,0}, 20}, {{16,0}, 20}, {{0,16}, 20}};
+    const world::OcclusionTriangle nearEdge{{{-2,13}, 16}, {{5,13}, 16}, {{-2,15}, 16}};
+    const world::OcclusionTriangle rearEdge{{{-2,13}, 25}, {{5,13}, 25}, {{-2,15}, 25}};
+    const world::OcclusionTriangle touching{{{0,16}, 16}, {{16,0}, 16}, {{16,16}, 16}};
+    const world::OcclusionTriangle coplanar{{{0,0}, 20}, {{16,0}, 20}, {{0,16}, 20}};
+    const world::OcclusionTriangle slope{{{0,0}, 24}, {{16,0}, 20}, {{0,16}, 16}};
+    const world::OcclusionTriangle nearSlope{{{1,12}, 18.5f}, {{2,12}, 18.5f}, {{1,14}, 18.5f}};
+    const world::OcclusionTriangle farSlope{{{1,1}, 17}, {{2,1}, 17}, {{1,3}, 17}};
+    check(world::CoversFooting(nearEdge, tile), "a foreground cliff can cover only the edge of the footing tile");
+    check(!world::CoversFooting(rearEdge, tile), "overlap behind the footing keeps terrain opaque");
+    check(!world::CoversFooting(touching, tile) && !world::CoversFooting(coplanar, tile),
+        "shared edges and planes do not trigger fading");
+    check(world::CoversFooting(farSlope, slope) && !world::CoversFooting(nearSlope, slope),
+        "footing visibility compares depth along a ramp");
     if (failures == 0) std::cout << "Terrain presentation tests passed.\n";
     return failures != 0;
 }

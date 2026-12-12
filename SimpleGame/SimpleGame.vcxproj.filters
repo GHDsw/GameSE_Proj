@@ -35,6 +35,7 @@
     <ClInclude Include="World\VillageMap.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\MacroTerrain.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\WudangSites.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClInclude Include="World\TerrainOcclusion.h"><Filter>헤더 파일</Filter></ClInclude>
     <None Include="World\FactionSites.inc"><Filter>헤더 파일</Filter></None>
     <ClInclude Include="World\CompoundLayout.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\ModulePrototype.h"><Filter>헤더 파일</Filter></ClInclude>

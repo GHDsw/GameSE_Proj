@@ -135,12 +135,34 @@ std::vector<std::size_t> FlatPlots(const ModuleMap& map, std::size_t center, con
 }
 
 VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed, const std::vector<std::size_t>& fixedSites,
-    const std::vector<std::size_t>& reservedPlots)
+    const std::vector<std::size_t>& reservedPlots, const std::vector<std::size_t>& settlementRoad)
 {
     VillageMap result;
     result.occupiedPlots.resize(map.InitialCount());
     for (const auto plot : reservedPlots) result.occupiedPlots.at(plot) = true;
-    const auto fromStart = WalkDistances(map, map.Start());
+    const auto fromStart = WalkDistances(map, settlementRoad.empty() ? map.Start() : settlementRoad.front());
+    std::vector<int> roadDistance(map.InitialCount(), unreachable);
+    std::vector<int> roadProgress(map.InitialCount(), 0);
+    std::vector<std::size_t> roadside = settlementRoad;
+    for (std::size_t i = 0; i < settlementRoad.size(); ++i)
+    {
+        roadDistance.at(settlementRoad[i]) = 0;
+        roadProgress[settlementRoad[i]] = static_cast<int>(i);
+    }
+    for (std::size_t i = 0; i < roadside.size(); ++i)
+    {
+        const auto cell = roadside[i];
+        if (roadDistance[cell] == 2) continue;
+        for (int d = North; d <= West; ++d)
+        {
+            const auto next = map.Neighbor(cell, d);
+            if (!next || *next >= roadDistance.size() || roadDistance[*next] != unreachable ||
+                map.Seam(cell, d) == SeamKind::Closed) continue;
+            roadDistance[*next] = roadDistance[cell] + 1;
+            roadProgress[*next] = roadProgress[cell];
+            roadside.push_back(*next);
+        }
+    }
     std::vector<VillageRoster> rosters;
     std::vector<std::vector<int>> routes;
     const auto addVillage = [&](std::size_t center, std::vector<std::size_t> plots)
@@ -172,17 +194,24 @@ VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed, const std:
     {
         std::optional<std::size_t> best;
         std::tuple<int, std::size_t, std::uint64_t> bestRank{};
-        const int targetDistance = 5 + static_cast<int>(result.villages.size()) * 7;
+        const auto roadLength = static_cast<int>(settlementRoad.size());
+        const int targetDistance = settlementRoad.empty() ? 5 + static_cast<int>(result.villages.size()) * 7
+            : static_cast<int>((result.villages.size() + 1) * roadLength / (villageTarget + 1));
         for (std::size_t site = 0; site < fromStart.size(); ++site)
         {
             if (fromStart[site] < 2 || fromStart[site] == unreachable) continue;
+            if (roadLength && (roadDistance[site] > 2 || roadProgress[site] < 3 || roadProgress[site] >= roadLength - 3))
+                continue;
             if (std::any_of(routes.begin(), routes.end(), [&](const auto& distance) { return distance[site] < 7; }))
                 continue;
             const auto plots = FlatPlots(map, site, result.occupiedPlots);
             if (plots.size() < 2) continue;
             const auto terrain = map.Modules()[site].terrain;
             const int penalty = terrain == TerrainKind::Cliff || terrain == TerrainKind::Gorge ? 10 : 0;
-            const auto rank = std::make_tuple(std::abs(fromStart[site] - targetDistance) + penalty,
+            if (roadLength && penalty) continue;
+            const int progress = roadLength ? roadProgress[site] : fromStart[site];
+            const auto rank = std::make_tuple(std::abs(progress - targetDistance) + penalty
+                + (roadLength ? (roadDistance[site] == 0 ? 3 : roadDistance[site] - 1) : 0),
                 5 - plots.size(), (site ^ seed) * 0x9e3779b97f4a7c15ULL);
             if (!best || rank < bestRank) { best = site; bestRank = rank; }
         }

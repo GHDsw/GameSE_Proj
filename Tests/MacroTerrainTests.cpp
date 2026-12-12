@@ -1,3 +1,4 @@
+#include "../SimpleGame/World/CityLayout.h"
 #include "../SimpleGame/World/MacroTerrain.h"
 #include "../SimpleGame/World/VillageMap.h"
 #include "../SimpleGame/World/WuyiMap.h"
@@ -523,10 +524,25 @@ int main()
         const auto provinceLayout = CheckCompounds(province, strongholds, regionalProfiles);
         std::vector<std::size_t> provincePlots;
         for (const auto& entry : provinceLayout.plots) provincePlots.push_back(entry.first);
-        const auto settlements = GenerateVillages(province.map, 20261116, {}, provincePlots);
+        const auto villageRoad = ShaolinKaifengRoad(province.routes.front(), 64, 64);
+        Require(!villageRoad.empty() && villageRoad.front() == strongholds[2] && villageRoad.back() == strongholds[3],
+            "roadside village corridor joins the Shaolin and Kaifeng map anchors");
+        const auto settlements = GenerateVillages(province.map, 20261116, {}, provincePlots, villageRoad);
         Require(std::none_of(provincePlots.begin(), provincePlots.end(), [&](auto cell) { return settlements.occupiedPlots[cell]; }),
             "villages avoid all compound plots");
-        Require(settlements.villages.size() == 3, "regional routes include generated villages");
+        Require(!settlements.villages.empty() && settlements.villages.size() <= 3, "the corridor supports roadside villages");
+        std::set<std::size_t> roadside(villageRoad.begin(), villageRoad.end());
+        for (int distance = 0; distance < 2; ++distance)
+        {
+            auto nextRoadside = roadside;
+            for (const auto cell : roadside)
+                for (int d = North; d <= West; ++d)
+                    if (province.map.Seam(cell, d) != SeamKind::Closed) nextRoadside.insert(*province.map.Neighbor(cell, d));
+            roadside = std::move(nextRoadside);
+        }
+        for (const auto& village : settlements.villages)
+            Require(roadside.count(village.center) > 0, "every generated village is a short walk from the pilot road");
+        std::cout << "Shaolin-Kaifeng road: " << villageRoad.size() << " tiles, " << settlements.villages.size() << " villages.\n";
         const auto roads = BuildSettlementRoads(province.map, province.routes.front(), settlements);
         std::vector<bool> linked(roads.size());
         std::vector<std::size_t> queue{strongholds.front()};
@@ -546,6 +562,27 @@ int main()
                 }
         for (const auto cell : strongholds) Require(linked[cell], "all fixed factions share the road network");
         for (const auto& village : settlements.villages) Require(linked[village.center], "all villages connect to the road network");
+        const world::WuyiMap kaifengDem("SimpleGame/Assets/FactionTerrain/beggars.bin");
+        const auto kaifengTerrain = GenerateMacroTerrain({}, [&](double wx, double wy)
+        { return kaifengDem.Height(static_cast<float>(wx), static_cast<float>(world::WuyiMap::extent - wy)); });
+        const auto cityPoints = KaifengWaypoints(64, 64);
+        auto cityPreview = GenerateTerrainPreview(kaifengTerrain, 0, 0, wudangSettings, 20261116, cityPoints);
+        const auto cityFactions = KaifengFactions();
+        const auto cityCompounds = CheckCompounds(cityPreview, {cityPoints[3], cityPoints[4]}, CompoundProfiles(cityFactions));
+        const auto city = PlaceKaifeng(cityPreview.map, cityCompounds);
+        Require(city.plots.size() >= 150 && cityCompounds.sites.size() == 2, "Kaifeng has full wards and two faction compounds");
+        Require(city.plots.at(city.gate).use == CityUse::SouthGate && city.plots.at(city.market).use == CityUse::Market
+            && cityPreview.map.Sample(cityPreview.map.Edge(city.gate, South, 5.5)), "gate spawn and market are inside the city");
+        for (const auto& [cell, plot] : city.plots)
+        {
+            Require(!cityCompounds.plots.count(cell), "urban plots do not overwrite faction compounds");
+            for (int d = North; d <= West; ++d)
+                if (plot.streets & Port(d))
+                    Require(cityPreview.map.Seam(cell, d) != SeamKind::Closed &&
+                        (city.plots.at(*cityPreview.map.Neighbor(cell, d)).streets & Port(Opposite(d))),
+                        "city avenues use bidirectional walkable seams");
+        }
+        Require(cityPreview.map.Validate(), "city buildings preserve passable roads, gate and faction connections");
         std::set<std::string_view> factionIds;
         for (const auto& site : factionSites)
         {

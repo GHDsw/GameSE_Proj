@@ -2,6 +2,7 @@
 
 #include "../Scene/Actor.h"
 #include "../DebugPanel.h"
+#include "CityLayout.h"
 #include "CompoundLayout.h"
 #include "MacroTerrain.h"
 #include "PlayerMovement.h"
@@ -53,6 +54,8 @@ private:
     std::size_t DestinationCount() const;
     void MoveToDestination();
     bool OpenFactionRegion(const GeographicSite& site);
+    bool UseCityEntrance();
+    void ReturnToRegion();
     double PlayerHeight() const;
     int PreviewWidth() const;
     int PreviewDepth() const;
@@ -106,6 +109,7 @@ private:
     std::filesystem::path assetDirectory_;
     std::wstring destinationError_;
     CompoundLayout compounds_;
+    CityLayout city_;
     std::vector<unsigned> approach_;
     std::size_t destination_ = 0;
     bool destinationsOpen_ = false;

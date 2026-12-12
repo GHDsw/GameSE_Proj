@@ -264,6 +264,7 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     activeSites_.clear();
     remoteSites_.clear();
     compounds_ = {};
+    city_ = {};
     approach_.clear();
     destination_ = 0;
     destinationsOpen_ = false;
@@ -276,9 +277,18 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
         auto waypoints = std::vector<std::size_t>{};
         if (fullMap_ && localFaction_)
         {
-            activeSites_ = {*localFaction_};
-            waypoints = LocalFactionWaypoints(settings.width, settings.depth);
-            siteCells_ = {waypoints.back()};
+            if (std::string_view(localFaction_->id) == "beggars")
+            {
+                activeSites_ = KaifengFactions();
+                waypoints = KaifengWaypoints(settings.width, settings.depth);
+                siteCells_.assign(waypoints.end() - activeSites_.size(), waypoints.end());
+            }
+            else
+            {
+                activeSites_ = {*localFaction_};
+                waypoints = LocalFactionWaypoints(settings.width, settings.depth);
+                siteCells_ = {waypoints.back()};
+            }
         }
         else if (fullMap_ && world_ == ModuleWorld::Wudang)
         {
@@ -309,9 +319,13 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     {
         compounds_ = PlaceCompounds(map_, routes_.front(), siteCells_, CompoundProfiles(activeSites_));
         for (const auto& entry : compounds_.plots) reservedPlots.push_back(entry.first);
+        if (localFaction_ && std::string_view(localFaction_->id) == "beggars") city_ = PlaceKaifeng(map_, compounds_);
     }
-    villageMap_ = macro_ && fullMap_ && !localFaction_ ? GenerateVillages(map_, seed, {}, reservedPlots) : VillageMap{};
+    const auto villageRoad = world_ == ModuleWorld::Jianghu && fullMap_ && !localFaction_
+        ? ShaolinKaifengRoad(routes_.front(), map_.Settings().width, map_.Settings().depth) : std::vector<std::size_t>{};
+    villageMap_ = macro_ && fullMap_ && !localFaction_ ? GenerateVillages(map_, seed, {}, reservedPlots, villageRoad) : VillageMap{};
     if (!siteCells_.empty()) approach_ = BuildSettlementRoads(map_, routes_.front(), villageMap_);
+    for (const auto& [cell, plot] : city_.plots) approach_[cell] |= plot.streets;
     if (fullMap_ && world_ == ModuleWorld::Jianghu && !assetDirectory_.empty())
         for (const auto& faction : factionSites)
             if (std::none_of(activeSites_.begin(), activeSites_.end(), [&](const auto& active)
@@ -388,9 +402,14 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         if (model.visualStyle) ground = Shade(ground, 0.90f);
         const auto arena = map_.Placed(cell, model.arena);
         const auto plot = compounds_.plots.find(cell);
+        const auto cityPlot = city_.plots.find(cell);
         const bool inCompound = plot != compounds_.plots.end();
+        const bool inCity = cityPlot != city_.plots.end();
         const auto style = inCompound ? activeSites_[plot->second.site].profile.style : CompoundStyle::Wudang;
         const auto& palette = compoundPalettes[static_cast<std::size_t>(style)];
+        constexpr CompoundPalette cityPalette{{0.57f,0.51f,0.42f,1}, {0.65f,0.39f,0.29f,1}, {0.29f,0.28f,0.27f,1}};
+        if (inCity) ground = cityPlot->second.use == CityUse::Market || cityPlot->second.use == CityUse::Street
+            ? cityPalette.stone : Shade(cityPalette.stone, 0.85f);
         const unsigned approach = cell < approach_.size() ? approach_[cell] : 0;
         const unsigned internal = inCompound ? plot->second.links : 0;
         const unsigned roads = approach | internal;
@@ -401,7 +420,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             const Point mid{(rect.left + rect.right) / 2, (rect.bottom + rect.top) / 2};
             const bool inArena = mid.x > arena.left && mid.x < arena.right && mid.y > arena.bottom && mid.y < arena.top;
             const auto color = villagePlot && inArena ? RenderTint{0.54f,0.48f,0.38f,1}
-                : Shade(ground, inArena && !inCompound ? 1.10f : 1.0f);
+                : Shade(ground, inArena && !inCompound && !inCity ? 1.10f : 1.0f);
             Plate(rect, level, color, draw);
         });
         if (roads)
@@ -493,6 +512,27 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             }
             return;
         }
+        if (inCity)
+        {
+            const auto& plan = GetCityPlotPlan(cityPlot->second.use);
+            for (const auto r : plan.paving)
+                Plate({center.x + (std::max)(r.left, -rampStart), center.y + (std::max)(r.bottom, -rampStart),
+                    center.x + (std::min)(r.right, rampStart), center.y + (std::min)(r.top, rampStart)},
+                    level + 0.014, Shade(ground, 1.12f), draw);
+            recordOccluder(groundStart, cell, true);
+            const auto& footprints = *map_.CompoundFootprints(cell);
+            for (std::size_t i = 0; i < footprints.size(); ++i)
+            {
+                const auto objectStart = count();
+                auto colors = cityPalette;
+                if (cityPlot->second.use == CityUse::SouthGate) colors.wall = {0.64f,0.62f,0.53f,1};
+                if (cityPlot->second.use == CityUse::Administration) colors.wall = {0.70f,0.31f,0.22f,1};
+                if (cityPlot->second.use == CityUse::Shops) colors.roof = {0.34f,0.39f,0.32f,1};
+                DrawCompoundBuilding(footprints[i], level, plan.buildings[i], colors, draw);
+                recordOccluder(objectStart, cell, false);
+            }
+            return;
+        }
         recordOccluder(groundStart, cell, true);
         for (const auto obstacle : model.obstacles)
         {
@@ -535,8 +575,9 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         Plate({floor.right - 0.15, floor.bottom, floor.right, floor.top}, level + 0.03, line, draw);
         if (const auto* footprints = map_.CompoundFootprints(cell))
         {
-            const auto& plot = compounds_.plots.at(cell);
-            const auto& plan = GetCompoundPlotPlan(activeSites_[plot.site].profile.style, plot.use);
+            const auto plot = compounds_.plots.find(cell);
+            const auto& plan = plot == compounds_.plots.end() ? GetCityPlotPlan(city_.plots.at(cell).use)
+                : GetCompoundPlotPlan(activeSites_[plot->second.site].profile.style, plot->second.use);
             for (std::size_t i = 0; i < footprints->size(); ++i)
                 Plate((*footprints)[i], level + plan.buildings[i].wallHeight + plan.buildings[i].roofHeight + 0.25,
                     {1, 0.42f, 0.31f, 0.40f}, draw);
@@ -765,17 +806,69 @@ bool ModulePrototype::OpenFactionRegion(const GeographicSite& site)
     localFaction_ = &site;
     atlasMode_ = 0;
     Regenerate(seed_);
-    const auto& gate = compounds_.sites.front();
-    player_ = map_.Edge(gate.gate, gate.entrance, 5.5);
+    if (!city_.plots.empty()) player_ = map_.Edge(city_.gate, South, 5.5);
+    else
+    {
+        const auto& gate = compounds_.sites.front();
+        player_ = map_.Edge(gate.gate, gate.entrance, 5.5);
+    }
     return true;
+}
+
+void ModulePrototype::ReturnToRegion()
+{
+    const bool fromCity = !city_.plots.empty();
+    auto regional = std::move(*regionalState_);
+    regionalState_.reset();
+    localFaction_ = nullptr;
+    macro_ = std::move(regional.terrain);
+    atlasMode_ = 0;
+    Regenerate(regional.seed);
+    villageMap_ = std::move(regional.villages);
+    player_ = regional.player;
+    if (fromCity)
+        for (std::size_t i = 0; i < activeSites_.size(); ++i)
+            if (std::string_view(activeSites_[i].id) == "beggars")
+            {
+                const auto& entry = compounds_.sites[i];
+                player_ = map_.Edge(entry.gate, entry.entrance, 5.5);
+                break;
+            }
+}
+
+bool ModulePrototype::UseCityEntrance()
+{
+    const auto ground = map_.Sample(player_);
+    if (!ground) return false;
+    if (!city_.plots.empty() && ground->module == city_.gate && player_.y < map_.Center(city_.gate).y - 4)
+    {
+        ReturnToRegion();
+        return true;
+    }
+    if (world_ != ModuleWorld::Jianghu || localFaction_ || assetDirectory_.empty()) return false;
+    for (std::size_t i = 0; i < activeSites_.size(); ++i)
+        if (std::string_view(activeSites_[i].id) == "beggars"
+            && (siteCells_[i] == ground->module || compounds_.sites[i].gate == ground->module))
+        {
+            OpenFactionRegion(FindFactionSite("beggars"));
+            return true;
+        }
+    return false;
 }
 
 void ModulePrototype::MoveToDestination()
 {
     if (destination_ < compounds_.sites.size())
     {
-        const auto& site = compounds_.sites[destination_];
-        player_ = map_.Edge(site.gate, site.entrance, 5.5);
+        if (!localFaction_ && !assetDirectory_.empty() && std::string_view(activeSites_[destination_].id) == "beggars")
+        {
+            if (!OpenFactionRegion(FindFactionSite("beggars"))) return;
+        }
+        else
+        {
+            const auto& site = compounds_.sites[destination_];
+            player_ = map_.Edge(site.gate, site.entrance, 5.5);
+        }
     }
     else
     {
@@ -788,17 +881,7 @@ void ModulePrototype::MoveToDestination()
             {
                 if (!OpenFactionRegion(*remoteSites_[remote])) return;
             }
-            else if (regionalState_)
-            {
-                auto regional = std::move(*regionalState_);
-                regionalState_.reset();
-                localFaction_ = nullptr;
-                macro_ = std::move(regional.terrain);
-                atlasMode_ = 0;
-                Regenerate(regional.seed);
-                villageMap_ = std::move(regional.villages);
-                player_ = regional.player;
-            }
+            else if (regionalState_) ReturnToRegion();
         }
     }
     destinationsOpen_ = false;
@@ -901,7 +984,7 @@ void ModulePrototype::Key(unsigned char key)
     case '1': if (!atlasMode_) Attack(Strike::Slash); break;
     case '2': if (!atlasMode_) Attack(Strike::Pierce); break;
     case '3': if (!atlasMode_) Attack(Strike::Hit); break;
-    case 'e': case 'E': if (!atlasMode_) InteractWithResident(false); break;
+    case 'e': case 'E': if (!atlasMode_ && !UseCityEntrance()) InteractWithResident(false); break;
     case 'g': case 'G': if (!atlasMode_) InteractWithResident(true); break;
     case ' ': if (!atlasMode_) player_ = map_.Move(player_, {facing_.x * 3, facing_.y * 3}); break;
     case 'f': case 'F': if (!atlasMode_) player_ = map_.Move(player_, {facing_.x * 6, facing_.y * 6}); break;
@@ -997,8 +1080,9 @@ DebugPanelData ModulePrototype::Diagnostics() const
             else name = L"중원 강호로 돌아가기";
             if (site)
             {
-                name = site->name;
-                if (site->rank)
+                const bool city = std::string_view(site->id) == "beggars" && (!localFaction_ || i >= villageEnd);
+                name = city ? kaifengName : site->name;
+                if (site->rank && !city)
                 {
                     name += L"  ·  ";
                     name += rankNames[static_cast<std::size_t>(*site->rank)];
@@ -1013,7 +1097,8 @@ DebugPanelData ModulePrototype::Diagnostics() const
         panel.controls = L"↑↓ 선택   PageUp/Down 페이지   Enter 이동";
         return panel;
     }
-    panel.heading = localFaction_ ? localFaction_->name : world_ == ModuleWorld::Wudang ? L"무당산  ·  지형 디버그" :
+    panel.heading = !city_.plots.empty() ? kaifengName : localFaction_ ? localFaction_->name :
+        world_ == ModuleWorld::Wudang ? L"무당산  ·  지형 디버그" :
         world_ == ModuleWorld::Jianghu ? L"중원 강호  ·  지형 디버그" : L"강호  ·  지형 디버그";
     const auto add = [&](const auto&... values)
     {
@@ -1078,6 +1163,17 @@ DebugPanelData ModulePrototype::Diagnostics() const
         }
         panel.feedback = villageFeedback_;
         panel.controls = L"F2 패널   F4 지도   F6 마을   F7 이동";
+        if (const auto city = city_.plots.find(ground->module); city != city_.plots.end())
+        {
+            add(GetCityPlotPlan(city->second.use).name);
+            if (ground->module == city_.gate && player_.y < map_.Center(city_.gate).y - 4)
+                panel.controls = L"E 중원으로 나가기   F4 지도   F7 이동";
+        }
+        else if (!localFaction_ && plot != compounds_.plots.end()
+            && std::string_view(activeSites_[plot->second.site].id) == "beggars"
+            && (ground->module == siteCells_[plot->second.site] || ground->module == compounds_.sites[plot->second.site].gate))
+            panel.controls = L"E 개봉 입장   F4 지도   F7 이동";
+        if (!destinationError_.empty()) panel.feedback = {destinationError_};
     }
     return panel;
 }
@@ -1346,6 +1442,13 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
             const auto level = map_.Level(i);
             const auto tint = Shade(TerrainTint(cell.terrain), static_cast<float>(0.78 + 0.5 * level / (level + 6)));
             rectangle(x, y, size, size, tint);
+        }
+        for (const auto& [index, plot] : city_.plots)
+        {
+            const auto& cell = map_.Modules()[index];
+            const RenderTint color = plot.use == CityUse::Market ? RenderTint{0.80f,0.49f,0.26f,1}
+                : plot.use == CityUse::Street ? RenderTint{0.50f,0.45f,0.39f,1} : RenderTint{0.56f,0.36f,0.29f,1};
+            rectangle(x0 + cell.x * size, y0 + cell.y * size, size, size, color);
         }
         for (const auto& [index, plot] : compounds_.plots)
         {

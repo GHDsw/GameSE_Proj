@@ -175,6 +175,7 @@
     <ClInclude Include="World\VillageMap.h" />
     <ClInclude Include="World\MacroTerrain.h" />
     <ClInclude Include="World\WudangSites.h" />
+    <ClInclude Include="World\CityLayout.h" />
     <ClInclude Include="World\TerrainOcclusion.h" />
     <None Include="World\FactionSites.inc" />
     <ClInclude Include="World\CompoundLayout.h" />
@@ -218,6 +219,7 @@
     <ClCompile Include="World\WuyiLandscape.cpp" />
     <ClCompile Include="World\ModuleMap.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\CompoundLayout.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="World\CityLayout.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\Affinity.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillagePopulation.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillageMap.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

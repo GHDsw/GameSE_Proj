@@ -27,6 +27,7 @@ Licensed under the What The Hell License.
 #include "World/TerrainPresentation.h"
 #include <cstring>
 #include <fstream>
+#include <iomanip>
 #include <variant>
 
 namespace
@@ -35,6 +36,11 @@ constexpr int kWindowSize = 800;
 constexpr float kMinimumPixelsPerMeter = 0.0078125f, kMaximumPixelsPerMeter = 16.0f;
 using Clock = std::chrono::steady_clock;
 std::unique_ptr<Renderer> gRenderer;
+std::unique_ptr<DebugPanel> gDebugPanel;
+DebugPanelData gDebugData;
+bool gShowDebugPanel = true, gDebugRefresh = true;
+double gDebugFps = 0;
+Clock::time_point gLastDebugSample;
 SceneGraph gScene;
 Actor* gPlayer = nullptr;
 world::EnvironmentActor* gEnvironment = nullptr;
@@ -582,51 +588,57 @@ void PollInspection()
 
 bool IsHeld(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 
-void UpdateTitle(double fps)
+DebugPanelData CollectDiagnostics()
 {
-    if (gModulePrototype)
+    auto panel = gModulePrototype ? gModulePrototype->Diagnostics() : DebugPanelData{};
+    const auto add = [&](const auto&... values)
     {
-        if (gWindow) SetWindowTextW(gWindow, gModulePrototype->Title(fps).c_str());
-        return;
-    }
-    const auto position = gPlayer->Position();
+        std::wostringstream line;
+        line << std::fixed << std::setprecision(2);
+        (line << ... << values);
+        panel.rows.push_back(line.str());
+    };
     if (gWuyiLandscape)
     {
-        std::wostringstream title;
-        title << L"무이산 · 강호 여정 | " << wuyiObjectives[gWuyiCheckpoint];
-        if (gWuyiLandscape->GroundOccluded(gCamera)) title << L" | 산에 가려짐";
-        title << L" | 고도 " << static_cast<int>(std::lround(gWuyiLandscape->GroundHeight(gCamera))) << L"m";
+        panel.heading = L"무이산  ·  지형 디버그";
+        panel.feedback = {wuyiObjectives[gWuyiCheckpoint]};
+        add(L"고도  ", static_cast<int>(std::lround(gWuyiLandscape->GroundHeight(gCamera))), L" m",
+            gWuyiLandscape->GroundOccluded(gCamera) ? L"  ·  산에 가려짐" : L"");
         if (gWuyiCheckpoint < wuyiCheckpoints.size())
         {
+            const auto position = gPlayer->Position();
             const auto target = wuyiCheckpoints[gWuyiCheckpoint];
             const auto distance = std::hypot(static_cast<double>(target.x - position.x), static_cast<double>(target.z - position.z));
-            if (distance <= 48) title << L" | E 상호작용";
-            else title << L" | " << static_cast<int>(distance) << L"m";
+            if (distance <= 48) panel.feedback.emplace_back(L"E 상호작용");
+            else panel.feedback.push_back(L"목표까지 " + std::to_wstring(static_cast<int>(distance)) + L" m");
         }
-        title << L" | FPS " << static_cast<int>(fps) << L" | draw " << gRenderer->FrameDrawCallCount();
-        if (gWindow) SetWindowTextW(gWindow, title.str().c_str());
-        return;
+        panel.controls = L"F2 패널   E 상호작용";
     }
-    const auto address = world::AddressAt(position);
-    world::EnvironmentSample sample;
-    const bool hasSample = gEnvironment->TrySample(position, sample);
-    constexpr const wchar_t* modes[] = { L"지표", L"고도", L"경사", L"수분", L"재질", L"부지 참고" };
-    std::wostringstream title;
-    title << L"v3 대륙 수계 | " << modes[gEnvironmentMode];
-    if (hasSample) title << L" | 지면 " << sample.height << L"m | 경사 " << sample.slope
-        << L" | 수분 " << sample.moisture << L" | 암반 " << sample.rock;
-    title
-        << (gTerraced ? L" | 단차" : L" | 연속면")
-        << (gEnvironment->PreparationFailed() ? L" | 환경 준비 실패 "
-            : gEnvironment->Preparing() ? L" | 환경 준비 중 " : L" | 준비 ")
-        << gEnvironment->PreparedCells() << L"/" << gEnvironment->RequestedCells()
-        << (gEnvironment->PreparationLimited() ? L" | 근처 원본 셀 표시: 범위 한도" : L"")
-        << ((gInspectionQueued || gInspectionJob.valid()) ? L" | 환경 조사 중" : L"")
-        << L" | 시드 " << gEnvironment->Seed() << L" | 위치 " << position.x << L"," << position.z
-        << L" | 청크 " << address.chunk.x << L"," << address.chunk.z
-        << L" | 배율 " << gCamera.pixelsPerMeter << L" | FPS " << static_cast<int>(fps)
-        << L" | draw " << gRenderer->FrameDrawCallCount();
-    if (gWindow) SetWindowTextW(gWindow, title.str().c_str());
+    else if (!gModulePrototype)
+    {
+        const auto position = gPlayer->Position();
+        const auto address = world::AddressAt(position);
+        constexpr const wchar_t* modes[] = { L"지표", L"고도", L"경사", L"수분", L"재질", L"부지 참고" };
+        panel.heading = L"대륙 수계  ·  환경 디버그";
+        add(modes[gEnvironmentMode], gTerraced ? L"  ·  단차" : L"  ·  연속면", L"  ·  시드 ", gEnvironment->Seed());
+        add(L"위치  ", position.x, L", ", position.z);
+        add(L"청크  ", address.chunk.x, L", ", address.chunk.z);
+        world::EnvironmentSample sample;
+        if (gEnvironment->TrySample(position, sample))
+        {
+            add(L"지면  ", sample.height, L" m  ·  경사 ", sample.slope);
+            add(L"수분  ", sample.moisture, L"  ·  암반 ", sample.rock);
+        }
+        add(gEnvironment->PreparationFailed() ? L"환경 준비 실패  " :
+            gEnvironment->Preparing() ? L"환경 준비 중  " : L"준비  ",
+            gEnvironment->PreparedCells(), L"/", gEnvironment->RequestedCells());
+        if (gEnvironment->PreparationLimited()) panel.feedback.emplace_back(L"표시 범위 한도  ·  근처 원본 셀 표시");
+        if (gInspectionQueued || gInspectionJob.valid()) panel.feedback.emplace_back(L"환경 조사 중");
+        panel.controls = L"F2 패널   F6 환경 조사   F7 부지 조사";
+    }
+    add(L"FPS  ", static_cast<int>(gDebugFps), L"  ·  드로우 콜 ", gRenderer->FrameDrawCallCount(),
+        L"  ·  배율 ", gCamera.pixelsPerMeter);
+    return panel;
 }
 void RenderScene()
 {
@@ -664,10 +676,21 @@ void RenderScene()
                     << " | sample cache " << gEnvironment->SampleCacheHits() << '/' << gEnvironment->SampleCacheMisses()
                     << " | render CPU ms " << std::chrono::duration<double, std::milli>(Clock::now() - renderStarted).count() << '\n';
             }
-            UpdateTitle(fps); gFrames = 0; gLastDiagnostics = now;
+            gDebugFps = fps;
+            gFrames = 0; gLastDiagnostics = now;
         }
         VerifyRenderCacheFrame();
         VerifyTravelFrame();
+        if (gDebugPanel && (gShowDebugPanel || (gModulePrototype && gModulePrototype->EditingSeed())))
+        {
+            if (gDebugRefresh || now - gLastDebugSample >= std::chrono::milliseconds(200))
+            {
+                gDebugData = CollectDiagnostics();
+                gLastDebugSample = now;
+                gDebugRefresh = false;
+            }
+            gDebugPanel->Draw(gDebugData, gCamera.width, gCamera.height);
+        }
     }
     glutSwapBuffers();
 }
@@ -716,6 +739,7 @@ void Update(int)
 }
 void KeyInput(unsigned char key, int, int)
 {
+    gDebugRefresh = true;
     if (gModulePrototype)
     {
         if (key == 27)
@@ -798,6 +822,13 @@ void KeyInput(unsigned char key, int, int)
 }
 void SpecialInput(int key, int, int)
 {
+    gDebugRefresh = true;
+    if (key == GLUT_KEY_F2)
+    {
+        gShowDebugPanel = !gShowDebugPanel;
+        glutPostRedisplay();
+        return;
+    }
     if (gModulePrototype)
     {
         try
@@ -848,6 +879,7 @@ void Resize(int width, int height)
 void Close()
 {
     if (gInspectionCancel) gInspectionCancel->store(true);
+    gDebugPanel.reset();
     gRenderer.reset();
 }
 std::filesystem::path WuyiElevationPath()
@@ -996,12 +1028,17 @@ int main(int argc, char** argv)
         MoveTo(gVerificationStart);
     }
     gLastUpdate = gLastDiagnostics = Clock::now();
-    UpdateTitle(0);
+    if (gWindow) SetWindowTextW(gWindow, wudangDem ? L"무당산 · 무협 프로토타입" : L"무협 프로토타입");
+    if (!gVerifyRenderCache && !gVerifyTravel)
+    {
+        try { gDebugPanel = std::make_unique<DebugPanel>(); }
+        catch (const std::exception& error) { std::cerr << "디버그 패널 초기화 실패 | " << error.what() << '\n'; }
+    }
     glutIgnoreKeyRepeat(1);
     glutDisplayFunc(RenderScene); glutReshapeFunc(Resize); glutKeyboardFunc(KeyInput); glutCloseFunc(Close);
     glutSpecialFunc(SpecialInput);
     glutTimerFunc(16, Update, 0);
     glutMainLoop();
-    gPlayer = nullptr; gRenderer.reset();
+    gPlayer = nullptr; gDebugPanel.reset(); gRenderer.reset();
     return gVerificationFailed ? 1 : 0;
 }

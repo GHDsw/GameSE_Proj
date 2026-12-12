@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Scene/Actor.h"
+#include "../DebugPanel.h"
 #include "MacroTerrain.h"
 #include "PlayerMovement.h"
 #include "VillageMap.h"
@@ -29,7 +30,7 @@ public:
     bool EditingSeed() const { return editingSeed_; }
     void CancelSeedEdit();
     void Follow(world::CameraView& camera) const;
-    std::wstring Title(double fps) const;
+    DebugPanelData Diagnostics() const;
     void Render(Renderer& renderer, const world::FloatingOrigin&, const world::CameraView& camera) const override;
     void RenderFigure(Renderer& renderer, const world::CameraView& camera, bool enemy) const;
 
@@ -66,7 +67,7 @@ private:
     VillageMap villageMap_;
     std::size_t nextVillage_ = 0;
     std::size_t villageVisitLimit_ = 0;
-    std::wstring villageFeedback_;
+    std::vector<std::wstring> villageFeedback_;
     std::optional<MacroTerrain> macro_;
     std::vector<MacroTerrain> expansionTemplates_;
     std::vector<std::vector<std::size_t>> routes_;

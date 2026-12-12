@@ -170,6 +170,7 @@
     <ClInclude Include="World\WuyiLandscape.h" />
     <ClInclude Include="World\ModuleMap.h" />
     <ClInclude Include="World\Affinity.h" />
+    <ClInclude Include="DebugPanel.h" />
     <ClInclude Include="World\VillagePopulation.h" />
     <ClInclude Include="World\VillageMap.h" />
     <ClInclude Include="World\MacroTerrain.h" />
@@ -218,6 +219,7 @@
     <ClCompile Include="World\MacroTerrain.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\ModulePrototype.cpp" />
     <ClCompile Include="Renderer.cpp" />
+    <ClCompile Include="DebugPanel.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="RendererQuad.cpp" />
     <ClCompile Include="SimpleGame.cpp" />
     <ClCompile Include="stdafx.cpp">

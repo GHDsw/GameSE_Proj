@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 
@@ -430,8 +431,8 @@ void ModulePrototype::Attack(Strike kind)
     --hit->health;
     villageMap_.affinity.AdjustPersonal(hit->villager.id, -40);
     if (hit->health == 0) villageMap_.affinity.RecordPlayerKill(hit->villager.id);
-    villageFeedback_ = std::wstring(VillageRoleName(hit->villager.role)) + L" | 체력 "
-        + std::to_wstring(hit->health) + L"/3";
+    villageFeedback_ = {std::wstring(VillageRoleName(hit->villager.role)) + L"  체력 "
+        + std::to_wstring(hit->health) + L"/3"};
 }
 
 void ModulePrototype::VisitNextVillage()
@@ -440,7 +441,7 @@ void ModulePrototype::VisitNextVillage()
     // New villages may be discovered while jumping. Finish this cycle before adding them.
     if (nextVillage_ == 0) villageVisitLimit_ = villageMap_.villages.size();
     player_ = map_.Center(villageMap_.villages[nextVillage_].center);
-    villageFeedback_ = L"마을 " + std::to_wstring(nextVillage_ + 1) + L" | E 대화 · G 도움";
+    villageFeedback_ = {L"마을 " + std::to_wstring(nextVillage_ + 1) + L"  ·  E 대화  ·  G 도움"};
     nextVillage_ = (nextVillage_ + 1) % villageVisitLimit_;
     strikeTimer_ = 0;
     PrepareNearby();
@@ -464,7 +465,7 @@ void ModulePrototype::InteractWithResident(bool help)
     }
     if (!nearby)
     {
-        villageFeedback_ = L"대화할 주민 가까이로 이동하세요.";
+        villageFeedback_ = {L"대화할 주민 가까이로 이동하세요."};
         return;
     }
     if (help && !nearby->helped)
@@ -477,11 +478,11 @@ void ModulePrototype::InteractWithResident(bool help)
     const wchar_t* response = disposition >= 35 ? L"어서 오시오."
         : disposition <= -35 ? L"볼일 없으니 돌아가시오." : L"무슨 일이오?";
     std::wostringstream feedback;
-    feedback << VillageRoleName(nearby->villager.role) << L" #" << nearby->villager.id << L" | " << response
-        << L" | 개인 " << affinity.personal << L" | 인연 " << affinity.surroundings;
+    feedback << L"개인 " << affinity.personal << L"  ·  인연 " << affinity.surroundings;
     if (affinity.faction) feedback << L" | 소속 " << *affinity.faction;
     feedback << L" | 태도 " << disposition;
-    villageFeedback_ = feedback.str();
+    villageFeedback_ = {std::wstring(VillageRoleName(nearby->villager.role)) + L" #"
+        + std::to_wstring(nearby->villager.id) + L"  ·  " + response, feedback.str()};
 }
 
 void ModulePrototype::CancelSeedEdit() { editingSeed_ = false; seedInput_.clear(); }
@@ -608,46 +609,55 @@ void ModulePrototype::Follow(world::CameraView& camera) const
     camera.offset = {static_cast<float>(player_.x - camera.position.x), static_cast<float>(player_.y - camera.position.z)};
 }
 
-std::wstring ModulePrototype::Title(double fps) const
+DebugPanelData ModulePrototype::Diagnostics() const
 {
-    const auto ground = map_.Sample(player_);
-    const auto& module = map_.Modules()[ground->module];
-    std::wostringstream title;
-    title << (world_ == ModuleWorld::Wudang ? L"무당산 " : L"모듈 강호 ")
-        << map_.Settings().width << L'×' << map_.Settings().depth << L" | 시드 " << seed_;
-    if (editingSeed_) title << L" | 시드 입력 " << std::wstring(seedInput_.begin(), seedInput_.end()) << L" (Enter 적용)";
+    DebugPanelData panel;
+    panel.heading = world_ == ModuleWorld::Wudang ? L"무당산  ·  지형 디버그" : L"강호  ·  지형 디버그";
+    const auto add = [&](const auto&... values)
+    {
+        std::wostringstream line;
+        line << std::fixed << std::setprecision(1);
+        (line << ... << values);
+        panel.rows.push_back(line.str());
+    };
+    add(L"월드 ", map_.Settings().width, L'×', map_.Settings().depth, L"  ·  시드 ", seed_);
+    if (editingSeed_)
+    {
+        add(L"시드 입력  ", std::wstring(seedInput_.begin(), seedInput_.end()), L"_");
+        panel.controls = L"Enter 적용   Esc 취소   F2 패널";
+    }
     else if (atlasMode_)
     {
         constexpr const wchar_t* modes[]{L"", L"원본 고도", L"게임 목표 고도", L"계단식 고도", L"지형 유형", L"모듈·경로", L"확장 월드"};
-        title << L" | " << modes[atlasMode_];
-        if (atlasMode_==6)
+        add(L"지도  ", modes[atlasMode_]);
+        if (atlasMode_ == 6)
         {
-            title << L" | 선택 모듈 " << worldFocus_.first << L',' << worldFocus_.second
-                << L" | 한 칸 " << worldStride_*32 << L"m | +/- 지도 배율";
-            if (!worldAtlas_.empty() && worldAtlas_[32*64+32])
-                title << L" | 고도 " << (worldAtlas_[32*64+32]->heightLevel-map_.Settings().baseLevel)*heightStep << L"m";
+            add(L"선택 모듈  ", worldFocus_.first, L", ", worldFocus_.second);
+            add(L"한 칸  ", worldStride_ * moduleSize, L" m   (+/− 배율)");
+            if (!worldAtlas_.empty() && worldAtlas_[32 * 64 + 32])
+                add(L"선택 고도  ", (worldAtlas_[32 * 64 + 32]->heightLevel - map_.Settings().baseLevel) * heightStep, L" m");
         }
-        else title << L" | 선택 영역 " << regionX_ << L',' << regionY_;
-        title
-            << L" | 방향키 영역 이동 · F4 보기 전환 · Enter 입장";
+        else add(L"선택 영역  ", regionX_, L", ", regionY_);
+        panel.controls = L"방향키 이동   Enter 입장   F4 지도   F2 패널";
     }
-    else
+    else if (const auto ground = map_.Sample(player_))
     {
-        if (!villageFeedback_.empty()) title << L" | " << villageFeedback_;
-        else if (!villageMap_.villages.empty()) title << L" | F6 마을";
-        title.precision(1);
-        title << std::fixed << L" | XY " << player_.x << L',' << player_.y << L" | Z " << ground->elevation
-            << L"m | 층 " << module.heightLevel << (ground->ramp >= 0 ? L" | 경사로" : L"");
+        const auto& module = map_.Modules()[ground->module];
+        add(L"위치  ", player_.x, L", ", player_.y, L" m");
+        add(L"고도  ", ground->elevation, L" m  ·  층 ", module.heightLevel, ground->ramp >= 0 ? L"  ·  경사로" : L"");
         if (debug_)
         {
-            title << L" | 출입구 ";
-            for (int d = West; d >= North; --d) title << (map_.Seam(ground->module, d) != SeamKind::Closed ? L'1' : L'0');
-            title << L" | 모듈 " << module.x << L',' << module.y;
-            if (macro_ && !fullMap_) title << L" | 지도 셀 " << module.x + regionX_ << L',' << module.y + regionY_;
+            std::wstring exits;
+            for (int d = West; d >= North; --d)
+                exits += map_.Seam(ground->module, d) != SeamKind::Closed ? L'1' : L'0';
+            add(L"모듈  ", module.x, L", ", module.y, L"  ·  출입구(서남동북) ", exits);
+            if (macro_ && !fullMap_) add(L"지도 셀  ", module.x + regionX_, L", ", module.y + regionY_);
         }
-        title << L" | 적 " << enemyHealth_ << L"/3 | FPS " << static_cast<int>(fps);
+        add(L"훈련 상대 체력  ", enemyHealth_, L"/3  ·  발견한 마을 ", villageMap_.villages.size());
+        panel.feedback = villageFeedback_;
+        panel.controls = L"F2 패널   F3 경계   F4 지도   F6 마을";
     }
-    return title.str();
+    return panel;
 }
 
 void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,

@@ -346,13 +346,12 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
     geometry.surface = std::make_unique<Renderer::RetainedSurface>();
     auto& surface = *geometry.surface;
     const auto count = [&]() { return static_cast<GLsizei>(surface.vertices.size()); };
-    constexpr std::size_t noGround = static_cast<std::size_t>(-1);
-    const auto recordOccluder = [&](GLint first, std::size_t groundCell)
+    const auto recordOccluder = [&](GLint first, std::size_t cell, bool terrain)
     {
         const auto end = count();
         if (first == end) return;
         const auto& point = surface.vertices[first].point;
-        Occluder object{{first, end - first}, groundCell, point.x, point.x, point.y, point.y};
+        Occluder object{{first, end - first}, cell, terrain, point.x, point.x, point.y, point.y};
         for (auto i = first + 1; i < end; ++i)
         {
             const auto p = surface.vertices[i].point;
@@ -484,17 +483,17 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     center.x + (std::min)(r.right, rampStart), center.y + (std::min)(r.top, rampStart)},
                     level + 0.014, palette.stone, draw);
             }
-            recordOccluder(groundStart, cell);
+            recordOccluder(groundStart, cell, true);
             const auto& footprints = *map_.CompoundFootprints(cell);
             for (std::size_t i = 0; i < footprints.size(); ++i)
             {
                 const auto objectStart = count();
                 DrawCompoundBuilding(footprints[i], level, plan.buildings[i], palette, draw);
-                recordOccluder(objectStart, noGround);
+                recordOccluder(objectStart, cell, false);
             }
             return;
         }
-        recordOccluder(groundStart, cell);
+        recordOccluder(groundStart, cell, true);
         for (const auto obstacle : model.obstacles)
         {
             const auto objectStart = count();
@@ -514,13 +513,13 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 draw({{{b,eave+0.25}, {ridgeA,eave+1.3}, {ridgeB,eave+1.3}, {c,eave+0.25}}}, Shade(roof, 1.17f));
                 draw({{{a,eave+0.25}, {b,eave+0.25}, {ridgeA,eave+1.3}, {ridgeA,eave+1.3}}}, {0.44f,0.30f,0.20f,1});
                 draw({{{c,eave+0.25}, {d,eave+0.25}, {ridgeB,eave+1.3}, {ridgeB,eave+1.3}}}, {0.44f,0.30f,0.20f,1});
-                recordOccluder(objectStart, noGround);
+                recordOccluder(objectStart, cell, false);
                 continue;
             }
             const double height = 1.6 + (instance.decorationSeed % 5) * 0.20;
             constexpr RenderTint rock{0.56f, 0.57f, 0.55f, 1}, wood{0.53f, 0.34f, 0.21f, 1};
             Box(shape, level, level + height, model.visualStyle ? wood : rock, draw);
-            recordOccluder(objectStart, noGround);
+            recordOccluder(objectStart, cell, false);
         }
     };
     const auto drawDebug = [&](std::size_t cell)
@@ -1106,15 +1105,14 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
     };
     const auto covers = [&](const Occluder& object)
     {
-        if (object.groundCell == ground.module) return false;
+        if (object.terrain && object.cell == ground.module) return false;
         for (const auto& probe : probes)
         {
             if (!inside(probe, object)) continue;
             for (auto i = object.mesh.first; i < object.mesh.first + object.mesh.count; i += 3)
                 if (TriangleCovers(vertices[i], vertices[i + 1], vertices[i + 2], probe)) return true;
         }
-        constexpr auto noGround = static_cast<std::size_t>(-1);
-        if (object.groundCell == noGround || !footingBounds.Overlaps({object.left, object.right, object.bottom, object.top}))
+        if (!object.terrain || !footingBounds.Overlaps({object.left, object.right, object.bottom, object.top}))
             return false;
         for (auto i = object.mesh.first; i < object.mesh.first + object.mesh.count; i += 3)
         {
@@ -1142,15 +1140,26 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
         auto opaqueStart = block.terrain.first;
         if (footingBounds.Overlaps({block.left, block.right, block.bottom, block.top}) ||
             std::any_of(probes.begin(), probes.end(), [&](const auto& probe) { return inside(probe, block); }))
+        {
+            std::optional<std::size_t> fadedTerrain;
             for (auto i = block.firstOccluder; i < block.endOccluder; ++i)
             {
                 const auto& object = geometry.occluders[i];
-                if (!covers(object)) continue;
+                // Retained geometry records a tile before the fixed objects placed on it.
+                const bool inheritsFade = !object.terrain && fadedTerrain == object.cell;
+                if (!inheritsFade && !covers(object)) continue;
+                if (object.terrain) fadedTerrain = object.cell;
                 opaque(opaqueStart, object.mesh.first - opaqueStart);
-                fadeStarts.push_back(object.mesh.first);
-                fadeCounts.push_back(object.mesh.count);
+                if (!fadeStarts.empty() && fadeStarts.back() + fadeCounts.back() == object.mesh.first)
+                    fadeCounts.back() += object.mesh.count;
+                else
+                {
+                    fadeStarts.push_back(object.mesh.first);
+                    fadeCounts.push_back(object.mesh.count);
+                }
                 opaqueStart = object.mesh.first + object.mesh.count;
             }
+        }
         opaque(opaqueStart, block.terrain.first + block.terrain.count - opaqueStart);
         if (debug_) { debugStarts.push_back(block.debug.first); debugCounts.push_back(block.debug.count); }
     }

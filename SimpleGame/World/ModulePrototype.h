@@ -61,7 +61,8 @@ private:
     struct Occluder
     {
         DrawRange mesh;
-        std::size_t groundCell;
+        std::size_t cell;
+        bool terrain;
         float left, right, bottom, top;
     };
     struct RenderBlock

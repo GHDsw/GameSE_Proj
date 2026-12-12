@@ -902,7 +902,8 @@ std::filesystem::path WuyiElevationPath()
 }
 int main(int argc, char** argv)
 {
-    bool wuyiMap = false, wudangDem = false, jianghuDem = false, moduleOnly = false, syntheticDem = false;
+    bool wuyiMap = false, wudangDem = false, jianghuDem = false, expandedDem = false;
+    bool moduleOnly = false, syntheticDem = false;
     for (int i = 1; i < argc; ++i)
     {
         constexpr const char* imagePrefix = "--verify-render-cache-image=";
@@ -915,13 +916,15 @@ int main(int argc, char** argv)
         const bool wuyi = std::strcmp(argv[i], "--wuyi-world") == 0;
         const bool wudang = std::strcmp(argv[i], "--wudang-dem") == 0;
         const bool jianghu = std::strcmp(argv[i], "--jianghu-dem") == 0;
+        const bool expanded = std::strcmp(argv[i], "--expanded-dem") == 0;
         const bool oldModules = std::strcmp(argv[i], "--module-only") == 0;
         const bool synthetic = std::strcmp(argv[i], "--synthetic-dem") == 0;
-        if (verify || image || travel || travelCapture || procedural || wuyi || wudang || jianghu || oldModules || synthetic)
+        if (verify || image || travel || travelCapture || procedural || wuyi || wudang || jianghu || expanded || oldModules || synthetic)
         {
             wuyiMap |= wuyi;
             wudangDem |= wudang;
             jianghuDem |= jianghu;
+            expandedDem |= expanded;
             moduleOnly |= oldModules;
             syntheticDem |= synthetic;
             gProceduralWorld |= procedural;
@@ -934,8 +937,9 @@ int main(int argc, char** argv)
         }
     }
     argv[argc] = nullptr;
-    if ((wudangDem || jianghuDem) && ((wudangDem && jianghuDem) || wuyiMap || moduleOnly || syntheticDem
-            || gProceduralWorld || gVerifyRenderCache || gVerifyTravel))
+    const int selectedDemModes = static_cast<int>(wudangDem) + static_cast<int>(jianghuDem) + static_cast<int>(expandedDem);
+    const bool otherMode = wuyiMap || moduleOnly || syntheticDem || gProceduralWorld || gVerifyRenderCache || gVerifyTravel;
+    if (selectedDemModes > 1 || (selectedDemModes > 0 && otherMode))
     {
         std::cerr << "Select a single terrain mode.\n";
         return 1;
@@ -945,6 +949,7 @@ int main(int argc, char** argv)
         std::cerr << "Select one terrain verification mode.\n";
         return 1;
     }
+    if (selectedDemModes == 0 && !otherMode) jianghuDem = true;
     SetConsoleOutputCP(CP_UTF8);
     std::cout << std::unitbuf;
     glutInit(&argc, argv);

@@ -752,8 +752,16 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
 {
     const auto view = world::MakeTerrainViewTransform(geometry.anchor, camera, height, depthRange);
     const float zoom = camera.pixelsPerMeter;
-    const Renderer::TerrainFade fade{0.75f, zoom * 1.1f, (std::max)(2.0f, zoom * 1.85f), 0.28f,
-        zoom * 0.95f, zoom, true};
+    Renderer::TerrainFade fade{0.75f, zoom * 1.5f, (std::max)(2.0f, zoom * 3.6f), 0.28f,
+        0, zoom, true};
+    if (const auto ground = map_.Sample(player_); ground && ground->ramp >= 0)
+    {
+        const int direction = ground->ramp;
+        const auto next = *map_.Neighbor(ground->module, direction);
+        const auto rise = static_cast<float>((map_.Level(next) - map_.Level(ground->module)) / (2 * rampDepth));
+        fade.groundSlopeX = rise * directionX[direction];
+        fade.groundSlopeY = rise * directionY[direction];
+    }
     const float radiusX = 2 * fade.outerRadius / camera.width, radiusY = 2 * fade.outerRadius / camera.height;
     const float fadeY = 2 * fade.centerOffsetY / camera.height;
     std::vector<GLint> terrainStarts, fadeStarts, debugStarts;
@@ -831,11 +839,6 @@ void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& 
     const RenderTint color = enemy ? RenderTint{0.89f, 0.33f, 0.24f, 1} : RenderTint{0.38f, 0.89f, 0.93f, 1};
     Box({p.x - 0.42, p.y - 0.42, p.x + 0.42, p.y + 0.42}, h, h + 1.4, color, draw);
     Box({p.x - 0.26, p.y - 0.26, p.x + 0.26, p.y + 0.26}, h + 1.4, h + 1.9, Shade(color, 0.80f), draw);
-    if (!enemy)
-    {
-        const world::ScreenPoint marker[]{{-3, 21}, {3, 21}, {3, 25}, {-3, 25}};
-        renderer.DrawSolidQuad(marker, color.red, color.green, color.blue, 1);
-    }
 }
 
 void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraView& camera) const

@@ -7,6 +7,7 @@ uniform vec2 u_FadeCenter;
 uniform vec4 u_Fade;
 uniform vec2 u_Depth;
 uniform float u_FadePlayerScale;
+uniform vec2 u_FadeGroundSlope;
 
 // Invert the quarter-view projection for the player's two upright boxes.
 // The minimum valid x+z on the ray gives the front surface at this pixel.
@@ -27,18 +28,33 @@ void main()
 
     float radius = distance(gl_FragCoord.xy, u_FadeCenter);
     float frontDepth = u_Fade.x;
+    float fadeWeight = smoothstep(u_Fade.y, u_Fade.z, radius);
     if (u_FadePlayerScale > 0.0 && radius < u_Fade.z)
     {
-        vec2 projected = (gl_FragCoord.xy - u_FadeCenter) / u_FadePlayerScale + vec2(0.0, 0.95);
+        // This mode is centred on the player's feet. Reveal a patch of the
+        // supporting ground as well as the body, using the local ramp plane.
+        vec2 projected = (gl_FragCoord.xy - u_FadeCenter) / u_FadePlayerScale;
         float body = playerFrontDepth(projected, 0.50, 0.05, 1.46);
         float head = playerFrontDepth(projected, 0.34, 1.34, 1.98);
-        frontDepth = body > 0.0 && head > 0.0 ? min(body, head) : max(body, head);
+        float bodyDepth = body > 0.0 && head > 0.0 ? min(body, head) : max(body, head);
+        float footprint = length((projected - vec2(0.0, -0.15)) / vec2(3.4, 2.3));
+        float groundDepth = 0.0;
+        if (footprint < 1.0)
+        {
+            float difference = projected.x / 0.8660254;
+            float sum = (2.0 * projected.y - (u_FadeGroundSlope.x - u_FadeGroundSlope.y) * difference)
+                / (1.0 + u_FadeGroundSlope.x + u_FadeGroundSlope.y);
+            // Keep the support plane and coplanar decorations such as road tiles opaque.
+            groundDepth = u_Fade.x + (1.5 * sum - projected.y - 0.22) * u_Depth.x * 0.5;
+        }
+        frontDepth = max(bodyDepth, groundDepth);
+        fadeWeight = gl_FragCoord.z < bodyDepth ? 0.0 : smoothstep(0.55, 1.0, footprint);
     }
     bool foreground = gl_FragCoord.z < frontDepth && radius < u_Fade.z;
     if (u_FadePass == 1) {
         if (foreground) discard;
     } else {
         if (!foreground) discard;
-        FragColor.a *= mix(u_Fade.w, 1.0, smoothstep(u_Fade.y, u_Fade.z, radius));
+        FragColor.a *= mix(u_Fade.w, 1.0, fadeWeight);
     }
 }

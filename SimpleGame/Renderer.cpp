@@ -90,6 +90,7 @@ Renderer::Renderer(int width, int height)
     fadeLocation_ = glGetUniformLocation(program_, "u_Fade");
     fadeCenterLocation_ = glGetUniformLocation(program_, "u_FadeCenter");
     fadePlayerScaleLocation_ = glGetUniformLocation(program_, "u_FadePlayerScale");
+    fadeGroundSlopeLocation_ = glGetUniformLocation(program_, "u_FadeGroundSlope");
     glGenBuffers(1, &buffer_);
     glGenVertexArrays(1, &vertexArray_);
     vertices_.reserve(24000);
@@ -158,6 +159,7 @@ void Renderer::SetTerrainFade(const TerrainFade& fade)
     glUniform2f(fadeCenterLocation_, width_ * 0.5f, height_ * 0.5f + fade.centerOffsetY);
     glUniform4f(fadeLocation_, fade.depth, fade.innerRadius, fade.outerRadius, fade.opacity);
     glUniform1f(fadePlayerScaleLocation_, fade.playerPixelsPerMeter);
+    glUniform2f(fadeGroundSlopeLocation_, fade.groundSlopeX, fade.groundSlopeY);
 }
 
 void Renderer::DrawRanges(const std::vector<GLint>& starts, const std::vector<GLsizei>& counts)

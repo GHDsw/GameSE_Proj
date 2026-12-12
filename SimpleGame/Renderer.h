@@ -28,6 +28,7 @@ public:
         float centerOffsetY = 12;
         float playerPixelsPerMeter = 0; // Positive for the module player's projected body.
         bool afterActors = false;
+        float groundSlopeX = 0, groundSlopeY = 0;
     };
     Renderer(int width, int height);
     ~Renderer();
@@ -71,6 +72,6 @@ private:
     std::size_t quadCount_ = 0, terrainUploadBytes_ = 0;
     GLint retainedLocation_ = -1, viewLocation_ = -1, depthLocation_ = -1;
     GLint fadePassLocation_ = -1, fadeLocation_ = -1, fadeCenterLocation_ = -1;
-    GLint fadePlayerScaleLocation_ = -1;
+    GLint fadePlayerScaleLocation_ = -1, fadeGroundSlopeLocation_ = -1;
     bool initialized_ = false;
 };

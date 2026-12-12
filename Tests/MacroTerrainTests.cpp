@@ -525,13 +525,14 @@ int main()
         const auto provinceLayout = CheckCompounds(province, strongholds, regionalProfiles);
         std::vector<std::size_t> provincePlots;
         for (const auto& entry : provinceLayout.plots) provincePlots.push_back(entry.first);
-        const auto villageRoad = ShaolinKaifengRoad(province.routes.front(), 64, 64);
-        Require(!villageRoad.empty() && villageRoad.front() == strongholds[2] && villageRoad.back() == strongholds[3],
-            "roadside village corridor joins the Shaolin and Kaifeng map anchors");
-        const auto settlements = GenerateVillages(province.map, 20261116, {}, provincePlots, villageRoad);
+        for (const auto& site : citySites) provincePlots.push_back(JianghuCityCell(site, 64, 64));
+        const auto& villageRoad = province.routes.front();
+        const auto settlements = GenerateVillages(province.map, 20261116, {}, provincePlots, villageRoad, regionalWaypoints);
+        const auto repeat = GenerateVillages(province.map, 20261116, {}, provincePlots, villageRoad, regionalWaypoints);
         Require(std::none_of(provincePlots.begin(), provincePlots.end(), [&](auto cell) { return settlements.occupiedPlots[cell]; }),
             "villages avoid all compound plots");
-        Require(!settlements.villages.empty() && settlements.villages.size() <= 3, "the corridor supports roadside villages");
+        Require(settlements.villages.size() >= 4 && settlements.villages.size() == repeat.villages.size(),
+            "the regional corridor supports deterministic villages beyond the pilot leg");
         std::set<std::size_t> roadside(villageRoad.begin(), villageRoad.end());
         for (int distance = 0; distance < 2; ++distance)
         {
@@ -541,9 +542,14 @@ int main()
                     if (province.map.Seam(cell, d) != SeamKind::Closed) nextRoadside.insert(*province.map.Neighbor(cell, d));
             roadside = std::move(nextRoadside);
         }
-        for (const auto& village : settlements.villages)
-            Require(roadside.count(village.center) > 0, "every generated village is a short walk from the pilot road");
-        std::cout << "Shaolin-Kaifeng road: " << villageRoad.size() << " tiles, " << settlements.villages.size() << " villages.\n";
+        for (std::size_t i = 0; i < settlements.villages.size(); ++i)
+        {
+            const auto& village = settlements.villages[i];
+            Require(roadside.count(village.center) && village.center == repeat.villages[i].center &&
+                village.kind == repeat.villages[i].kind && village.kind != VillageKind::Unspecified,
+                "every village has a reproducible location and terrain role within a short walk of the road");
+        }
+        std::cout << "Regional road: " << villageRoad.size() << " tiles, " << settlements.villages.size() << " villages.\n";
         const auto roads = BuildSettlementRoads(province.map, province.routes.front(), settlements);
         std::vector<bool> linked(roads.size());
         std::vector<std::size_t> queue{strongholds.front()};

@@ -322,9 +322,16 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
         for (const auto& entry : compounds_.plots) reservedPlots.push_back(entry.first);
         if (localCity_) city_ = PlaceCity(*localCity_, map_, compounds_);
     }
-    const auto villageRoad = world_ == ModuleWorld::Jianghu && fullMap_ && !InLocalRegion()
-        ? ShaolinKaifengRoad(routes_.front(), map_.Settings().width, map_.Settings().depth) : std::vector<std::size_t>{};
-    villageMap_ = macro_ && fullMap_ && !InLocalRegion() ? GenerateVillages(map_, seed, {}, reservedPlots, villageRoad) : VillageMap{};
+    const bool regionalRoad = macro_ && world_ == ModuleWorld::Jianghu && fullMap_ && !InLocalRegion();
+    if (regionalRoad)
+    {
+        const auto& settings = map_.Settings();
+        for (const auto& site : citySites) reservedPlots.push_back(JianghuCityCell(site, settings.width, settings.depth));
+        villageMap_ = GenerateVillages(map_, seed, {}, reservedPlots, routes_.front(),
+            JianghuRoadWaypoints(settings.width, settings.depth));
+    }
+    else
+        villageMap_ = macro_ && fullMap_ && !InLocalRegion() ? GenerateVillages(map_, seed, {}, reservedPlots) : VillageMap{};
     if (!siteCells_.empty()) approach_ = BuildSettlementRoads(map_, routes_.front(), villageMap_);
     for (const auto& [cell, plot] : city_.plots) approach_[cell] |= plot.streets;
     if (fullMap_ && world_ == ModuleWorld::Jianghu && !assetDirectory_.empty())
@@ -1099,7 +1106,12 @@ DebugPanelData ModulePrototype::Diagnostics() const
             std::wstring name;
             if (i < siteCells_.size()) site = &activeSites_[i];
             else if (i < cityEnd) name = availableCities_[i - siteCells_.size()]->name;
-            else if (i < villageEnd) name = L"마을 " + std::to_wstring(i - cityEnd + 1);
+            else if (i < villageEnd)
+            {
+                const auto index = i - cityEnd;
+                name = VillageKindName(villageMap_.villages[index].kind);
+                name += L" " + std::to_wstring(index + 1);
+            }
             else if (i - villageEnd < remoteSites_.size()) site = remoteSites_[i - villageEnd];
             else name = L"중원 강호로 돌아가기";
             if (site)
@@ -1170,6 +1182,13 @@ DebugPanelData ModulePrototype::Diagnostics() const
             if (macro_ && !fullMap_) add(L"지도 셀  ", module.x + regionX_, L", ", module.y + regionY_);
         }
         add(L"훈련 상대 체력  ", enemyHealth_, L"/3  ·  발견한 마을 ", villageMap_.villages.size());
+        if (ground->module < villageMap_.occupiedPlots.size() && villageMap_.occupiedPlots[ground->module])
+            for (const auto& village : villageMap_.villages)
+                if (std::find(village.plots.begin(), village.plots.end(), ground->module) != village.plots.end())
+                {
+                    add(L"마을  ", VillageKindName(village.kind));
+                    break;
+                }
         const auto plot = compounds_.plots.find(ground->module);
         if (plot != compounds_.plots.end())
         {

@@ -139,13 +139,4 @@ CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout&
     return city;
 }
 
-std::vector<std::size_t> ShaolinKaifengRoad(const std::vector<std::size_t>& mainRoute, int width, int depth)
-{
-    const auto anchors = SiteCells({FindFactionSite("shaolin"), FindFactionSite("beggars")},
-        width, depth, 110.5, 118.5, 29.25, 35.25);
-    const auto from = std::find(mainRoute.begin(), mainRoute.end(), anchors.front());
-    const auto to = std::find(from, mainRoute.end(), anchors.back());
-    if (to == mainRoute.end()) return {};
-    return {from, to + 1};
-}
 }

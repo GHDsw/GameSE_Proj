@@ -6,6 +6,8 @@
 
 namespace wuxia
 {
+enum class VillageKind { Unspecified, Farming, RoadMarket, PassStop };
+const wchar_t* VillageKindName(VillageKind kind);
 struct VillageResident
 {
     Villager villager;
@@ -19,6 +21,7 @@ struct Village
     std::size_t center;
     std::vector<std::size_t> plots;
     std::array<VillageResident, villagePopulation> residents;
+    VillageKind kind = VillageKind::Unspecified;
 };
 struct VillageMap
 {
@@ -34,7 +37,7 @@ void PrepareExpandedVillage(VillageMap& villages, ModuleMap& map, std::uint64_t 
     std::int64_t regionX, std::int64_t regionY);
 VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed,
     const std::vector<std::size_t>& fixedSites = {}, const std::vector<std::size_t>& reservedPlots = {},
-    const std::vector<std::size_t>& settlementRoad = {});
+    const std::vector<std::size_t>& settlementRoad = {}, const std::vector<std::size_t>& roadStops = {});
 std::vector<unsigned> BuildSettlementRoads(const ModuleMap& map,
     const std::vector<std::size_t>& mainRoute, const VillageMap& villages);
 }

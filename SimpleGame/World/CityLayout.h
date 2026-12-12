@@ -40,5 +40,4 @@ std::size_t JianghuCityCell(const CitySite& city, int width, int depth);
 std::vector<std::size_t> JianghuRoadWaypoints(int width, int depth);
 const CompoundPlotPlan& GetCityPlotPlan(CityUse use);
 CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout& compounds);
-std::vector<std::size_t> ShaolinKaifengRoad(const std::vector<std::size_t>& mainRoute, int width, int depth);
 }

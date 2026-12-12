@@ -1,6 +1,7 @@
 #include "VillageMap.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 #include <tuple>
@@ -12,6 +13,8 @@ namespace
 constexpr int unreachable = (std::numeric_limits<int>::max)();
 constexpr int tradeDistance = 32;
 constexpr std::size_t villageTarget = 3;
+constexpr int roadVillageInterval = 56, roadStopClearance = 14, maxRoadDetour = 2;
+constexpr std::size_t maxRoadVillages = 12;
 using Cell = std::pair<std::int64_t, std::int64_t>;
 
 Cell Adjacent(Cell cell, int direction)
@@ -134,38 +137,52 @@ std::vector<std::size_t> FlatPlots(const ModuleMap& map, std::size_t center, con
 }
 }
 
+const wchar_t* VillageKindName(VillageKind kind)
+{
+    constexpr const wchar_t* names[]{L"마을", L"평야 농촌", L"길목 장터", L"고갯길 마을"};
+    return names[static_cast<std::size_t>(kind)];
+}
+
 VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed, const std::vector<std::size_t>& fixedSites,
-    const std::vector<std::size_t>& reservedPlots, const std::vector<std::size_t>& settlementRoad)
+    const std::vector<std::size_t>& reservedPlots, const std::vector<std::size_t>& settlementRoad,
+    const std::vector<std::size_t>& roadStops)
 {
     VillageMap result;
     result.occupiedPlots.resize(map.InitialCount());
     for (const auto plot : reservedPlots) result.occupiedPlots.at(plot) = true;
     const auto fromStart = WalkDistances(map, settlementRoad.empty() ? map.Start() : settlementRoad.front());
     std::vector<int> roadDistance(map.InitialCount(), unreachable);
-    std::vector<int> roadProgress(map.InitialCount(), 0);
+    std::vector<std::size_t> roadIndex(map.InitialCount(), 0);
+    std::vector<int> travelCost(settlementRoad.size());
+    std::vector<int> stopCost;
     std::vector<std::size_t> roadside = settlementRoad;
     for (std::size_t i = 0; i < settlementRoad.size(); ++i)
     {
-        roadDistance.at(settlementRoad[i]) = 0;
-        roadProgress[settlementRoad[i]] = static_cast<int>(i);
+        const auto cell = settlementRoad[i];
+        roadDistance.at(cell) = 0;
+        roadIndex[cell] = i;
+        if (i > 0)
+            travelCost[i] = travelCost[i - 1] + (map.Level(cell) == map.Level(settlementRoad[i - 1]) ? 4 : 6);
+        if (i == 0 || i + 1 == settlementRoad.size() || std::find(roadStops.begin(), roadStops.end(), cell) != roadStops.end())
+            stopCost.push_back(travelCost[i]);
     }
     for (std::size_t i = 0; i < roadside.size(); ++i)
     {
         const auto cell = roadside[i];
-        if (roadDistance[cell] == 2) continue;
+        if (roadDistance[cell] == maxRoadDetour) continue;
         for (int d = North; d <= West; ++d)
         {
             const auto next = map.Neighbor(cell, d);
             if (!next || *next >= roadDistance.size() || roadDistance[*next] != unreachable ||
                 map.Seam(cell, d) == SeamKind::Closed) continue;
             roadDistance[*next] = roadDistance[cell] + 1;
-            roadProgress[*next] = roadProgress[cell];
+            roadIndex[*next] = roadIndex[cell];
             roadside.push_back(*next);
         }
     }
     std::vector<VillageRoster> rosters;
     std::vector<std::vector<int>> routes;
-    const auto addVillage = [&](std::size_t center, std::vector<std::size_t> plots)
+    const auto addVillage = [&](std::size_t center, std::vector<std::size_t> plots, VillageKind kind)
     {
         const auto index = result.villages.size();
         const auto roster = PopulateVillage(result.affinity, index + 1, index * villagePopulation + 1, seed + index);
@@ -175,6 +192,7 @@ VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed, const std:
                 ConnectVillageMerchants(result.affinity, rosters[i], roster);
 
         auto village = PlaceResidents(map, center, std::move(plots), roster);
+        village.kind = kind;
         for (const auto plot : village.plots) result.occupiedPlots[plot] = true;
         rosters.push_back(roster);
         routes.push_back(distance);
@@ -187,36 +205,52 @@ VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed, const std:
             throw std::invalid_argument("fixed village site is outside reachable terrain");
         auto plots = FlatPlots(map, site, result.occupiedPlots);
         if (plots.size() < 2) throw std::invalid_argument("fixed village site needs two connected flat plots");
-        addVillage(site, std::move(plots));
+        addVillage(site, std::move(plots), VillageKind::Unspecified);
     }
 
-    while (result.villages.size() < villageTarget)
+    const bool onCorridor = !settlementRoad.empty();
+    const int totalTravel = onCorridor ? travelCost.back() : 0;
+    const auto targetCount = onCorridor
+        ? std::clamp(static_cast<std::size_t>(totalTravel / roadVillageInterval), std::size_t{1}, maxRoadVillages)
+        : villageTarget;
+    while (result.villages.size() < targetCount)
     {
         std::optional<std::size_t> best;
         std::tuple<int, std::size_t, std::uint64_t> bestRank{};
-        const auto roadLength = static_cast<int>(settlementRoad.size());
-        const int targetDistance = settlementRoad.empty() ? 5 + static_cast<int>(result.villages.size()) * 7
-            : static_cast<int>((result.villages.size() + 1) * roadLength / (villageTarget + 1));
+        const int targetDistance = onCorridor
+            ? static_cast<int>((result.villages.size() + 1) * totalTravel / (targetCount + 1))
+            : 5 + static_cast<int>(result.villages.size()) * 7;
         for (std::size_t site = 0; site < fromStart.size(); ++site)
         {
             if (fromStart[site] < 2 || fromStart[site] == unreachable) continue;
-            if (roadLength && (roadDistance[site] > 2 || roadProgress[site] < 3 || roadProgress[site] >= roadLength - 3))
-                continue;
+            if (onCorridor && roadDistance[site] > maxRoadDetour) continue;
+            const int progress = onCorridor ? travelCost[roadIndex[site]] : fromStart[site];
+            if (onCorridor && std::any_of(stopCost.begin(), stopCost.end(),
+                [&](int stop) { return std::abs(progress - stop) < roadStopClearance; })) continue;
             if (std::any_of(routes.begin(), routes.end(), [&](const auto& distance) { return distance[site] < 7; }))
                 continue;
             const auto plots = FlatPlots(map, site, result.occupiedPlots);
             if (plots.size() < 2) continue;
             const auto terrain = map.Modules()[site].terrain;
             const int penalty = terrain == TerrainKind::Cliff || terrain == TerrainKind::Gorge ? 10 : 0;
-            if (roadLength && penalty) continue;
-            const int progress = roadLength ? roadProgress[site] : fromStart[site];
+            if (onCorridor && penalty) continue;
             const auto rank = std::make_tuple(std::abs(progress - targetDistance) + penalty
-                + (roadLength ? (roadDistance[site] == 0 ? 3 : roadDistance[site] - 1) : 0),
+                + (onCorridor ? (roadDistance[site] == 0 ? 3 : roadDistance[site] - 1) : 0),
                 5 - plots.size(), (site ^ seed) * 0x9e3779b97f4a7c15ULL);
             if (!best || rank < bestRank) { best = site; bestRank = rank; }
         }
         if (!best) break;
-        addVillage(*best, FlatPlots(map, *best, result.occupiedPlots));
+        auto kind = VillageKind::Unspecified;
+        if (onCorridor)
+        {
+            const auto index = roadIndex[*best];
+            const auto first = index > 2 ? index - 2 : 0;
+            const auto last = (std::min)(index + 2, settlementRoad.size() - 1);
+            const bool nearbyRamp = travelCost[last] - travelCost[first] > static_cast<int>(4 * (last - first));
+            kind = nearbyRamp ? VillageKind::PassStop : map.Modules()[*best].terrain == TerrainKind::Plain
+                ? VillageKind::Farming : VillageKind::RoadMarket;
+        }
+        addVillage(*best, FlatPlots(map, *best, result.occupiedPlots), kind);
     }
     for (const auto plot : reservedPlots) result.occupiedPlots[plot] = false;
     return result;

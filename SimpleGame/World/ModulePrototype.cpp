@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "ModulePrototype.h"
 #include "TerrainPresentation.h"
+#include "WudangSites.h"
 
 #include <algorithm>
 #include <charconv>
@@ -88,14 +89,31 @@ ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain>
 
 void ModulePrototype::Regenerate(std::uint64_t seed)
 {
+    siteCells_.clear();
+    approach_.clear();
+    nextSite_ = 0;
     if (macro_)
     {
         MapSettings settings;
         settings.width = fullMap_ ? macro_->settings.width : PreviewWidth();
         settings.depth = fullMap_ ? macro_->settings.depth : PreviewDepth();
-        auto preview = GenerateTerrainPreview(*macro_, fullMap_ ? 0 : regionX_, fullMap_ ? 0 : regionY_, settings, seed);
+        if (fullMap_ && world_ == ModuleWorld::Wudang) siteCells_ = WudangSiteCells(settings.width, settings.depth);
+        auto preview = GenerateTerrainPreview(*macro_, fullMap_ ? 0 : regionX_, fullMap_ ? 0 : regionY_, settings, seed, siteCells_);
         map_ = std::move(preview.map);
         routes_ = std::move(preview.routes);
+        if (!siteCells_.empty())
+        {
+            approach_.resize(map_.InitialCount());
+            const auto& path = routes_.front();
+            for (std::size_t i = 1; i < path.size(); ++i)
+                for (int d = North; d <= West; ++d)
+                    if (map_.Neighbor(path[i - 1], d) == path[i])
+                    {
+                        approach_[path[i - 1]] |= Port(d);
+                        approach_[path[i]] |= Port(Opposite(d));
+                        break;
+                    }
+        }
     }
     else map_ = ModuleMap::Generate({}, seed);
     if (macro_ && fullMap_ && world_ == ModuleWorld::Expanded)
@@ -105,7 +123,7 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
         else map_.EnableExpansion(seed, MakeDemExpansionSource(expansionTemplates_,seed), DemExpansionBlend(expansionTemplates_));
     }
     seed_ = seed;
-    villageMap_ = macro_ && fullMap_ ? GenerateVillages(map_, seed) : VillageMap{};
+    villageMap_ = macro_ && fullMap_ ? GenerateVillages(map_, seed, {}, siteCells_) : VillageMap{};
     nextVillage_ = 0;
     villageVisitLimit_ = 0;
     villageFeedback_.clear();
@@ -164,6 +182,10 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         constexpr double rampStart = moduleSize * 0.5 - rampDepth;
         constexpr std::array cuts{-16.0, -rampStart, -portalHalfWidth, portalHalfWidth, rampStart, 16.0};
         const auto arena = map_.Placed(cell, model.arena);
+        const auto site = std::find(siteCells_.begin(), siteCells_.end(), cell);
+        const auto siteNumber = static_cast<std::size_t>(site - siteCells_.begin());
+        const unsigned approach = cell < approach_.size() ? approach_[cell] : 0;
+        constexpr RenderTint trail{0.74f, 0.65f, 0.48f, 1};
         for (std::size_t x = 1; x < cuts.size(); ++x)
             for (std::size_t y = 1; y < cuts.size(); ++y)
             {
@@ -189,6 +211,13 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         constexpr RenderTint border{0.47f, 0.43f, 0.33f, 1}, rampColor{0.72f, 0.65f, 0.46f, 1};
         for (int d = 0; d < 4; ++d)
         {
+            if (approach & Port(d))
+            {
+                const auto end = map_.Edge(cell, d, map_.Seam(cell, d) == SeamKind::Ramp ? rampDepth : 0);
+                const double x = std::abs(directionY[d]) * 1.45, y = std::abs(directionX[d]) * 1.45;
+                Plate({(std::min)(center.x, end.x) - x, (std::min)(center.y, end.y) - y,
+                    (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.02, trail, draw);
+            }
             const auto barrier = [&](double left, double right)
             {
                 const auto a = portalPoint(cell, d, 0, left), b = portalPoint(cell, d, 0, right);
@@ -230,21 +259,29 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     Shade(rampColor, 0.76f));
             }
         }
+        if (site != siteCells_.end())
+            Plate({center.x - 6.0, center.y - 6.0, center.x + 6.0, center.y + 6.0},
+                level + 0.035, {0.62f,0.58f,0.52f,1}, draw);
         for (const auto obstacle : model.obstacles)
         {
             const auto shape = map_.Placed(cell, obstacle);
-            if (villagePlot)
+            if (villagePlot || site != siteCells_.end())
             {
                 // The existing collision footprint also bounds the building.
-                const double eave = level + 3;
-                Box(shape, level, eave, {0.63f, 0.45f, 0.29f, 1}, draw);
-                Box(shape, eave, eave + 0.25, {0.22f, 0.26f, 0.28f, 1}, draw);
+                const bool landmark = site != siteCells_.end();
+                const double eave = level + (landmark ? 4.5 + siteNumber * 0.5 : 3.0);
+                const RenderTint wall = landmark ? RenderTint{0.66f,0.27f,0.19f,1} : RenderTint{0.63f,0.45f,0.29f,1};
+                constexpr std::array<RenderTint, 3> roofs{{{0.22f,0.30f,0.33f,1},
+                    {0.23f,0.42f,0.36f,1}, {0.72f,0.48f,0.20f,1}}};
+                const auto roof = landmark ? roofs[siteNumber] : RenderTint{0.28f,0.33f,0.34f,1};
+                Box(shape, level, eave, wall, draw);
+                Box(shape, eave, eave + 0.25, Shade(roof, 0.8f), draw);
                 const double mx = (shape.left + shape.right) * 0.5;
                 const Point a{shape.left, shape.bottom}, b{shape.right, shape.bottom};
                 const Point c{shape.right, shape.top}, d{shape.left, shape.top};
                 const Point ridgeA{mx, shape.bottom}, ridgeB{mx, shape.top};
-                draw({{{a,eave+0.25}, {d,eave+0.25}, {ridgeB,eave+1.3}, {ridgeA,eave+1.3}}}, {0.28f,0.33f,0.34f,1});
-                draw({{{b,eave+0.25}, {ridgeA,eave+1.3}, {ridgeB,eave+1.3}, {c,eave+0.25}}}, {0.36f,0.40f,0.40f,1});
+                draw({{{a,eave+0.25}, {d,eave+0.25}, {ridgeB,eave+1.3}, {ridgeA,eave+1.3}}}, roof);
+                draw({{{b,eave+0.25}, {ridgeA,eave+1.3}, {ridgeB,eave+1.3}, {c,eave+0.25}}}, Shade(roof, 1.17f));
                 draw({{{a,eave+0.25}, {b,eave+0.25}, {ridgeA,eave+1.3}, {ridgeA,eave+1.3}}}, {0.44f,0.30f,0.20f,1});
                 draw({{{c,eave+0.25}, {d,eave+0.25}, {ridgeB,eave+1.3}, {ridgeB,eave+1.3}}}, {0.44f,0.30f,0.20f,1});
                 continue;
@@ -447,6 +484,15 @@ void ModulePrototype::VisitNextVillage()
     PrepareNearby();
 }
 
+void ModulePrototype::VisitNextWudangSite()
+{
+    if (atlasMode_ || editingSeed_ || siteCells_.empty()) return;
+    player_ = map_.Center(siteCells_[nextSite_]);
+    nextSite_ = (nextSite_ + 1) % siteCells_.size();
+    strikeTimer_ = 0;
+    villageFeedback_.clear();
+}
+
 void ModulePrototype::InteractWithResident(bool help)
 {
     const auto playerGround = map_.Sample(player_);
@@ -637,7 +683,12 @@ DebugPanelData ModulePrototype::Diagnostics() const
             if (!worldAtlas_.empty() && worldAtlas_[32 * 64 + 32])
                 add(L"선택 고도  ", (worldAtlas_[32 * 64 + 32]->heightLevel - map_.Settings().baseLevel) * heightStep, L" m");
         }
-        else add(L"선택 영역  ", regionX_, L", ", regionY_);
+        else
+        {
+            add(L"선택 영역  ", regionX_, L", ", regionY_);
+            if (!siteCells_.empty() && atlasMode_ == 5)
+                panel.feedback = {L"금빛 산길  현악문 → 자소궁 → 태화궁"};
+        }
         panel.controls = L"방향키 이동   Enter 입장   F4 지도   F2 패널";
     }
     else if (const auto ground = map_.Sample(player_))
@@ -654,8 +705,11 @@ DebugPanelData ModulePrototype::Diagnostics() const
             if (macro_ && !fullMap_) add(L"지도 셀  ", module.x + regionX_, L", ", module.y + regionY_);
         }
         add(L"훈련 상대 체력  ", enemyHealth_, L"/3  ·  발견한 마을 ", villageMap_.villages.size());
+        const auto site = std::find(siteCells_.begin(), siteCells_.end(), ground->module);
+        if (site != siteCells_.end()) add(L"거점  ", wudangSites[site - siteCells_.begin()].name);
         panel.feedback = villageFeedback_;
-        panel.controls = L"F2 패널   F3 경계   F4 지도   F6 마을";
+        panel.controls = siteCells_.empty() ? L"F2 패널   F3 경계   F4 지도   F6 마을"
+            : L"F2 패널   F4 지도   F6 마을   F7 거점";
     }
     return panel;
 }
@@ -875,13 +929,28 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
                 else rectangle(x + size - 1, y + start, 2, length, color);
             }
         }
-        for (const auto& route : routes_)
-            for (const auto i : route)
+        if (!approach_.empty())
+        {
+            const auto& path = routes_.front();
+            const float thickness = (std::max)(2.0f, size * 0.24f);
+            for (std::size_t i = 1; i < path.size(); ++i)
             {
-                const auto& cell = map_.Modules()[i];
-                rectangle(x0 + (cell.x + 0.35f) * size, y0 + (cell.y + 0.35f) * size,
-                    size * 0.3f, size * 0.3f, {1,0.78f,0.28f,1});
+                const auto& a = map_.Modules()[path[i - 1]];
+                const auto& b = map_.Modules()[path[i]];
+                const float x = x0 + ((std::min)(a.x, b.x) + 0.5f) * size;
+                const float y = y0 + ((std::min)(a.y, b.y) + 0.5f) * size;
+                rectangle(x - thickness * 0.5f, y - thickness * 0.5f,
+                    std::abs(a.x - b.x) * size + thickness, std::abs(a.y - b.y) * size + thickness, {1,0.78f,0.28f,1});
             }
+        }
+        else
+            for (const auto& route : routes_)
+                for (const auto i : route)
+                {
+                    const auto& cell = map_.Modules()[i];
+                    rectangle(x0 + (cell.x + 0.35f) * size, y0 + (cell.y + 0.35f) * size,
+                        size * 0.3f, size * 0.3f, {1,0.78f,0.28f,1});
+                }
         const auto& start = map_.Modules()[map_.Start()];
         rectangle(x0 + (start.x + 0.24f) * size, y0 + (start.y + 0.24f) * size,
             size * 0.52f, size * 0.52f, {0.35f,0.96f,0.81f,1});
@@ -890,6 +959,13 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
             const auto& center = map_.Modules()[village.center];
             rectangle(x0 + (center.x + 0.1f) * size, y0 + (center.y + 0.1f) * size,
                 size * 0.8f, size * 0.8f, {0.92f,0.49f,0.84f,1});
+        }
+        for (const auto site : siteCells_)
+        {
+            const auto& cell = map_.Modules()[site];
+            const float x = x0 + (cell.x + 0.5f) * size, y = y0 + (cell.y + 0.5f) * size;
+            rectangle(x - size * 0.65f, y - size * 0.65f, size * 1.3f, size * 1.3f, {0.98f,0.94f,0.83f,1});
+            rectangle(x - size * 0.45f, y - size * 0.45f, size * 0.9f, size * 0.9f, {0.56f,0.32f,0.19f,1});
         }
     }
     constexpr RenderTint outline{0.96f,0.90f,0.68f,1};

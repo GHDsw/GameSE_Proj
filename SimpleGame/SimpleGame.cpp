@@ -837,6 +837,7 @@ void SpecialInput(int key, int, int)
             if (key == GLUT_KEY_F4) gModulePrototype->CycleAtlas();
             if (key == GLUT_KEY_F5) gModulePrototype->TogglePreviewSize();
             if (key == GLUT_KEY_F6) gModulePrototype->VisitNextVillage();
+            if (key == GLUT_KEY_F7) gModulePrototype->VisitNextWudangSite();
             if (key == GLUT_KEY_LEFT) gModulePrototype->SelectRegion(-1, 0);
             if (key == GLUT_KEY_RIGHT) gModulePrototype->SelectRegion(1, 0);
             if (key == GLUT_KEY_DOWN) gModulePrototype->SelectRegion(0, -1);

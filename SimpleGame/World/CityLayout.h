@@ -16,10 +16,29 @@ struct CityLayout
     std::map<std::size_t, CityPlot> plots;
 };
 
-inline constexpr const wchar_t* kaifengName = L"개봉 도시";
-std::vector<GeographicSite> KaifengFactions();
-std::vector<std::size_t> KaifengWaypoints(int width, int depth);
+enum class CityId {
+#define CITY(id, name, lat, lon, width, depth) id,
+#include "CitySites.inc"
+#undef CITY
+};
+struct CitySite
+{
+    CityId id;
+    const char* asset;
+    const wchar_t* name;
+    double latitude, longitude;
+    int halfWidth, halfDepth;
+};
+inline constexpr CitySite citySites[]{
+#define CITY(id, name, lat, lon, width, depth) {CityId::id, #id, name, lat, lon, width, depth},
+#include "CitySites.inc"
+#undef CITY
+};
+std::vector<GeographicSite> CityFactions(const CitySite& city);
+std::vector<std::size_t> CityWaypoints(const CitySite& city, int width, int depth);
+std::size_t JianghuCityCell(const CitySite& city, int width, int depth);
+std::vector<std::size_t> JianghuRoadWaypoints(int width, int depth);
 const CompoundPlotPlan& GetCityPlotPlan(CityUse use);
-CityLayout PlaceKaifeng(ModuleMap& map, const CompoundLayout& compounds);
+CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout& compounds);
 std::vector<std::size_t> ShaolinKaifengRoad(const std::vector<std::size_t>& mainRoute, int width, int depth);
 }

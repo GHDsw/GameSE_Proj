@@ -178,6 +178,7 @@
     <ClInclude Include="World\CityLayout.h" />
     <ClInclude Include="World\TerrainOcclusion.h" />
     <None Include="World\FactionSites.inc" />
+    <None Include="World\CitySites.inc" />
     <ClInclude Include="World\CompoundLayout.h" />
     <ClInclude Include="World\ModulePrototype.h" />
     <ClInclude Include="World\Hydrology.h" />

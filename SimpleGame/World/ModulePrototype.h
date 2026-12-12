@@ -54,6 +54,8 @@ private:
     std::size_t DestinationCount() const;
     void MoveToDestination();
     bool OpenFactionRegion(const GeographicSite& site);
+    bool OpenRegion(const char* asset, const GeographicSite* faction, const CitySite* city);
+    bool InLocalRegion() const { return localFaction_ || localCity_; }
     bool UseCityEntrance();
     void ReturnToRegion();
     double PlayerHeight() const;
@@ -97,6 +99,8 @@ private:
     std::vector<std::size_t> siteCells_;
     std::vector<GeographicSite> activeSites_;
     std::vector<const GeographicSite*> remoteSites_;
+    std::vector<const CitySite*> availableCities_;
+    const CitySite* localCity_ = nullptr;
     const GeographicSite* localFaction_ = nullptr;
     struct RegionalState
     {

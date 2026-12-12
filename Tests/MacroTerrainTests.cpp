@@ -519,7 +519,8 @@ int main()
         for (const auto& profile : regionalProfiles) plotBudgets.push_back(profile.plotCount);
         Require(plotBudgets == std::vector<std::size_t>{13, 13, 13, 5, 13, 9, 9},
             "major, regional and local sites have consistently ranked plot budgets");
-        auto province = GenerateTerrainPreview(jianghuTerrain, 0, 0, wudangSettings, 20261116, strongholds);
+        const auto regionalWaypoints = JianghuRoadWaypoints(64, 64);
+        auto province = GenerateTerrainPreview(jianghuTerrain, 0, 0, wudangSettings, 20261116, regionalWaypoints);
         CheckRoutes(province);
         const auto provinceLayout = CheckCompounds(province, strongholds, regionalProfiles);
         std::vector<std::size_t> provincePlots;
@@ -562,27 +563,34 @@ int main()
                 }
         for (const auto cell : strongholds) Require(linked[cell], "all fixed factions share the road network");
         for (const auto& village : settlements.villages) Require(linked[village.center], "all villages connect to the road network");
-        const world::WuyiMap kaifengDem("SimpleGame/Assets/FactionTerrain/beggars.bin");
-        const auto kaifengTerrain = GenerateMacroTerrain({}, [&](double wx, double wy)
-        { return kaifengDem.Height(static_cast<float>(wx), static_cast<float>(world::WuyiMap::extent - wy)); });
-        const auto cityPoints = KaifengWaypoints(64, 64);
-        auto cityPreview = GenerateTerrainPreview(kaifengTerrain, 0, 0, wudangSettings, 20261116, cityPoints);
-        const auto cityFactions = KaifengFactions();
-        const auto cityCompounds = CheckCompounds(cityPreview, {cityPoints[3], cityPoints[4]}, CompoundProfiles(cityFactions));
-        const auto city = PlaceKaifeng(cityPreview.map, cityCompounds);
-        Require(city.plots.size() >= 150 && cityCompounds.sites.size() == 2, "Kaifeng has full wards and two faction compounds");
-        Require(city.plots.at(city.gate).use == CityUse::SouthGate && city.plots.at(city.market).use == CityUse::Market
-            && cityPreview.map.Sample(cityPreview.map.Edge(city.gate, South, 5.5)), "gate spawn and market are inside the city");
-        for (const auto& [cell, plot] : city.plots)
+        for (const auto& site : citySites)
         {
-            Require(!cityCompounds.plots.count(cell), "urban plots do not overwrite faction compounds");
-            for (int d = North; d <= West; ++d)
-                if (plot.streets & Port(d))
-                    Require(cityPreview.map.Seam(cell, d) != SeamKind::Closed &&
-                        (city.plots.at(*cityPreview.map.Neighbor(cell, d)).streets & Port(Opposite(d))),
-                        "city avenues use bidirectional walkable seams");
+            Require(linked[JianghuCityCell(site, 64, 64)], "each city center connects to the regional road");
+            const world::WuyiMap cityDem(std::filesystem::path("SimpleGame/Assets/FactionTerrain") / (std::string(site.asset) + ".bin"));
+            const auto cityTerrain = GenerateMacroTerrain({}, [&](double wx, double wy)
+            { return cityDem.Height(static_cast<float>(wx), static_cast<float>(world::WuyiMap::extent - wy)); });
+            const auto cityPoints = CityWaypoints(site, 64, 64);
+            auto cityPreview = GenerateTerrainPreview(cityTerrain, 0, 0, wudangSettings, 20261116, cityPoints);
+            const auto factions = CityFactions(site);
+            const std::vector<std::size_t> anchors(cityPoints.end() - factions.size(), cityPoints.end());
+            const auto cityCompounds = CheckCompounds(cityPreview, anchors, CompoundProfiles(factions));
+            const auto city = PlaceCity(site, cityPreview.map, cityCompounds);
+            Require(city.plots.size() >= 120 && cityCompounds.sites.size() == (site.id == CityId::kaifeng ? 2u : 1u),
+                "city layouts have wards and their authored number of faction compounds");
+            Require(city.plots.at(city.gate).use == CityUse::SouthGate && city.plots.at(city.market).use == CityUse::Market
+                && cityPreview.map.Sample(cityPreview.map.Edge(city.gate, South, 5.5)), "gate spawn and market are inside the city");
+            for (const auto& [cell, plot] : city.plots)
+            {
+                Require(!cityCompounds.plots.count(cell), "urban plots do not overwrite faction compounds");
+                for (int d = North; d <= West; ++d)
+                    if (plot.streets & Port(d))
+                        Require(cityPreview.map.Seam(cell, d) != SeamKind::Closed &&
+                            (city.plots.at(*cityPreview.map.Neighbor(cell, d)).streets & Port(Opposite(d))),
+                            "city avenues use bidirectional walkable seams");
+            }
+            Require(cityPreview.map.Validate(), "city buildings preserve passable roads, gate and faction connections");
+            std::cout << site.asset << ": " << city.plots.size() << " urban plots.\n";
         }
-        Require(cityPreview.map.Validate(), "city buildings preserve passable roads, gate and faction connections");
         std::set<std::string_view> factionIds;
         for (const auto& site : factionSites)
         {

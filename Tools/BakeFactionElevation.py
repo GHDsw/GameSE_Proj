@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SIDE = 257
 POSTS = 1200
 HALF_LATITUDE = 0.08
-RECIPE = re.compile(r'^FACTION\((\w+), L"[^"]+", (\d+\.\d+), (\d+\.\d+),')
+RECIPE = re.compile(r'^(?:FACTION|CITY)\((\w+), L"[^"]+", (\d+\.\d+), (\d+\.\d+),')
 
 
 def bake(archive, destination):
@@ -58,9 +58,9 @@ def bake(archive, destination):
                 result[np.ix_(row_mask, col_mask)] = left * (1 - fraction) + right * fraction
         return result
 
-    source = ROOT / "SimpleGame/World/FactionSites.inc"
-    sites = [RECIPE.match(line).groups() for line in source.read_text(encoding="utf-8").splitlines()
-             if line.startswith("FACTION(")]
+    sources = [ROOT / "SimpleGame/World" / name for name in ("FactionSites.inc", "CitySites.inc")]
+    sites = [RECIPE.match(line).groups() for source in sources for line in source.read_text(encoding="utf-8").splitlines()
+             if line.startswith(("FACTION(", "CITY("))]
     destination.mkdir(parents=True, exist_ok=True)
     files = []
     for site, lat, lon in sites:

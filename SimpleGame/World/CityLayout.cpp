@@ -7,13 +7,12 @@ namespace wuxia
 {
 namespace
 {
-constexpr int cityHalfWidth = 7, cityHalfDepth = 6;
 std::size_t CityCell(int width, int depth, int x, int y)
 { return static_cast<std::size_t>(depth / 2 + y) * width + (width / 2 + x); }
 
 const std::array<CompoundPlotPlan, 6> plans{{
     {L"시가지 도로", {}, {}},
-    {L"개봉 남문", {{-15,-15,15,15}},
+    {L"도시 남문", {{-15,-15,15,15}},
         {{{-15,-11,-3.5,-4},6.8,2.3}, {{3.5,-11,15,-4},6.8,2.3}}},
     {L"중앙 시장", {{-15,-15,15,15}},
         {{{-11,4,-7,8},1.9,0.7}, {{7,4,11,8},1.9,0.7},
@@ -30,9 +29,30 @@ const std::array<CompoundPlotPlan, 6> plans{{
 }};
 }
 
-std::vector<GeographicSite> KaifengFactions()
+std::vector<GeographicSite> CityFactions(const CitySite& city)
 {
     auto beggars = FindFactionSite("beggars");
+    if (city.id == CityId::xiangyang)
+    {
+        beggars.id = "beggars_xiangyang";
+        beggars.name = L"개방 양양 분타";
+        beggars.latitude = city.latitude;
+        beggars.longitude = city.longitude;
+        beggars.location = L"양양 한수 상점가 · 게임 설정";
+        return {beggars};
+    }
+    if (city.id == CityId::hefei)
+    {
+        auto manor = FindFactionSite("nangong");
+        manor.id = "nangong_hefei";
+        manor.name = L"남궁세가 합비 별원";
+        manor.latitude = city.latitude;
+        manor.longitude = city.longitude;
+        manor.location = L"합비 구도심 · 게임 설정";
+        manor.profile.plotCount = rankedPlotCounts[0];
+        manor.rank = CompoundRank::Branch;
+        return {manor};
+    }
     beggars.name = L"개방 개봉 분타";
     auto hao = FindFactionSite("hao");
     hao.id = "hao_kaifeng";
@@ -43,40 +63,70 @@ std::vector<GeographicSite> KaifengFactions()
     return {beggars, hao};
 }
 
-std::vector<std::size_t> KaifengWaypoints(int width, int depth)
+std::vector<std::size_t> CityWaypoints(const CitySite& city, int width, int depth)
 {
-    return {CityCell(width, depth, 0, -10), CityCell(width, depth, 0, -cityHalfDepth),
-        CityCell(width, depth, 0, 0), CityCell(width, depth, -5, 2), CityCell(width, depth, 5, 3)};
+    const auto at = [&](int x, int y) { return CityCell(width, depth, x, y); };
+    auto points = std::vector<std::size_t>{at(0, -city.halfDepth - 4), at(0, -city.halfDepth), at(0, 0)};
+    if (city.id == CityId::kaifeng) { points.push_back(at(-5, 2)); points.push_back(at(5, 3)); }
+    else if (city.id == CityId::xiangyang) points.push_back(at(5, 2));
+    else points.push_back(at(-4, 2));
+    return points;
+}
+
+std::size_t JianghuCityCell(const CitySite& city, int width, int depth)
+{
+    return SiteCells({GeographicSite{city.name, city.latitude, city.longitude, {}, {}}},
+        width, depth, 110.5, 118.5, 29.25, 35.25).front();
+}
+
+std::vector<std::size_t> JianghuRoadWaypoints(int width, int depth)
+{
+    auto anchors = JianghuSiteCells(width, depth);
+    // The city centers at Xiangyang and Hefei are separate from their nearby clan estates.
+    anchors.insert(anchors.begin() + 5, JianghuCityCell(citySites[2], width, depth));
+    anchors.insert(anchors.begin() + 2, JianghuCityCell(citySites[1], width, depth));
+    return anchors;
 }
 
 const CompoundPlotPlan& GetCityPlotPlan(CityUse use)
 { return plans[static_cast<std::size_t>(use)]; }
 
-CityLayout PlaceKaifeng(ModuleMap& map, const CompoundLayout& compounds)
+CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout& compounds)
 {
     const auto& settings = map.Settings();
-    const auto points = KaifengWaypoints(settings.width, settings.depth);
+    const auto points = CityWaypoints(site, settings.width, settings.depth);
     CityLayout city{points[1], points[2], {}};
-    for (int y = -cityHalfDepth; y <= cityHalfDepth; ++y)
-        for (int x = -cityHalfWidth; x <= cityHalfWidth; ++x)
+    const auto avenueX = [&](int x)
+    {
+        return x == 0 || std::abs(x) == (site.id == CityId::xiangyang ? 4 : 3);
+    };
+    const auto avenueY = [&](int y)
+    {
+        if (site.id == CityId::xiangyang) return y == 0 || y == 2;
+        return y == 0 || y == -3 || y == (site.id == CityId::hefei ? 3 : 4);
+    };
+    for (int y = -site.halfDepth; y <= site.halfDepth; ++y)
+        for (int x = -site.halfWidth; x <= site.halfWidth; ++x)
         {
             const auto cell = CityCell(settings.width, settings.depth, x, y);
             if (compounds.plots.count(cell)) continue;
-            const bool street = x == 0 || y == 0 || std::abs(x) == 3 || y == -3 || y == 4;
+            const bool street = avenueX(x) || avenueY(y);
             auto use = CityUse::Housing;
             if (cell == city.gate) use = CityUse::SouthGate;
             else if (cell == city.market) use = CityUse::Market;
             else if (street) use = CityUse::Street;
-            else if (x > 0 && y >= 4) use = CityUse::Administration;
-            else if (std::abs(y) <= 2 || std::abs(x) <= 2) use = CityUse::Shops;
+            else if ((site.id == CityId::xiangyang && x < 0 && y < 0) || (site.id != CityId::xiangyang && x > 0 && y >= 4))
+                use = CityUse::Administration;
+            else if ((site.id == CityId::xiangyang && y > 0) || std::abs(y) <= 2 || std::abs(x) <= 2)
+                use = CityUse::Shops;
 
             auto& plot = city.plots.emplace(cell, CityPlot{use}).first->second;
             for (int d = North; d <= West; ++d)
             {
                 const auto nx = x + directionX[d], ny = y + directionY[d];
-                if (std::abs(nx) > cityHalfWidth || std::abs(ny) > cityHalfDepth
+                if (std::abs(nx) > site.halfWidth || std::abs(ny) > site.halfDepth
                     || map.Seam(cell, d) == SeamKind::Closed) continue;
-                const bool arterial = nx == x ? (x == 0 || std::abs(x) == 3) : (y == 0 || y == -3 || y == 4);
+                const bool arterial = nx == x ? avenueX(x) : avenueY(y);
                 if (arterial && !compounds.plots.count(*map.Neighbor(cell, d))) plot.streets |= Port(d);
             }
             std::vector<Rect> footprints;

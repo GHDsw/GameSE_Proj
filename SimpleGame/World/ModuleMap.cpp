@@ -207,6 +207,37 @@ Rect ModuleMap::Placed(std::size_t index, Rect local) const
 double ModuleMap::Level(std::size_t index) const
 { return static_cast<double>(modules_[index].heightLevel - settings_.baseLevel) * heightStep; }
 
+void ModuleMap::SetCompoundFootprints(std::size_t index, std::vector<Rect> footprints)
+{
+    if (index >= InitialCount()) throw std::out_of_range("compound cell outside initial map");
+    const auto center = Center(index);
+    constexpr double clearance = portalHalfWidth + characterRadius;
+    constexpr double limit = half - boundaryWallThickness - characterRadius;
+    for (const auto& rect : footprints)
+    {
+        // Keep both center axes clear for the roads, portal ramps and spawns.
+        const bool clearX = rect.right <= -clearance || rect.left >= clearance;
+        const bool clearY = rect.top <= -clearance || rect.bottom >= clearance;
+        if (!clearX || !clearY || !(rect.left >= -limit && rect.right <= limit &&
+            rect.bottom >= -limit && rect.top <= limit && rect.left < rect.right && rect.bottom < rect.top))
+            throw std::invalid_argument("compound footprint blocks a road or leaves its cell");
+    }
+    for (auto& rect : footprints)
+    {
+        rect.left += center.x;
+        rect.right += center.x;
+        rect.bottom += center.y;
+        rect.top += center.y;
+    }
+    compoundFootprints_.insert_or_assign(index, std::move(footprints));
+}
+
+const std::vector<Rect>* ModuleMap::CompoundFootprints(std::size_t index) const
+{
+    const auto found = compoundFootprints_.find(index);
+    return found == compoundFootprints_.end() ? nullptr : &found->second;
+}
+
 ModuleMap ModuleMap::Generate(MapSettings settings, std::uint64_t seed)
 {
     if (settings.width <= 0 || settings.depth <= 0 || settings.heightBands == 0u
@@ -356,8 +387,14 @@ std::optional<Ground> ModuleMap::Sample(Point point, double radius) const
     const auto center = Center(index);
     const auto& module = modules_[index];
     const auto& model = Template(module.templateId);
-    for (const auto obstacle : model.obstacles)
-        if (NearRect(point, Placed(index, obstacle), radius)) return {};
+    if (const auto* footprints = CompoundFootprints(index))
+    {
+        for (const auto& rect : *footprints)
+            if (NearRect(point, rect, radius)) return {};
+    }
+    else
+        for (const auto obstacle : model.obstacles)
+            if (NearRect(point, Placed(index, obstacle), radius)) return {};
     Ground ground{index, Level(index)};
     for (int d = 0; d < 4; ++d)
     {

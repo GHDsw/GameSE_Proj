@@ -407,6 +407,32 @@ void CheckStreamedRoutes(const ModuleMap& initial, const std::vector<MacroTerrai
 }
 }
 
+void CheckCompounds(wuxia::TerrainPreview& preview, const std::vector<std::size_t>& sites,
+    const std::array<wuxia::CompoundPlan, 3>& plans)
+{
+    using namespace wuxia;
+    auto& map = preview.map;
+    for (std::size_t i = 0; i < sites.size(); ++i)
+    {
+        const auto cell = sites[i];
+        const auto direction = CompoundEntrance(map, preview.routes.front(), cell);
+        PlaceCompound(map, cell, plans[i], direction);
+        const auto* footprints = map.CompoundFootprints(cell);
+        Require(footprints && footprints->size() == plans[i].buildings.size(), "every compound building has collision");
+        const auto entrance = map.Edge(cell, direction, 5.5);
+        const auto center = map.Center(cell);
+        Require(map.Seam(cell, direction) != SeamKind::Closed && map.Sample(entrance).has_value(),
+            "fast travel arrives at an open road entrance");
+        const auto reached = map.Move(entrance, {center.x - entrance.x, center.y - entrance.y});
+        Require(std::hypot(reached.x - center.x, reached.y - center.y) < 0.001,
+            "players can walk from the entrance into the compound");
+        for (const auto& rect : *footprints)
+            Require(!map.Sample({(rect.left + rect.right) * 0.5, (rect.bottom + rect.top) * 0.5}),
+                "ordinary buildings cannot be entered");
+    }
+    Require(map.Validate(), "compound collision preserves map connectivity");
+}
+
 int main()
 {
     std::uint64_t seed = 0;
@@ -425,8 +451,9 @@ int main()
         wudangSettings.width = wudangTerrain.settings.width;
         wudangSettings.depth = wudangTerrain.settings.depth;
         const auto sites = WudangSiteCells(wudangSettings.width, wudangSettings.depth);
-        const auto wudangPreview = GenerateTerrainPreview(wudangTerrain, 0, 0, wudangSettings, 20261116, sites);
+        auto wudangPreview = GenerateTerrainPreview(wudangTerrain, 0, 0, wudangSettings, 20261116, sites);
         CheckRoutes(wudangPreview);
+        CheckCompounds(wudangPreview, sites, wudangCompounds);
         const auto villages = GenerateVillages(wudangPreview.map, 20261116, {}, sites);
         Require(villages.villages.size() == 3, "Wudang supports villages around the reserved landmarks");
         const auto& route = wudangPreview.routes.front();
@@ -446,8 +473,9 @@ int main()
         const auto strongholds = JianghuSiteCells(64, 64);
         Require(strongholds == std::vector<std::size_t>{34 * 64 + 5, 56 * 64 + 19, 6 * 64 + 59},
             "regional landmarks retain their fixed east and north ordering");
-        const auto province = GenerateTerrainPreview(jianghuTerrain, 0, 0, wudangSettings, 20261116, strongholds);
+        auto province = GenerateTerrainPreview(jianghuTerrain, 0, 0, wudangSettings, 20261116, strongholds);
         CheckRoutes(province);
+        CheckCompounds(province, strongholds, jianghuCompounds);
         const auto settlements = GenerateVillages(province.map, 20261116, {}, strongholds);
         Require(settlements.villages.size() == 3, "regional routes include generated villages");
         const auto roads = BuildSettlementRoads(province.map, province.routes.front(), settlements);

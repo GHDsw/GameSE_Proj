@@ -84,6 +84,8 @@ public:
     SeamKind Seam(std::size_t index, int direction) const;
     SeamKind SeamBetween(const ModuleInstance& from, const ModuleInstance& to, int direction) const;
     Rect Placed(std::size_t index, Rect local) const;
+    void SetCompoundFootprints(std::size_t index, std::vector<Rect> footprints);
+    const std::vector<Rect>* CompoundFootprints(std::size_t index) const;
     double Level(std::size_t index) const;
     std::optional<Ground> Sample(Point point, double radius = characterRadius) const;
     Point Move(Point from, Point displacement) const;
@@ -106,6 +108,7 @@ private:
     double expansionBlend_ = 256;
     std::vector<BoundarySample> expansionBoundary_;
     std::map<std::pair<std::int64_t, std::int64_t>, std::size_t> extension_;
+    std::map<std::size_t, std::vector<Rect>> compoundFootprints_;
 };
 
 enum class Strike { Slash, Pierce, Hit };

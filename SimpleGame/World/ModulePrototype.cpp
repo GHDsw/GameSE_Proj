@@ -51,6 +51,37 @@ void Box(Rect rect, double low, double high, RenderTint color, Draw draw)
     Plate(rect, high, color, draw);
 }
 
+struct CompoundPalette { RenderTint stone, wall, roof; };
+constexpr std::array<CompoundPalette, 3> compoundPalettes{{
+    {{0.61f,0.67f,0.65f,1}, {0.63f,0.28f,0.19f,1}, {0.20f,0.34f,0.34f,1}},
+    {{0.70f,0.61f,0.48f,1}, {0.68f,0.34f,0.19f,1}, {0.50f,0.30f,0.16f,1}},
+    {{0.56f,0.58f,0.60f,1}, {0.84f,0.82f,0.73f,1}, {0.20f,0.23f,0.27f,1}}
+}};
+
+template<class Draw>
+void DrawCompoundBuilding(Rect rect, double ground, const CompoundBuilding& building,
+    const CompoundPalette& palette, Draw draw)
+{
+    const double eave = ground + building.wallHeight;
+    Box(rect, ground, ground + 0.32, palette.stone, draw);
+    Box(rect, ground + 0.32, eave, palette.wall, draw);
+    Box(rect, eave, eave + 0.22, Shade(palette.roof, 0.78f), draw);
+    const bool wide = rect.right - rect.left > rect.top - rect.bottom;
+    const double mx = (rect.left + rect.right) * 0.5, my = (rect.bottom + rect.top) * 0.5;
+    const double base = eave + 0.22, ridge = base + building.roofHeight;
+    const std::array<Point, 4> corners{{{rect.left,rect.bottom}, {rect.right,rect.bottom},
+        {rect.right,rect.top}, {rect.left,rect.top}}};
+    const std::array<Point, 4> peaks = wide
+        ? std::array<Point, 4>{{{rect.left,my},{rect.right,my},{rect.right,my},{rect.left,my}}}
+        : std::array<Point, 4>{{{mx,rect.bottom},{mx,rect.bottom},{mx,rect.top},{mx,rect.top}}};
+    for (std::size_t i = 0; i < corners.size(); ++i)
+    {
+        const auto next = (i + 1) % corners.size();
+        draw({{{corners[i],base}, {corners[next],base}, {peaks[next],ridge}, {peaks[i],ridge}}},
+            Shade(palette.roof, i < 2 ? 1.12f : 0.84f));
+    }
+}
+
 Renderer::SurfaceVertex ToWorldVertex(Vertex v, RenderTint color)
 {
     const auto x = static_cast<float>(v.point.x), y = static_cast<float>(v.point.y), h = static_cast<float>(v.height);
@@ -160,6 +191,7 @@ ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain>
 void ModulePrototype::Regenerate(std::uint64_t seed)
 {
     siteCells_.clear();
+    siteEntrances_.clear();
     approach_.clear();
     destination_ = 0;
     destinationsOpen_ = false;
@@ -182,6 +214,17 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
         else map_.EnableExpansion(seed, MakeDemExpansionSource(expansionTemplates_,seed), DemExpansionBlend(expansionTemplates_));
     }
     seed_ = seed;
+    if (!siteCells_.empty())
+    {
+        const auto& plans = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
+        for (std::size_t i = 0; i < siteCells_.size(); ++i)
+        {
+            const auto cell = siteCells_[i];
+            const auto entrance = CompoundEntrance(map_, routes_.front(), cell);
+            siteEntrances_.push_back(entrance);
+            PlaceCompound(map_, cell, plans[i], entrance);
+        }
+    }
     villageMap_ = macro_ && fullMap_ ? GenerateVillages(map_, seed, {}, siteCells_) : VillageMap{};
     if (!siteCells_.empty()) approach_ = BuildSettlementRoads(map_, routes_.front(), villageMap_);
     nextVillage_ = 0;
@@ -346,22 +389,38 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             }
         }
         if (site != siteCells_.end())
-            Plate({center.x - 6.0, center.y - 6.0, center.x + 6.0, center.y + 6.0},
-                level + 0.035, {0.62f,0.58f,0.52f,1}, draw);
+        {
+            const auto& plan = (world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds)[siteNumber];
+            const auto& palette = compoundPalettes[static_cast<std::size_t>(plan.style)];
+            const auto turns = (siteEntrances_[siteNumber] - South + 4) % 4;
+            for (const auto rect : plan.paving)
+            {
+                const auto r = ModuleMap::Rotate(rect, turns);
+                // The paving lies on the flat terrace and must stop before any portal ramp.
+                Plate({center.x + (std::max)(r.left, -rampStart), center.y + (std::max)(r.bottom, -rampStart),
+                    center.x + (std::min)(r.right, rampStart), center.y + (std::min)(r.top, rampStart)},
+                    level + 0.014, palette.stone, draw);
+            }
+            recordOccluder(groundStart, cell);
+            const auto& footprints = *map_.CompoundFootprints(cell);
+            for (std::size_t i = 0; i < footprints.size(); ++i)
+            {
+                const auto objectStart = count();
+                DrawCompoundBuilding(footprints[i], level, plan.buildings[i], palette, draw);
+                recordOccluder(objectStart, noGround);
+            }
+            return;
+        }
         recordOccluder(groundStart, cell);
         for (const auto obstacle : model.obstacles)
         {
             const auto objectStart = count();
             const auto shape = map_.Placed(cell, obstacle);
-            if (villagePlot || site != siteCells_.end())
+            if (villagePlot)
             {
                 // The existing collision footprint also bounds the building.
-                const bool landmark = site != siteCells_.end();
-                const double eave = level + (landmark ? 4.5 + siteNumber * 0.5 : 3.0);
-                const RenderTint wall = landmark ? RenderTint{0.66f,0.27f,0.19f,1} : RenderTint{0.63f,0.45f,0.29f,1};
-                constexpr std::array<RenderTint, 3> roofs{{{0.22f,0.30f,0.33f,1},
-                    {0.23f,0.42f,0.36f,1}, {0.72f,0.48f,0.20f,1}}};
-                const auto roof = landmark ? roofs[siteNumber] : RenderTint{0.28f,0.33f,0.34f,1};
+                const double eave = level + 3.0;
+                constexpr RenderTint wall{0.63f,0.45f,0.29f,1}, roof{0.28f,0.33f,0.34f,1};
                 Box(shape, level, eave, wall, draw);
                 Box(shape, eave, eave + 0.25, Shade(roof, 0.8f), draw);
                 const double mx = (shape.left + shape.right) * 0.5;
@@ -392,9 +451,20 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         Plate({floor.left, floor.top - 0.15, floor.right, floor.top}, level + 0.03, line, draw);
         Plate({floor.left, floor.bottom, floor.left + 0.15, floor.top}, level + 0.03, line, draw);
         Plate({floor.right - 0.15, floor.bottom, floor.right, floor.top}, level + 0.03, line, draw);
-        Plate(map_.Placed(cell, model.arena), level + 0.04, {0.29f, 0.91f, 0.74f, 0.30f}, draw);
-        for (const auto obstacle : model.obstacles)
-            Plate(map_.Placed(cell, obstacle), level + 3.0, {1, 0.42f, 0.31f, 0.40f}, draw);
+        if (const auto* footprints = map_.CompoundFootprints(cell))
+        {
+            const auto number = std::find(siteCells_.begin(), siteCells_.end(), cell) - siteCells_.begin();
+            const auto& plan = (world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds)[number];
+            for (std::size_t i = 0; i < footprints->size(); ++i)
+                Plate((*footprints)[i], level + plan.buildings[i].wallHeight + plan.buildings[i].roofHeight + 0.25,
+                    {1, 0.42f, 0.31f, 0.40f}, draw);
+        }
+        else
+        {
+            Plate(map_.Placed(cell, model.arena), level + 0.04, {0.29f, 0.91f, 0.74f, 0.30f}, draw);
+            for (const auto obstacle : model.obstacles)
+                Plate(map_.Placed(cell, obstacle), level + 3.0, {1, 0.42f, 0.31f, 0.40f}, draw);
+        }
         for (int d = 0; d < 4; ++d)
         {
             if (map_.Seam(cell, d) != SeamKind::Ramp) continue;
@@ -636,7 +706,8 @@ void ModulePrototype::Key(unsigned char key)
         {
             const auto cell = destination_ < siteCells_.size() ? siteCells_[destination_]
                 : villageMap_.villages[destination_ - siteCells_.size()].center;
-            player_ = map_.Center(cell);
+            player_ = destination_ < siteCells_.size()
+                ? map_.Edge(cell, siteEntrances_[destination_], 5.5) : map_.Center(cell);
             destinationsOpen_ = false;
             atlasMode_ = 0;
             strikeTimer_ = 0;
@@ -834,7 +905,13 @@ DebugPanelData ModulePrototype::Diagnostics() const
         }
         add(L"훈련 상대 체력  ", enemyHealth_, L"/3  ·  발견한 마을 ", villageMap_.villages.size());
         const auto site = std::find(siteCells_.begin(), siteCells_.end(), ground->module);
-        if (site != siteCells_.end()) add(L"거점  ", sites[site - siteCells_.begin()].name);
+        if (site != siteCells_.end())
+        {
+            const auto i = site - siteCells_.begin();
+            add(L"거점  ", sites[i].name);
+            const auto& plans = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
+            add(plans[i].description);
+        }
         panel.feedback = villageFeedback_;
         panel.controls = L"F2 패널   F4 지도   F6 마을   F7 이동";
     }
@@ -1122,12 +1199,14 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
             rectangle(x0 + (center.x + 0.1f) * size, y0 + (center.y + 0.1f) * size,
                 size * 0.8f, size * 0.8f, {0.92f,0.49f,0.84f,1});
         }
-        for (const auto site : siteCells_)
+        for (std::size_t i = 0; i < siteCells_.size(); ++i)
         {
-            const auto& cell = map_.Modules()[site];
+            const auto& cell = map_.Modules()[siteCells_[i]];
+            const auto& plans = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
+            const auto& color = compoundPalettes[static_cast<std::size_t>(plans[i].style)].roof;
             const float x = x0 + (cell.x + 0.5f) * size, y = y0 + (cell.y + 0.5f) * size;
             rectangle(x - size * 0.65f, y - size * 0.65f, size * 1.3f, size * 1.3f, {0.98f,0.94f,0.83f,1});
-            rectangle(x - size * 0.45f, y - size * 0.45f, size * 0.9f, size * 0.9f, {0.56f,0.32f,0.19f,1});
+            rectangle(x - size * 0.45f, y - size * 0.45f, size * 0.9f, size * 0.9f, color);
         }
     }
     constexpr RenderTint outline{0.96f,0.90f,0.68f,1};

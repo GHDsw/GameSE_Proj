@@ -841,6 +841,8 @@ void SpecialInput(int key, int, int)
             {
                 if (key == GLUT_KEY_UP) gModulePrototype->SelectDestination(-1);
                 if (key == GLUT_KEY_DOWN) gModulePrototype->SelectDestination(1);
+                if (key == GLUT_KEY_PAGE_UP) gModulePrototype->SelectDestination(-7);
+                if (key == GLUT_KEY_PAGE_DOWN) gModulePrototype->SelectDestination(7);
                 return;
             }
             if (key == GLUT_KEY_F3) gModulePrototype->ToggleDebug();
@@ -1008,7 +1010,8 @@ int main(int argc, char** argv)
             }
             auto prototype = std::make_unique<wuxia::ModulePrototype>(20261116, std::move(macro),
                 std::move(expansionTemplates), jianghuDem ? wuxia::ModuleWorld::Jianghu
-                    : wudangDem ? wuxia::ModuleWorld::Wudang : wuxia::ModuleWorld::Expanded);
+                    : wudangDem ? wuxia::ModuleWorld::Wudang : wuxia::ModuleWorld::Expanded,
+                WuyiElevationPath().parent_path());
             gModulePrototype = prototype.get();
             gScene.AddRootActor(std::move(prototype));
             gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, true));

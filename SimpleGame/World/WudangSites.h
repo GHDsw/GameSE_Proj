@@ -2,28 +2,46 @@
 
 #include "CompoundLayout.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace wuxia
 {
+enum class LocationBasis { HistoricalSite, Genre, Setting };
 struct GeographicSite
 {
     const wchar_t* name;
     double latitude, longitude;
     CompoundProfile profile;
     std::optional<CompoundRank> rank;
+    const char* id = "";
+    const wchar_t* location = L"";
+    LocationBasis basis = LocationBasis::HistoricalSite;
 };
 
-inline constexpr std::array<int, 3> rankedPlotCounts{5, 9, 13};
+inline constexpr std::array<std::size_t, 3> rankedPlotCounts{5, 9, 13};
 inline constexpr std::array<const wchar_t*, 3> rankNames{L"지역 거점", L"권역 세력", L"강호 대세력"};
+inline constexpr std::array<const wchar_t*, 3> basisNames{L"실재 유적 기준", L"무협 관례 기준", L"게임 설정"};
 
-inline GeographicSite RankedSite(const wchar_t* name, double latitude, double longitude,
-    CompoundStyle style, CompoundRank rank)
+inline constexpr GeographicSite factionSites[]{
+#define FACTION(id, name, lat, lon, style, rank, basis, location) \
+    {name, lat, lon, {CompoundStyle::style, rankedPlotCounts[static_cast<std::size_t>(CompoundRank::rank)]}, \
+        CompoundRank::rank, #id, location, LocationBasis::basis},
+#include "FactionSites.inc"
+#undef FACTION
+};
+
+inline const GeographicSite& FindFactionSite(std::string_view id)
 {
-    return {name, latitude, longitude, {style, static_cast<std::size_t>(rankedPlotCounts[static_cast<std::size_t>(rank)])}, rank};
+    const auto found = std::find_if(std::begin(factionSites), std::end(factionSites),
+        [&](const auto& site) { return id == site.id; });
+    if (found == std::end(factionSites)) throw std::invalid_argument("unknown faction site");
+    return *found;
 }
 
 // UNESCO property components 705-001, 705-020 and 705-033, in approach order.
@@ -33,15 +51,10 @@ inline const std::vector<GeographicSite> wudangSites{
     {L"태화궁", 32 + 24.0 / 60 + 1.0 / 3600, 111 + 14.0 / 3600, {CompoundStyle::Wudang, 4}, {}}
 };
 
-// Ordered along the journey through the regional map.
+// Representative sites on the continuous Central Plains route, in travel order.
 inline const std::vector<GeographicSite> jianghuSites{
-    RankedSite(L"무당파", wudangSites[0].latitude, wudangSites[0].longitude, CompoundStyle::Wudang, CompoundRank::Major),
-    RankedSite(L"양양 악씨 세가", 32.04, 112.14, CompoundStyle::Manor, CompoundRank::Regional),
-    RankedSite(L"소림파", 34 + 30.0 / 60 + 26.06 / 3600, 112 + 56.0 / 60 + 7.85 / 3600, CompoundStyle::Shaolin, CompoundRank::Major),
-    RankedSite(L"개봉 개방 분타", 34.80, 114.31, CompoundStyle::Guild, CompoundRank::Branch),
-    RankedSite(L"봉양 철씨 세가", 32.88, 117.53, CompoundStyle::Manor, CompoundRank::Branch),
-    RankedSite(L"휘주 허씨 세가", 29 + 54.0 / 60 + 16.0 / 3600, 117 + 59.0 / 60 + 15.0 / 3600, CompoundStyle::Huizhou, CompoundRank::Regional),
-    RankedSite(L"동정 수운문", 29.37, 113.13, CompoundStyle::River, CompoundRank::Regional)
+    FindFactionSite("wudang"), FindFactionSite("zhuge"), FindFactionSite("shaolin"), FindFactionSite("beggars"),
+    FindFactionSite("nangong"), FindFactionSite("white_lotus"), FindFactionSite("yangtze")
 };
 
 inline std::vector<CompoundProfile> CompoundProfiles(const std::vector<GeographicSite>& sites)
@@ -58,6 +71,8 @@ inline std::vector<std::size_t> SiteCells(const std::vector<GeographicSite>& sit
     std::vector<std::size_t> cells;
     for (const auto& site : sites)
     {
+        if (site.longitude < west || site.longitude >= east || site.latitude < south || site.latitude >= north)
+            throw std::invalid_argument("faction coordinates outside this map");
         const auto x = static_cast<std::size_t>((site.longitude - west) / (east - west) * width);
         const auto y = static_cast<std::size_t>((site.latitude - south) / (north - south) * depth);
         cells.push_back(y * width + x);
@@ -76,4 +91,9 @@ inline std::vector<std::size_t> JianghuSiteCells(int width, int depth)
     return SiteCells(jianghuSites, width, depth, 110.5, 118.5, 29.25, 35.25);
 }
 
+inline std::vector<std::size_t> LocalFactionWaypoints(int width, int depth)
+{
+    const auto center = static_cast<std::size_t>(depth / 2) * width + width / 2;
+    return {center - static_cast<std::size_t>((std::min)(6, depth / 2)) * width, center};
+}
 }

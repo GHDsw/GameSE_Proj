@@ -6,6 +6,8 @@
 #include "MacroTerrain.h"
 #include "PlayerMovement.h"
 #include "VillageMap.h"
+#include "WudangSites.h"
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -17,7 +19,8 @@ class ModulePrototype final : public Actor
 {
 public:
     explicit ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro = {},
-        std::vector<MacroTerrain> expansionTemplates = {}, ModuleWorld world = ModuleWorld::Expanded);
+        std::vector<MacroTerrain> expansionTemplates = {}, ModuleWorld world = ModuleWorld::Expanded,
+        std::filesystem::path assetDirectory = {});
     void Regenerate(std::uint64_t seed);
     void Tick(double seconds, world::MovementInput input);
     void Key(unsigned char key);
@@ -47,6 +50,9 @@ private:
     void Attack(Strike kind);
     void MoveEnemy(double seconds);
     void InteractWithResident(bool help);
+    std::size_t DestinationCount() const;
+    void MoveToDestination();
+    bool OpenFactionRegion(const GeographicSite& site);
     double PlayerHeight() const;
     int PreviewWidth() const;
     int PreviewDepth() const;
@@ -85,6 +91,19 @@ private:
     std::vector<MacroTerrain> expansionTemplates_;
     std::vector<std::vector<std::size_t>> routes_;
     std::vector<std::size_t> siteCells_;
+    std::vector<GeographicSite> activeSites_;
+    std::vector<const GeographicSite*> remoteSites_;
+    const GeographicSite* localFaction_ = nullptr;
+    struct RegionalState
+    {
+        MacroTerrain terrain;
+        VillageMap villages;
+        Point player;
+        std::uint64_t seed;
+    };
+    std::optional<RegionalState> regionalState_;
+    std::filesystem::path assetDirectory_;
+    std::wstring destinationError_;
     CompoundLayout compounds_;
     std::vector<unsigned> approach_;
     std::size_t destination_ = 0;

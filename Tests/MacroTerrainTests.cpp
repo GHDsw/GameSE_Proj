@@ -510,13 +510,13 @@ int main()
         const auto jianghuTerrain = GenerateMacroTerrain({}, [&](double wx, double wy)
         { return jianghu.Height(static_cast<float>(wx), static_cast<float>(world::WuyiMap::extent - wy)); });
         const auto strongholds = JianghuSiteCells(64, 64);
-        Require(strongholds == std::vector<std::size_t>{34 * 64 + 5, 29 * 64 + 13, 56 * 64 + 19,
-            59 * 64 + 30, 38 * 64 + 56, 6 * 64 + 59, 1 * 64 + 21},
+        Require(strongholds == std::vector<std::size_t>{34 * 64 + 5, 29 * 64 + 12, 56 * 64 + 19,
+            59 * 64 + 30, 27 * 64 + 53, 3 * 64 + 43, 1 * 64 + 21},
             "regional landmarks retain their fixed east and north ordering");
         const auto regionalProfiles = CompoundProfiles(jianghuSites);
         std::vector<std::size_t> plotBudgets;
         for (const auto& profile : regionalProfiles) plotBudgets.push_back(profile.plotCount);
-        Require(plotBudgets == std::vector<std::size_t>{13, 9, 13, 5, 5, 9, 9},
+        Require(plotBudgets == std::vector<std::size_t>{13, 13, 13, 5, 13, 9, 9},
             "major, regional and local sites have consistently ranked plot budgets");
         auto province = GenerateTerrainPreview(jianghuTerrain, 0, 0, wudangSettings, 20261116, strongholds);
         CheckRoutes(province);
@@ -546,6 +546,20 @@ int main()
                 }
         for (const auto cell : strongholds) Require(linked[cell], "all fixed factions share the road network");
         for (const auto& village : settlements.villages) Require(linked[village.center], "all villages connect to the road network");
+        std::set<std::string_view> factionIds;
+        for (const auto& site : factionSites)
+        {
+            Require(factionIds.insert(site.id).second, "faction IDs are unique");
+            const world::WuyiMap localDem(std::filesystem::path("SimpleGame/Assets/FactionTerrain") / (std::string(site.id) + ".bin"));
+            const auto localTerrain = GenerateMacroTerrain({}, [&](double wx, double wy)
+            { return localDem.Height(static_cast<float>(wx), static_cast<float>(world::WuyiMap::extent - wy)); });
+            const auto localRoute = LocalFactionWaypoints(wudangSettings.width, wudangSettings.depth);
+            auto local = GenerateTerrainPreview(localTerrain, 0, 0, wudangSettings, 20261116, localRoute);
+            const auto placement = CheckCompounds(local, {localRoute.back()}, {site.profile});
+            const auto [gate, entrance] = placement.sites.front();
+            Require(local.map.Sample(local.map.Edge(gate, entrance, 5.5)).has_value(), "each faction spawn is walkable");
+        }
+        Require(factionIds.size() == 47, "every requested faction has a baked local terrain and a walkable site");
         const world::WuyiMap dem("SimpleGame/Assets/WuyiElevation.bin");
         const auto terrain = GenerateMacroTerrain({}, [&](double x0, double y0)
         {

@@ -175,6 +175,7 @@
     <ClInclude Include="World\VillageMap.h" />
     <ClInclude Include="World\MacroTerrain.h" />
     <ClInclude Include="World\WudangSites.h" />
+    <None Include="World\FactionSites.inc" />
     <ClInclude Include="World\CompoundLayout.h" />
     <ClInclude Include="World\ModulePrototype.h" />
     <ClInclude Include="World\Hydrology.h" />
@@ -249,9 +250,11 @@
       <RuntimeAssets Include="$(ProjectDir)Assets\HuangshanRegion.bin;$(ProjectDir)Assets\HuangshanRegion.json;$(ProjectDir)Assets\HuaiPlainRegion.bin;$(ProjectDir)Assets\HuaiPlainRegion.json" />
       <RuntimeLibraries Include="$(ProjectDir)..\x64\$(Configuration)\*.dll" Condition="'$(Platform)'=='x64'" />
       <RuntimeLibraries Include="$(ProjectDir)..\$(Configuration)\*.dll" Condition="'$(Platform)'=='Win32'" />
+      <FactionAssets Include="$(ProjectDir)Assets\FactionTerrain\*.bin;$(ProjectDir)Assets\FactionTerrain\*.txt" />
     </ItemGroup>
     <Copy SourceFiles="@(RuntimeShaders)" DestinationFolder="$(OutDir)Shaders" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(RuntimeAssets)" DestinationFolder="$(OutDir)Assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(FactionAssets)" DestinationFolder="$(OutDir)Assets\FactionTerrain" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(RuntimeLibraries)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
 </Project>

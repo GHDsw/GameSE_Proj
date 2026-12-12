@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "ModulePrototype.h"
 #include "TerrainPresentation.h"
-#include "WudangSites.h"
+#include "WuyiMap.h"
 
 #include <algorithm>
 #include <charconv>
@@ -179,8 +179,9 @@ void DrawFigureMesh(Renderer& renderer, const world::CameraView& camera, Point p
 }
 
 ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro,
-    std::vector<MacroTerrain> expansionTemplates, ModuleWorld world)
-    : Actor({}, 0, {}), macro_(std::move(macro)), expansionTemplates_(std::move(expansionTemplates)), world_(world)
+    std::vector<MacroTerrain> expansionTemplates, ModuleWorld world, std::filesystem::path assetDirectory)
+    : Actor({}, 0, {}), macro_(std::move(macro)), expansionTemplates_(std::move(expansionTemplates)),
+      assetDirectory_(std::move(assetDirectory)), world_(world)
 {
     if (macro_)
     {
@@ -194,18 +195,38 @@ ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain>
 void ModulePrototype::Regenerate(std::uint64_t seed)
 {
     siteCells_.clear();
+    activeSites_.clear();
+    remoteSites_.clear();
     compounds_ = {};
     approach_.clear();
     destination_ = 0;
     destinationsOpen_ = false;
+    destinationError_.clear();
     if (macro_)
     {
         MapSettings settings;
         settings.width = fullMap_ ? macro_->settings.width : PreviewWidth();
         settings.depth = fullMap_ ? macro_->settings.depth : PreviewDepth();
-        if (fullMap_ && world_ == ModuleWorld::Wudang) siteCells_ = WudangSiteCells(settings.width, settings.depth);
-        if (fullMap_ && world_ == ModuleWorld::Jianghu) siteCells_ = JianghuSiteCells(settings.width, settings.depth);
-        auto preview = GenerateTerrainPreview(*macro_, fullMap_ ? 0 : regionX_, fullMap_ ? 0 : regionY_, settings, seed, siteCells_);
+        auto waypoints = std::vector<std::size_t>{};
+        if (fullMap_ && localFaction_)
+        {
+            activeSites_ = {*localFaction_};
+            waypoints = LocalFactionWaypoints(settings.width, settings.depth);
+            siteCells_ = {waypoints.back()};
+        }
+        else if (fullMap_ && world_ == ModuleWorld::Wudang)
+        {
+            activeSites_ = wudangSites;
+            siteCells_ = WudangSiteCells(settings.width, settings.depth);
+            waypoints = siteCells_;
+        }
+        else if (fullMap_ && world_ == ModuleWorld::Jianghu)
+        {
+            activeSites_ = jianghuSites;
+            siteCells_ = JianghuSiteCells(settings.width, settings.depth);
+            waypoints = siteCells_;
+        }
+        auto preview = GenerateTerrainPreview(*macro_, fullMap_ ? 0 : regionX_, fullMap_ ? 0 : regionY_, settings, seed, waypoints);
         map_ = std::move(preview.map);
         routes_ = std::move(preview.routes);
     }
@@ -220,12 +241,16 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     std::vector<std::size_t> reservedPlots;
     if (!siteCells_.empty())
     {
-        const auto& sites = world_ == ModuleWorld::Jianghu ? jianghuSites : wudangSites;
-        compounds_ = PlaceCompounds(map_, routes_.front(), siteCells_, CompoundProfiles(sites));
+        compounds_ = PlaceCompounds(map_, routes_.front(), siteCells_, CompoundProfiles(activeSites_));
         for (const auto& entry : compounds_.plots) reservedPlots.push_back(entry.first);
     }
-    villageMap_ = macro_ && fullMap_ ? GenerateVillages(map_, seed, {}, reservedPlots) : VillageMap{};
+    villageMap_ = macro_ && fullMap_ && !localFaction_ ? GenerateVillages(map_, seed, {}, reservedPlots) : VillageMap{};
     if (!siteCells_.empty()) approach_ = BuildSettlementRoads(map_, routes_.front(), villageMap_);
+    if (fullMap_ && world_ == ModuleWorld::Jianghu && !assetDirectory_.empty())
+        for (const auto& faction : factionSites)
+            if (std::none_of(activeSites_.begin(), activeSites_.end(), [&](const auto& active)
+                { return std::string_view(active.id) == faction.id; }))
+                remoteSites_.push_back(&faction);
     nextVillage_ = 0;
     villageVisitLimit_ = 0;
     villageFeedback_.clear();
@@ -305,8 +330,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         const auto arena = map_.Placed(cell, model.arena);
         const auto plot = compounds_.plots.find(cell);
         const bool inCompound = plot != compounds_.plots.end();
-        const auto& sites = world_ == ModuleWorld::Jianghu ? jianghuSites : wudangSites;
-        const auto style = inCompound ? sites[plot->second.site].profile.style : CompoundStyle::Wudang;
+        const auto style = inCompound ? activeSites_[plot->second.site].profile.style : CompoundStyle::Wudang;
         const auto& palette = compoundPalettes[static_cast<std::size_t>(style)];
         const unsigned approach = cell < approach_.size() ? approach_[cell] : 0;
         const unsigned internal = inCompound ? plot->second.links : 0;
@@ -470,8 +494,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         if (const auto* footprints = map_.CompoundFootprints(cell))
         {
             const auto& plot = compounds_.plots.at(cell);
-            const auto& sites = world_ == ModuleWorld::Jianghu ? jianghuSites : wudangSites;
-            const auto& plan = GetCompoundPlotPlan(sites[plot.site].profile.style, plot.use);
+            const auto& plan = GetCompoundPlotPlan(activeSites_[plot.site].profile.style, plot.use);
             for (std::size_t i = 0; i < footprints->size(); ++i)
                 Plate((*footprints)[i], level + plan.buildings[i].wallHeight + plan.buildings[i].roofHeight + 0.25,
                     {1, 0.42f, 0.31f, 0.40f}, draw);
@@ -664,16 +687,84 @@ void ModulePrototype::VisitNextVillage()
 
 void ModulePrototype::ToggleDestinations()
 {
-    if (editingSeed_ || (siteCells_.empty() && villageMap_.villages.empty())) return;
+    if (editingSeed_ || !DestinationCount()) return;
     destinationsOpen_ = !destinationsOpen_;
+}
+
+std::size_t ModulePrototype::DestinationCount() const
+{
+    return siteCells_.size() + villageMap_.villages.size() + remoteSites_.size() + regionalState_.has_value();
 }
 
 void ModulePrototype::SelectDestination(int step)
 {
-    const auto count = siteCells_.size() + villageMap_.villages.size();
     if (!destinationsOpen_) return;
-    if (step < 0) destination_ = destination_ ? destination_ - 1 : count - 1;
-    else if (step > 0) destination_ = (destination_ + 1) % count;
+    const auto count = static_cast<int>(DestinationCount());
+    destination_ = (static_cast<int>(destination_) + step % count + count) % count;
+}
+
+bool ModulePrototype::OpenFactionRegion(const GeographicSite& site)
+{
+    MacroTerrain terrain;
+    try
+    {
+        const world::WuyiMap dem(assetDirectory_ / "FactionTerrain" / (std::string(site.id) + ".bin"));
+        terrain = GenerateMacroTerrain({}, [&](double x, double y)
+        { return dem.Height(static_cast<float>(x), static_cast<float>(world::WuyiMap::extent - y)); });
+    }
+    catch (const std::exception& error)
+    {
+        destinationError_ = L"선택한 거점의 지형 파일을 읽지 못했습니다.";
+        std::cerr << site.id << " | " << error.what() << '\n';
+        return false;
+    }
+    if (!regionalState_) regionalState_ = RegionalState{std::move(*macro_), std::move(villageMap_), player_, seed_};
+    macro_ = std::move(terrain);
+    localFaction_ = &site;
+    atlasMode_ = 0;
+    Regenerate(seed_);
+    const auto& gate = compounds_.sites.front();
+    player_ = map_.Edge(gate.gate, gate.entrance, 5.5);
+    return true;
+}
+
+void ModulePrototype::MoveToDestination()
+{
+    if (destination_ < compounds_.sites.size())
+    {
+        const auto& site = compounds_.sites[destination_];
+        player_ = map_.Edge(site.gate, site.entrance, 5.5);
+    }
+    else
+    {
+        const auto index = destination_ - siteCells_.size();
+        if (index < villageMap_.villages.size()) player_ = map_.Center(villageMap_.villages[index].center);
+        else
+        {
+            const auto remote = index - villageMap_.villages.size();
+            if (remote < remoteSites_.size())
+            {
+                if (!OpenFactionRegion(*remoteSites_[remote])) return;
+            }
+            else if (regionalState_)
+            {
+                auto regional = std::move(*regionalState_);
+                regionalState_.reset();
+                localFaction_ = nullptr;
+                macro_ = std::move(regional.terrain);
+                atlasMode_ = 0;
+                Regenerate(regional.seed);
+                villageMap_ = std::move(regional.villages);
+                player_ = regional.player;
+            }
+        }
+    }
+    destinationsOpen_ = false;
+    destinationError_.clear();
+    atlasMode_ = 0;
+    strikeTimer_ = 0;
+    villageFeedback_.clear();
+    PrepareNearby();
 }
 
 void ModulePrototype::InteractWithResident(bool help)
@@ -719,20 +810,7 @@ void ModulePrototype::Key(unsigned char key)
 {
     if (destinationsOpen_)
     {
-        if (key == '\r' || key == '\n')
-        {
-            if (destination_ < compounds_.sites.size())
-            {
-                const auto& site = compounds_.sites[destination_];
-                player_ = map_.Edge(site.gate, site.entrance, 5.5);
-            }
-            else player_ = map_.Center(villageMap_.villages[destination_ - siteCells_.size()].center);
-            destinationsOpen_ = false;
-            atlasMode_ = 0;
-            strikeTimer_ = 0;
-            villageFeedback_.clear();
-            PrepareNearby();
-        }
+        if (key == '\r' || key == '\n') MoveToDestination();
         return;
     }
     if (editingSeed_)
@@ -823,6 +901,7 @@ int ModulePrototype::PreviewWidth() const { return (std::min)(previewModules, ma
 int ModulePrototype::PreviewDepth() const { return (std::min)(previewModules, macro_->settings.depth); }
 void ModulePrototype::TogglePreviewSize()
 {
+    if (localFaction_) return;
     if (!macro_ || editingSeed_) return;
     fullMap_ = !fullMap_;
     if (!fullMap_ && atlasMode_ == 6) atlasMode_=5;
@@ -859,28 +938,40 @@ void ModulePrototype::Follow(world::CameraView& camera) const
 DebugPanelData ModulePrototype::Diagnostics() const
 {
     DebugPanelData panel;
-    const auto& sites = world_ == ModuleWorld::Jianghu ? jianghuSites : wudangSites;
     if (destinationsOpen_)
     {
         panel.heading = L"이동할 거점 선택";
-        const auto count = siteCells_.size() + villageMap_.villages.size();
+        const auto count = DestinationCount();
+        const auto villageEnd = siteCells_.size() + villageMap_.villages.size();
         const auto first = destination_ / 7 * 7;
         panel.selectedRow = destination_ - first;
         for (auto i = first; i < (std::min)(first + 7, count); ++i)
         {
-            auto name = i < siteCells_.size() ? std::wstring(sites[i].name)
-                : L"마을 " + std::to_wstring(i - siteCells_.size() + 1);
-            if (i < siteCells_.size() && sites[i].rank)
+            const GeographicSite* site = nullptr;
+            std::wstring name;
+            if (i < siteCells_.size()) site = &activeSites_[i];
+            else if (i < villageEnd) name = L"마을 " + std::to_wstring(i - siteCells_.size() + 1);
+            else if (i - villageEnd < remoteSites_.size()) site = remoteSites_[i - villageEnd];
+            else name = L"중원 강호로 돌아가기";
+            if (site)
             {
-                name += L"  ·  ";
-                name += rankNames[static_cast<std::size_t>(*sites[i].rank)];
+                name = site->name;
+                if (site->rank)
+                {
+                    name += L"  ·  ";
+                    name += rankNames[static_cast<std::size_t>(*site->rank)];
+                }
+                if (i >= villageEnd) name += L"  ·  지역 이동";
             }
             panel.rows.push_back((i == destination_ ? L"▶  " : L"     ") + name);
         }
-        panel.controls = L"↑↓ 선택   Enter 이동   Esc / F7 닫기";
+        if (regionalState_ && destination_ + 1 < count)
+            panel.feedback = {L"↑를 첫 항목에서 누르면 중원 복귀를 선택합니다."};
+        if (!destinationError_.empty()) panel.feedback = {destinationError_};
+        panel.controls = L"↑↓ 선택   PageUp/Down 페이지   Enter 이동";
         return panel;
     }
-    panel.heading = world_ == ModuleWorld::Wudang ? L"무당산  ·  지형 디버그" :
+    panel.heading = localFaction_ ? localFaction_->name : world_ == ModuleWorld::Wudang ? L"무당산  ·  지형 디버그" :
         world_ == ModuleWorld::Jianghu ? L"중원 강호  ·  지형 디버그" : L"강호  ·  지형 디버그";
     const auto add = [&](const auto&... values)
     {
@@ -931,13 +1022,15 @@ DebugPanelData ModulePrototype::Diagnostics() const
         const auto plot = compounds_.plots.find(ground->module);
         if (plot != compounds_.plots.end())
         {
-            const auto& site = sites[plot->second.site];
+            const auto& site = activeSites_[plot->second.site];
             add(L"거점  ", site.name);
             if (site.rank)
             {
                 const auto size = std::count_if(compounds_.plots.begin(), compounds_.plots.end(), [&](const auto& entry)
                 { return entry.second.site == plot->second.site; });
                 add(rankNames[static_cast<std::size_t>(*site.rank)], L"  ·  ", size, L"타일");
+                add(site.location);
+                if (debug_) add(basisNames[static_cast<std::size_t>(site.basis)]);
             }
             add(GetCompoundPlotPlan(site.profile.style, plot->second.use).name);
         }
@@ -1182,11 +1275,10 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
             const auto tint = Shade(TerrainTint(cell.terrain), static_cast<float>(0.78 + 0.5 * level / (level + 6)));
             rectangle(x, y, size, size, tint);
         }
-        const auto& sites = world_ == ModuleWorld::Jianghu ? jianghuSites : wudangSites;
         for (const auto& [index, plot] : compounds_.plots)
         {
             const auto& cell = map_.Modules()[index];
-            const auto& palette = compoundPalettes[static_cast<std::size_t>(sites[plot.site].profile.style)];
+            const auto& palette = compoundPalettes[static_cast<std::size_t>(activeSites_[plot.site].profile.style)];
             rectangle(x0 + (cell.x + 0.08f) * size, y0 + (cell.y + 0.08f) * size,
                 size * 0.84f, size * 0.84f, IsCompoundCourt(plot.use) ? palette.stone : palette.roof);
         }

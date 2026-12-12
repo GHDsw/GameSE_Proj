@@ -415,6 +415,18 @@ int main()
         CheckPreparedTemplate();
         CheckBoundaryTransition();
         CheckExpandedVillages();
+        const world::WuyiMap wudang("SimpleGame/Assets/WudangElevation.bin");
+        const auto wudangTerrain = GenerateMacroTerrain({}, [&](double wx, double wy)
+        { return wudang.Height(static_cast<float>(wx), static_cast<float>(world::WuyiMap::extent - wy)); });
+        Require(wudangTerrain.maximum - wudangTerrain.minimum > 1000,
+            "the baked Wudang region retains mountain relief on the game sampling grid");
+        MapSettings wudangSettings;
+        wudangSettings.width = wudangTerrain.settings.width;
+        wudangSettings.depth = wudangTerrain.settings.depth;
+        const auto wudangPreview = GenerateTerrainPreview(wudangTerrain, 0, 0, wudangSettings, 20261116);
+        CheckRoutes(wudangPreview);
+        CheckVillages(wudangPreview.map, 20261116);
+        Require(!wudangPreview.map.PreviewCell(64, 32), "the Wudang map ends at the baked crop");
         const world::WuyiMap dem("SimpleGame/Assets/WuyiElevation.bin");
         const auto terrain = GenerateMacroTerrain({}, [&](double x0, double y0)
         {

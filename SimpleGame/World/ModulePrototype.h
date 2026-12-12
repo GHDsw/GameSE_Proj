@@ -9,11 +9,13 @@
 
 namespace wuxia
 {
+enum class ModuleWorld { Expanded, Wudang };
+
 class ModulePrototype final : public Actor
 {
 public:
     explicit ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro = {},
-        std::vector<MacroTerrain> expansionTemplates = {});
+        std::vector<MacroTerrain> expansionTemplates = {}, ModuleWorld world = ModuleWorld::Expanded);
     void Regenerate(std::uint64_t seed);
     void Tick(double seconds, world::MovementInput input);
     void Key(unsigned char key);
@@ -70,6 +72,7 @@ private:
     std::vector<std::vector<std::size_t>> routes_;
     int regionX_ = 0, regionY_ = 0, atlasMode_ = 0;
     bool fullMap_ = true;
+    ModuleWorld world_;
     std::uint64_t seed_ = 0;
     Geometry geometry_;
     std::map<BlockKey, Geometry> expansionGeometry_;

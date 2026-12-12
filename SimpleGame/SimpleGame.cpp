@@ -860,7 +860,7 @@ std::filesystem::path WuyiElevationPath()
 }
 int main(int argc, char** argv)
 {
-    bool wuyiMap = false, moduleOnly = false, syntheticDem = false;
+    bool wuyiMap = false, wudangDem = false, moduleOnly = false, syntheticDem = false;
     for (int i = 1; i < argc; ++i)
     {
         constexpr const char* imagePrefix = "--verify-render-cache-image=";
@@ -871,11 +871,13 @@ int main(int argc, char** argv)
         const bool travelCapture = std::strncmp(argv[i], travelCapturePrefix, std::strlen(travelCapturePrefix)) == 0;
         const bool procedural = std::strcmp(argv[i], "--procedural-world") == 0;
         const bool wuyi = std::strcmp(argv[i], "--wuyi-world") == 0;
+        const bool wudang = std::strcmp(argv[i], "--wudang-dem") == 0;
         const bool oldModules = std::strcmp(argv[i], "--module-only") == 0;
         const bool synthetic = std::strcmp(argv[i], "--synthetic-dem") == 0;
-        if (verify || image || travel || travelCapture || procedural || wuyi || oldModules || synthetic)
+        if (verify || image || travel || travelCapture || procedural || wuyi || wudang || oldModules || synthetic)
         {
             wuyiMap |= wuyi;
+            wudangDem |= wudang;
             moduleOnly |= oldModules;
             syntheticDem |= synthetic;
             gProceduralWorld |= procedural;
@@ -888,6 +890,11 @@ int main(int argc, char** argv)
         }
     }
     argv[argc] = nullptr;
+    if (wudangDem && (wuyiMap || moduleOnly || syntheticDem || gProceduralWorld || gVerifyRenderCache || gVerifyTravel))
+    {
+        std::cerr << "--wudang-dem must be used alone.\n";
+        return 1;
+    }
     if (gVerifyRenderCache && gVerifyTravel)
     {
         std::cerr << "Select one terrain verification mode.\n";
@@ -913,7 +920,15 @@ int main(int argc, char** argv)
         {
             std::optional<wuxia::MacroTerrain> macro;
             std::vector<wuxia::MacroTerrain> expansionTemplates;
-            if (!moduleOnly)
+            if (wudangDem)
+            {
+                const auto asset = WuyiElevationPath().parent_path() / "WudangElevation.bin";
+                const world::WuyiMap dem(asset);
+                macro = wuxia::GenerateMacroTerrain({}, [&](double x, double y)
+                { return dem.Height(static_cast<float>(x), static_cast<float>(world::WuyiMap::extent - y)); });
+                std::cout << "무당산 | 사전 변환한 실지형 사용\n";
+            }
+            else if (!moduleOnly)
             {
                 const auto asset = WuyiElevationPath();
                 if (!syntheticDem && std::filesystem::exists(asset))
@@ -941,7 +956,8 @@ int main(int argc, char** argv)
                     macro = wuxia::GenerateMacroTerrain({}, wuxia::SyntheticElevation);
                 }
             }
-            auto prototype = std::make_unique<wuxia::ModulePrototype>(20261116, std::move(macro), std::move(expansionTemplates));
+            auto prototype = std::make_unique<wuxia::ModulePrototype>(20261116, std::move(macro),
+                std::move(expansionTemplates), wudangDem ? wuxia::ModuleWorld::Wudang : wuxia::ModuleWorld::Expanded);
             gModulePrototype = prototype.get();
             gScene.AddRootActor(std::move(prototype));
             gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, true));

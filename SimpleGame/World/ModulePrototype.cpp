@@ -73,8 +73,8 @@ void DrawFace(Renderer& renderer, const Face& face, RenderTint color, const worl
 }
 
 ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro,
-    std::vector<MacroTerrain> expansionTemplates)
-    : Actor({}, 0, {}), macro_(std::move(macro)), expansionTemplates_(std::move(expansionTemplates))
+    std::vector<MacroTerrain> expansionTemplates, ModuleWorld world)
+    : Actor({}, 0, {}), macro_(std::move(macro)), expansionTemplates_(std::move(expansionTemplates)), world_(world)
 {
     if (macro_)
     {
@@ -97,7 +97,7 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
         routes_ = std::move(preview.routes);
     }
     else map_ = ModuleMap::Generate({}, seed);
-    if (macro_ && fullMap_)
+    if (macro_ && fullMap_ && world_ == ModuleWorld::Expanded)
     {
         if (expansionTemplates_.empty())
             map_.EnableExpansion(seed, MakeDemExpansionSource(*macro_,seed), DemExpansionBlend(*macro_));
@@ -328,7 +328,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
 
 void ModulePrototype::PrepareNearby()
 {
-    if (!macro_ || !fullMap_) return;
+    if (!macro_ || !fullMap_ || world_ != ModuleWorld::Expanded) return;
     constexpr double blockMeters = renderBlockModules * moduleSize;
     const BlockKey current{static_cast<std::int64_t>(std::floor(player_.x / blockMeters)),
         static_cast<std::int64_t>(std::floor(player_.y / blockMeters))};
@@ -545,7 +545,7 @@ void ModulePrototype::ToggleDebug() { debug_ = !debug_; }
 void ModulePrototype::CycleAtlas()
 {
     if (!macro_) return;
-    atlasMode_ = (atlasMode_ + 1) % (fullMap_ ? 7 : 6);
+    atlasMode_ = (atlasMode_ + 1) % (fullMap_ && world_ == ModuleWorld::Expanded ? 7 : 6);
     if (atlasMode_ == 6)
     {
         const auto& cell=map_.Modules()[map_.Sample(player_)->module];
@@ -613,7 +613,8 @@ std::wstring ModulePrototype::Title(double fps) const
     const auto ground = map_.Sample(player_);
     const auto& module = map_.Modules()[ground->module];
     std::wostringstream title;
-    title << L"모듈 강호 " << map_.Settings().width << L'×' << map_.Settings().depth << L" | 시드 " << seed_;
+    title << (world_ == ModuleWorld::Wudang ? L"무당산 " : L"모듈 강호 ")
+        << map_.Settings().width << L'×' << map_.Settings().depth << L" | 시드 " << seed_;
     if (editingSeed_) title << L" | 시드 입력 " << std::wstring(seedInput_.begin(), seedInput_.end()) << L" (Enter 적용)";
     else if (atlasMode_)
     {

@@ -1,5 +1,27 @@
 # 무이산 DEM 기반 모듈 맵
 
+## 무당산 사전 변환 맵
+
+Visual Studio에서 SimpleGame의 실행 인수에 `--wudang-dem`을 추가한다. 무당산용 64×64 모듈 월드가 열리며, WASD로 이동하고 F4로 고도·지형·경로 지도를 확인할 수 있다. F6은 생성된 마을을 순회한다.
+
+무당산 모드는 빌드 시 복사된 `Assets/WudangElevation.bin`을 한 번 읽어 플레이용 모듈을 구성한다. 중국 전역 원본은 개발용 자료로 보관한다. 게임에는 무당산의 유한 범위만 적용되며 기존 DEM 템플릿의 확장 생성은 기본 무이산 모드에서 사용한다.
+
+### 원본 보관과 재변환
+
+- 전국 자료는 `.build/china-dem/glo90`에 보관한다. `glo90-manifest.json`은 Natural Earth 1:50m China 경계를 덮는 후보와 Copernicus 공개 목록에서 확인한 타일을 기록한다. 경계 후보 두 칸은 공개 목록에 없으므로 누락 목록에 표시했다. 이 경계는 다운로드 범위를 고르기 위한 기준이다. [Natural Earth 경계](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson) · [Copernicus 타일 형식](https://copernicus-dem-30m.s3.amazonaws.com/readme.html)
+- 무당산 상세 원본은 `.build/china-dem/glo30`의 N32 E110과 N32 E111이다. 두 파일을 이 폴더에 두고 아래 명령으로 게임 에셋을 다시 만들 수 있다. 무당산 변환에는 NumPy와 Pillow를 사용한다.
+- 원본 좌표 중심은 북위 32.455°, 동경 111.066°다. 72m 간격 257×257 표본은 약 18.43km 폭이다. 게임에서는 이 전체 범위를 한 변 2.048km의 모듈 월드에 적용한다. 현악문·자소궁·태화궁의 실제 좌표가 잘라낸 범위에 들어온다. 건물과 사찰의 형상은 후속 거점 배치에서 사용한다. [유네스코 무당산 좌표](https://whc.unesco.org/en/list/705/maps/)
+
+```powershell
+python Tools/FetchChinaDem.py .build/china-dem
+python Tools/ImportWudangElevation.py .build/china-dem/glo30 SimpleGame/Assets/WudangElevation.bin
+./Tests/VerifyV3Environment.ps1 -Configuration Release -Tests MacroTerrainTests
+```
+
+자료를 재확보할 때는 이미 받은 파일을 재사용한다. 같은 상세 원본에서 재변환한 게임 파일의 SHA-256이 일치했고, 원본 표본 범위는 148~1,579m였다. Release CPU 검사에서 무당산 경로와 마을 배치를 확인했고, 별도 OpenGL 검사에서 출력, 지도 전환, 마을 이동·대화를 확인했다.
+
+### 기본 무이산 DEM 모드
+
 Visual Studio에서 SimpleGame을 빌드하고 실행하면 무이산 DEM에서 변환한 64×64 시작 구역이 열린다. 모듈 4,096개와 32m 모듈 크기를 사용해 시작 구역은 게임 내에서 2,048m × 2,048m가 된다. 원본 고도 파일은 실행 파일 옆 Assets에 복사된다. 출처와 이용 표기는 WuyiElevation.txt, 표본 간격·출처 좌표·변환 버전은 WuyiElevation.json에 기록한다.
 
 ## 지도와 조작

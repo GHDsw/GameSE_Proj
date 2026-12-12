@@ -278,7 +278,8 @@ MacroTerrain GenerateMacroTerrain(MacroSettings settings, const ElevationSource&
     return result;
 }
 
-TerrainPreview GenerateTerrainPreview(const MacroTerrain& terrain, int x, int y, MapSettings settings, std::uint64_t seed)
+TerrainPreview GenerateTerrainPreview(const MacroTerrain& terrain, int x, int y, MapSettings settings,
+    std::uint64_t seed, const std::vector<std::size_t>& waypoints)
 {
     if (settings.width <= 0 || settings.depth <= 0 || x < 0 || y < 0
         || x > terrain.settings.width - settings.width || y > terrain.settings.depth - settings.depth)
@@ -313,29 +314,49 @@ TerrainPreview GenerateTerrainPreview(const MacroTerrain& terrain, int x, int y,
         return 1 + grade * grade + cliff;
     };
     using Entry = std::pair<double, std::size_t>;
-    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
-    std::vector<double> distance(size, infinity);
+    const auto anchors = waypoints.empty() ? std::vector<std::size_t>{start, goal} : waypoints;
+    if (std::any_of(anchors.begin(), anchors.end(), [&](std::size_t cell) { return cell >= size; }))
+        throw std::invalid_argument("terrain waypoint outside grid");
+    start = anchors.front();
+    std::vector<std::size_t> primary{start};
+    std::vector<bool> reserved(size), used(size);
+    for (auto cell : anchors) reserved[cell] = true;
+    used[start] = true;
     std::vector<std::size_t> parent(size, noCell);
-    distance[start] = 0;
-    queue.emplace(local.Distance(start, goal), start);
-    while (!queue.empty())
+    for (std::size_t segment = 1; segment < anchors.size(); ++segment)
     {
-        const auto [estimate, i] = queue.top(); queue.pop();
-        if (estimate > distance[i] + local.Distance(i, goal)) continue;
-        if (i == goal) break;
-        for (int d = 0; d < 4; ++d)
-            if (const auto next = local.Neighbor(i, d))
-            {
-                const double candidate = distance[i] + cost(i, *next);
-                if (candidate >= distance[*next]) continue;
-                parent[*next] = i; distance[*next] = candidate;
-                queue.emplace(candidate + local.Distance(*next, goal), *next);
-            }
+        const auto from = anchors[segment - 1], target = anchors[segment];
+        if (from == target) continue;
+        if (used[target]) throw std::invalid_argument("terrain route revisits an earlier waypoint");
+        std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+        std::vector<double> distance(size, infinity);
+        distance[from] = 0;
+        queue.emplace(local.Distance(from, target), from);
+        while (!queue.empty())
+        {
+            const auto [estimate, cell] = queue.top();
+            queue.pop();
+            if (estimate > distance[cell] + local.Distance(cell, target)) continue;
+            if (cell == target) break;
+            for (int d = North; d <= West; ++d)
+                if (const auto next = local.Neighbor(cell, d); next && !used[*next] && (!reserved[*next] || *next == target))
+                {
+                    const double candidate = distance[cell] + cost(cell, *next);
+                    if (candidate >= distance[*next]) continue;
+                    parent[*next] = cell;
+                    distance[*next] = candidate;
+                    queue.emplace(candidate + local.Distance(*next, target), *next);
+                }
+        }
+        if (distance[target] == infinity) throw std::runtime_error("no terrain route between fixed waypoints");
+        std::vector<std::size_t> leg;
+        for (auto cell = target; cell != from; cell = parent[cell])
+        {
+            used[cell] = true;
+            leg.push_back(cell);
+        }
+        primary.insert(primary.end(), leg.rbegin(), leg.rend());
     }
-    std::vector<std::size_t> primary;
-    for (auto cell = goal; cell != noCell; cell = parent[cell]) primary.push_back(cell);
-    std::reverse(primary.begin(), primary.end());
-    if (primary.front() != start) throw std::runtime_error("no main terrain route");
 
     std::vector<TerrainPlacement> placement(size);
     std::vector<bool> ready(size);

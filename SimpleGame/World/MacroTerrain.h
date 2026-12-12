@@ -45,5 +45,6 @@ struct TerrainPreview
     int x = 0, y = 0;
     std::vector<std::vector<std::size_t>> routes;
 };
-TerrainPreview GenerateTerrainPreview(const MacroTerrain& terrain, int x, int y, MapSettings settings, std::uint64_t seed);
+TerrainPreview GenerateTerrainPreview(const MacroTerrain& terrain, int x, int y, MapSettings settings,
+    std::uint64_t seed, const std::vector<std::size_t>& waypoints = {});
 }

@@ -1,6 +1,7 @@
 #include "../SimpleGame/World/MacroTerrain.h"
 #include "../SimpleGame/World/VillageMap.h"
 #include "../SimpleGame/World/WuyiMap.h"
+#include "../SimpleGame/World/WudangSites.h"
 
 #include <algorithm>
 #include <array>
@@ -423,9 +424,21 @@ int main()
         MapSettings wudangSettings;
         wudangSettings.width = wudangTerrain.settings.width;
         wudangSettings.depth = wudangTerrain.settings.depth;
-        const auto wudangPreview = GenerateTerrainPreview(wudangTerrain, 0, 0, wudangSettings, 20261116);
+        const auto sites = WudangSiteCells(wudangSettings.width, wudangSettings.depth);
+        const auto wudangPreview = GenerateTerrainPreview(wudangTerrain, 0, 0, wudangSettings, 20261116, sites);
         CheckRoutes(wudangPreview);
-        CheckVillages(wudangPreview.map, 20261116);
+        const auto villages = GenerateVillages(wudangPreview.map, 20261116, {}, sites);
+        Require(villages.villages.size() == 3, "Wudang supports villages around the reserved landmarks");
+        const auto& route = wudangPreview.routes.front();
+        Require(sites == std::vector<std::size_t>{49 * 64 + 52, 21 * 64 + 17, 10 * 64 + 11}
+            && route.front() == sites.front() && route.back() == sites.back()
+            && std::find(route.begin(), route.end(), sites[1]) != route.end(),
+            "Wudang's real coordinates map to the correct east/north cells in approach order");
+        Require(std::none_of(sites.begin(), sites.end(), [&](auto cell) { return villages.occupiedPlots[cell]; }),
+            "procedurally generated villages respect fixed landmark land reservations");
+        const auto alternate = GenerateTerrainPreview(wudangTerrain, 0, 0, wudangSettings, 42, sites);
+        Require(alternate.routes.front() == route && alternate.map.Start() == wudangPreview.map.Start(),
+            "fixed landmark positions and approach route are seed independent");
         Require(!wudangPreview.map.PreviewCell(64, 32), "the Wudang map ends at the baked crop");
         const world::WuyiMap dem("SimpleGame/Assets/WuyiElevation.bin");
         const auto terrain = GenerateMacroTerrain({}, [&](double x0, double y0)

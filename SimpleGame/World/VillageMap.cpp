@@ -134,10 +134,12 @@ std::vector<std::size_t> FlatPlots(const ModuleMap& map, std::size_t center, con
 }
 }
 
-VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed, const std::vector<std::size_t>& fixedSites)
+VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed, const std::vector<std::size_t>& fixedSites,
+    const std::vector<std::size_t>& reservedPlots)
 {
     VillageMap result;
     result.occupiedPlots.resize(map.InitialCount());
+    for (const auto plot : reservedPlots) result.occupiedPlots.at(plot) = true;
     const auto fromStart = WalkDistances(map, map.Start());
     std::vector<VillageRoster> rosters;
     std::vector<std::vector<int>> routes;
@@ -187,6 +189,7 @@ VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed, const std:
         if (!best) break;
         addVillage(*best, FlatPlots(map, *best, result.occupiedPlots));
     }
+    for (const auto plot : reservedPlots) result.occupiedPlots[plot] = false;
     return result;
 }
 

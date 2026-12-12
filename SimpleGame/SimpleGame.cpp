@@ -698,6 +698,7 @@ void RenderScene()
 }
 void Update(int)
 {
+    if (!gRenderer || !glutGetWindow()) return;
     const auto now = Clock::now();
     const double seconds = std::chrono::duration<double>(now - gLastUpdate).count();
     gLastUpdate = now;

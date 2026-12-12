@@ -58,6 +58,40 @@ Renderer::SurfaceVertex ToWorldVertex(Vertex v, RenderTint color)
         color.red, color.green, color.blue, color.alpha};
 }
 
+struct VisibilityProbe { world::ScreenPoint point; float depth; };
+
+bool TriangleCovers(const Renderer::SurfaceVertex& a, const Renderer::SurfaceVertex& b,
+    const Renderer::SurfaceVertex& c, const VisibilityProbe& probe)
+{
+    const float bx = b.point.x - a.point.x, by = b.point.y - a.point.y;
+    const float cx = c.point.x - a.point.x, cy = c.point.y - a.point.y;
+    const float px = probe.point.x - a.point.x, py = probe.point.y - a.point.y;
+    const float area = bx * cy - by * cx;
+    if (std::abs(area) < 1e-5f) return false;
+    const float u = (px * cy - py * cx) / area;
+    const float v = (bx * py - by * px) / area;
+    if (u < 0 || v < 0 || u + v > 1) return false;
+    const float depth = a.depth + u * (b.depth - a.depth) + v * (c.depth - a.depth);
+    return depth < probe.depth - 0.12f;
+}
+
+std::array<VisibilityProbe, 12> PlayerProbes(Point player, double height, world::WorldPosition anchor)
+{
+    std::array<VisibilityProbe, 12> probes{};
+    std::size_t index = 0;
+    for (const float elevation : {0.08f, 0.55f, 1.1f, 1.68f})
+    {
+        const float width = elevation < 0.1f ? 0.72f : elevation > 1.4f ? 0.22f : 0.35f;
+        for (const float lateral : {-width, 0.0f, width})
+        {
+            const auto vertex = ToWorldVertex({{player.x - anchor.x + lateral, player.y - anchor.z - lateral},
+                height + elevation}, {});
+            probes[index++] = {vertex.point, vertex.depth};
+        }
+    }
+    return probes;
+}
+
 void DrawFace(Renderer& renderer, const Face& face, RenderTint color, const world::CameraView& camera, double height)
 {
     const double x0 = camera.position.x + static_cast<double>(camera.offset.x);
@@ -71,6 +105,42 @@ void DrawFace(Renderer& renderer, const Face& face, RenderTint color, const worl
             0.5f + world::TerrainViewDepth(x, y, h) / depthRange, color.red, color.green, color.blue, color.alpha};
     }
     renderer.DrawSurfaceQuad(vertices);
+}
+
+template<class Emit>
+void DrawFigureMesh(Renderer& renderer, const world::CameraView& camera, Point player, double height,
+    Point position, double ground, bool canOcclude, Emit emit)
+{
+    const auto draw = [&](const Face& face, RenderTint color) { DrawFace(renderer, face, color, camera, height); };
+    const auto screen = world::ProjectElevated(static_cast<float>(position.x - player.x),
+        static_cast<float>(position.y - player.y), static_cast<float>(ground - height), 1);
+    if (!canOcclude || std::abs(screen.x) > 3 || std::abs(screen.y) > 4)
+    {
+        emit(draw);
+        return;
+    }
+
+    std::vector<Renderer::SurfaceVertex> mesh;
+    const auto append = [&](const Face& face, RenderTint color)
+    {
+        for (int index : {0, 1, 2, 0, 2, 3})
+        {
+            auto vertex = face[index];
+            vertex.point.x -= camera.position.x;
+            vertex.point.y -= camera.position.z;
+            mesh.push_back(ToWorldVertex(vertex, color));
+        }
+    };
+    emit(append);
+    for (const auto& probe : PlayerProbes(player, height, camera.position))
+        for (std::size_t i = 0; i < mesh.size(); i += 3)
+            if (TriangleCovers(mesh[i], mesh[i + 1], mesh[i + 2], probe))
+            {
+                const auto view = world::MakeTerrainViewTransform(camera.position, camera, static_cast<float>(height), depthRange);
+                renderer.DeferActorOccluder(mesh, view);
+                return;
+            }
+    emit(draw);
 }
 }
 
@@ -142,6 +212,24 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
     geometry.anchor = {originX * meters, originY * meters};
     geometry.surface = std::make_unique<Renderer::RetainedSurface>();
     auto& surface = *geometry.surface;
+    const auto count = [&]() { return static_cast<GLsizei>(surface.vertices.size()); };
+    constexpr std::size_t noGround = static_cast<std::size_t>(-1);
+    const auto recordOccluder = [&](GLint first, std::size_t groundCell)
+    {
+        const auto end = count();
+        if (first == end) return;
+        const auto& point = surface.vertices[first].point;
+        Occluder object{{first, end - first}, groundCell, point.x, point.x, point.y, point.y};
+        for (auto i = first + 1; i < end; ++i)
+        {
+            const auto p = surface.vertices[i].point;
+            object.left = (std::min)(object.left, p.x);
+            object.right = (std::max)(object.right, p.x);
+            object.bottom = (std::min)(object.bottom, p.y);
+            object.top = (std::max)(object.top, p.y);
+        }
+        geometry.occluders.push_back(object);
+    };
     const auto draw = [&](const Face& face, RenderTint color)
     {
         for (const int i : {0, 1, 2, 0, 2, 3})
@@ -160,6 +248,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
     };
     const auto drawTerrain = [&](std::size_t cell)
     {
+        const auto groundStart = count();
         const auto& instance = map_.Modules()[cell];
         const auto& model = ModuleMap::Template(instance.templateId);
         const auto center = map_.Center(cell);
@@ -259,8 +348,10 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         if (site != siteCells_.end())
             Plate({center.x - 6.0, center.y - 6.0, center.x + 6.0, center.y + 6.0},
                 level + 0.035, {0.62f,0.58f,0.52f,1}, draw);
+        recordOccluder(groundStart, cell);
         for (const auto obstacle : model.obstacles)
         {
+            const auto objectStart = count();
             const auto shape = map_.Placed(cell, obstacle);
             if (villagePlot || site != siteCells_.end())
             {
@@ -281,11 +372,13 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 draw({{{b,eave+0.25}, {ridgeA,eave+1.3}, {ridgeB,eave+1.3}, {c,eave+0.25}}}, Shade(roof, 1.17f));
                 draw({{{a,eave+0.25}, {b,eave+0.25}, {ridgeA,eave+1.3}, {ridgeA,eave+1.3}}}, {0.44f,0.30f,0.20f,1});
                 draw({{{c,eave+0.25}, {d,eave+0.25}, {ridgeB,eave+1.3}, {ridgeB,eave+1.3}}}, {0.44f,0.30f,0.20f,1});
+                recordOccluder(objectStart, noGround);
                 continue;
             }
             const double height = 1.6 + (instance.decorationSeed % 5) * 0.20;
             constexpr RenderTint rock{0.56f, 0.57f, 0.55f, 1}, wood{0.53f, 0.34f, 0.21f, 1};
             Box(shape, level, level + height, model.visualStyle ? wood : rock, draw);
+            recordOccluder(objectStart, noGround);
         }
     };
     const auto drawDebug = [&](std::size_t cell)
@@ -311,7 +404,6 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 {0.99f, 0.87f, 0.45f, 0.95f}, draw);
         }
     };
-    const auto count = [&]() { return static_cast<GLsizei>(surface.vertices.size()); };
     for (int y0 = 0; y0 < depth; y0 += renderBlockModules)
         for (int x0 = 0; x0 < width; x0 += renderBlockModules)
         {
@@ -329,10 +421,12 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     }
                 return DrawRange{first, count() - first};
             };
+            const auto firstOccluder = geometry.occluders.size();
             const auto terrain = build(drawTerrain), debug = build(drawDebug);
             if (terrain.count == 0) continue;
             const auto first = surface.vertices[terrain.first].point;
-            RenderBlock block{first.x, first.x, first.y, first.y, terrain, debug};
+            RenderBlock block{first.x, first.x, first.y, first.y, terrain, debug,
+                firstOccluder, geometry.occluders.size()};
             for (GLint i = terrain.first + 1; i < count(); ++i)
             {
                 const auto p = surface.vertices[i].point;
@@ -751,39 +845,55 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
     const world::CameraView& camera, float height) const
 {
     const auto view = world::MakeTerrainViewTransform(geometry.anchor, camera, height, depthRange);
-    const float zoom = camera.pixelsPerMeter;
-    Renderer::TerrainFade fade{0.75f, zoom * 1.5f, (std::max)(2.0f, zoom * 3.6f), 0.28f,
-        0, zoom, true};
-    if (const auto ground = map_.Sample(player_); ground && ground->ramp >= 0)
+    const auto probes = PlayerProbes(player_, height, geometry.anchor);
+    const auto ground = map_.Sample(player_);
+    const auto& vertices = geometry.surface->vertices;
+    const auto inside = [](const VisibilityProbe& probe, const auto& bounds)
     {
-        const int direction = ground->ramp;
-        const auto next = *map_.Neighbor(ground->module, direction);
-        const auto rise = static_cast<float>((map_.Level(next) - map_.Level(ground->module)) / (2 * rampDepth));
-        fade.groundSlopeX = rise * directionX[direction];
-        fade.groundSlopeY = rise * directionY[direction];
-    }
-    const float radiusX = 2 * fade.outerRadius / camera.width, radiusY = 2 * fade.outerRadius / camera.height;
-    const float fadeY = 2 * fade.centerOffsetY / camera.height;
+        return probe.point.x >= bounds.left && probe.point.x <= bounds.right
+            && probe.point.y >= bounds.bottom && probe.point.y <= bounds.top;
+    };
+    const auto covers = [&](const Occluder& object)
+    {
+        if (ground && object.groundCell == ground->module) return false;
+        for (const auto& probe : probes)
+        {
+            if (!inside(probe, object)) continue;
+            for (auto i = object.mesh.first; i < object.mesh.first + object.mesh.count; i += 3)
+                if (TriangleCovers(vertices[i], vertices[i + 1], vertices[i + 2], probe)) return true;
+        }
+        return false;
+    };
     std::vector<GLint> terrainStarts, fadeStarts, debugStarts;
     std::vector<GLsizei> terrainCounts, fadeCounts, debugCounts;
     terrainStarts.reserve(geometry.blocks.size()); terrainCounts.reserve(geometry.blocks.size());
+    const auto opaque = [&](GLint start, GLsizei count)
+    {
+        if (count <= 0) return;
+        terrainStarts.push_back(start);
+        terrainCounts.push_back(count);
+    };
     for (const auto& block : geometry.blocks)
     {
         const float left = block.left * view.scaleX + view.offsetX, right = block.right * view.scaleX + view.offsetX;
         const float bottom = block.bottom * view.scaleY + view.offsetY, top = block.top * view.scaleY + view.offsetY;
         if (right < -1 || left > 1 || top < -1 || bottom > 1) continue;
-        if (right >= -radiusX && left <= radiusX && top >= fadeY - radiusY && bottom <= fadeY + radiusY)
-        {
-            fadeStarts.push_back(block.terrain.first); fadeCounts.push_back(block.terrain.count);
-        }
-        else
-        {
-            terrainStarts.push_back(block.terrain.first); terrainCounts.push_back(block.terrain.count);
-        }
+        auto opaqueStart = block.terrain.first;
+        if (std::any_of(probes.begin(), probes.end(), [&](const auto& probe) { return inside(probe, block); }))
+            for (auto i = block.firstOccluder; i < block.endOccluder; ++i)
+            {
+                const auto& object = geometry.occluders[i];
+                if (!covers(object)) continue;
+                opaque(opaqueStart, object.mesh.first - opaqueStart);
+                fadeStarts.push_back(object.mesh.first);
+                fadeCounts.push_back(object.mesh.count);
+                opaqueStart = object.mesh.first + object.mesh.count;
+            }
+        opaque(opaqueStart, block.terrain.first + block.terrain.count - opaqueStart);
         if (debug_) { debugStarts.push_back(block.debug.first); debugCounts.push_back(block.debug.count); }
     }
     renderer.DrawRetainedSurface(*geometry.surface, terrainStarts, terrainCounts, view, false);
-    renderer.DrawRetainedSurface(*geometry.surface, fadeStarts, fadeCounts, view, false, &fade);
+    renderer.DeferOccluders(*geometry.surface, std::move(fadeStarts), std::move(fadeCounts), view);
     if (debug_)
     {
         if (geometry.debugRoutes.count)
@@ -835,17 +945,18 @@ void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& 
     if (enemy && enemyHealth_ <= 0) return;
     const auto p = enemy ? enemy_ : player_;
     const double h = map_.Sample(p)->elevation, height = PlayerHeight();
-    const auto draw = [&](const Face& face, RenderTint tint) { DrawFace(renderer, face, tint, camera, height); };
     const RenderTint color = enemy ? RenderTint{0.89f, 0.33f, 0.24f, 1} : RenderTint{0.38f, 0.89f, 0.93f, 1};
-    Box({p.x - 0.42, p.y - 0.42, p.x + 0.42, p.y + 0.42}, h, h + 1.4, color, draw);
-    Box({p.x - 0.26, p.y - 0.26, p.x + 0.26, p.y + 0.26}, h + 1.4, h + 1.9, Shade(color, 0.80f), draw);
+    DrawFigureMesh(renderer, camera, player_, height, p, h, enemy, [&](const auto& draw)
+    {
+        Box({p.x - 0.42, p.y - 0.42, p.x + 0.42, p.y + 0.42}, h, h + 1.4, color, draw);
+        Box({p.x - 0.26, p.y - 0.26, p.x + 0.26, p.y + 0.26}, h + 1.4, h + 1.9, Shade(color, 0.80f), draw);
+    });
 }
 
 void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraView& camera) const
 {
     if (atlasMode_ || villageMap_.villages.empty()) return;
     const double height = PlayerHeight();
-    const auto draw = [&](const Face& face, RenderTint tint) { DrawFace(renderer, face, tint, camera, height); };
     constexpr std::array<RenderTint, 6> coats{{{0.67f,0.38f,0.31f,1}, {0.29f,0.39f,0.49f,1},
         {0.57f,0.68f,0.55f,1}, {0.75f,0.58f,0.29f,1}, {0.54f,0.31f,0.32f,1}, {0.41f,0.46f,0.31f,1}}};
     for (const auto& village : villageMap_.villages) for (const auto& resident : village.residents)
@@ -860,9 +971,12 @@ void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraVie
         const auto tint = coats[static_cast<std::size_t>(resident.villager.role)];
         // Draw a flat upright figure with a fixed width along the camera plane.
         const Point left{p.x - 0.40, p.y + 0.40}, right{p.x + 0.40, p.y - 0.40};
-        Wall(left, right, h, h, h + 1.35, h + 1.35, tint, draw);
-        Wall({p.x-0.24,p.y+0.24}, {p.x+0.24,p.y-0.24},
-            h+1.35, h+1.35, h+1.85, h+1.85, {0.77f,0.62f,0.48f,1}, draw);
+        DrawFigureMesh(renderer, camera, player_, height, p, h, true, [&](const auto& draw)
+        {
+            Wall(left, right, h, h, h + 1.35, h + 1.35, tint, draw);
+            Wall({p.x-0.24,p.y+0.24}, {p.x+0.24,p.y-0.24},
+                h+1.35, h+1.35, h+1.85, h+1.85, {0.77f,0.62f,0.48f,1}, draw);
+        });
     }
 }
 

@@ -25,10 +25,6 @@ public:
     struct TerrainFade
     {
         float depth, innerRadius, outerRadius, opacity;
-        float centerOffsetY = 12;
-        float playerPixelsPerMeter = 0; // Positive for the module player's projected body.
-        bool afterActors = false;
-        float groundSlopeX = 0, groundSlopeY = 0;
     };
     Renderer(int width, int height);
     ~Renderer();
@@ -42,6 +38,9 @@ public:
     void DrawRetainedSurface(RetainedSurface& surface, const std::vector<GLint>& starts,
         const std::vector<GLsizei>& counts, SurfaceTransform transform, bool transparent,
         const TerrainFade* fade = nullptr);
+    void DeferOccluders(RetainedSurface& surface, std::vector<GLint> starts,
+        std::vector<GLsizei> counts, SurfaceTransform transform);
+    void DeferActorOccluder(const std::vector<SurfaceVertex>& vertices, SurfaceTransform transform);
     void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
     void DrawSolidQuad(const world::ScreenPoint (&corners)[4], float r, float g, float b, float a);
     void DrawSurfaceQuad(const std::array<SurfaceVertex, 4>& corners);
@@ -53,25 +52,25 @@ private:
         std::vector<GLint> starts;
         std::vector<GLsizei> counts;
         SurfaceTransform transform;
-        TerrainFade fade;
     };
     struct Vertex { float x, y, z, r, g, b, a; };
     static GLuint CompileShader(const char* source, GLenum type);
     static GLuint CreateProgram();
     void FlushDynamic();
     void BindVertices(GLuint buffer);
+    void UploadSurface(RetainedSurface& surface, bool terrain = true);
     void DrawDeferredOccluders();
     void SetSurfaceTransform(SurfaceTransform transform);
     void SetTerrainFade(const TerrainFade& fade);
     void DrawRanges(const std::vector<GLint>& starts, const std::vector<GLsizei>& counts);
     std::vector<Vertex> vertices_;
     std::vector<OccluderBatch> occluders_;
+    RetainedSurface actorOccluders_;
     GLuint buffer_ = 0, program_ = 0, vertexArray_ = 0;
     int width_ = 800, height_ = 800;
     std::uint64_t drawCalls_ = 0;
     std::size_t quadCount_ = 0, terrainUploadBytes_ = 0;
     GLint retainedLocation_ = -1, viewLocation_ = -1, depthLocation_ = -1;
     GLint fadePassLocation_ = -1, fadeLocation_ = -1, fadeCenterLocation_ = -1;
-    GLint fadePlayerScaleLocation_ = -1, fadeGroundSlopeLocation_ = -1;
     bool initialized_ = false;
 };

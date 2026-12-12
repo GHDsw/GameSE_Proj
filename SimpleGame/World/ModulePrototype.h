@@ -51,10 +51,17 @@ private:
     int PreviewDepth() const;
 
     struct DrawRange { GLint first = 0; GLsizei count = 0; };
+    struct Occluder
+    {
+        DrawRange mesh;
+        std::size_t groundCell;
+        float left, right, bottom, top;
+    };
     struct RenderBlock
     {
         float left, right, bottom, top;
         DrawRange terrain, debug;
+        std::size_t firstOccluder = 0, endOccluder = 0;
     };
     using BlockKey = std::pair<std::int64_t, std::int64_t>;
     struct Geometry
@@ -62,6 +69,7 @@ private:
         world::WorldPosition anchor;
         std::unique_ptr<Renderer::RetainedSurface> surface;
         std::vector<RenderBlock> blocks;
+        std::vector<Occluder> occluders;
         DrawRange debugRoutes;
     };
     Geometry BuildGeometry(std::int64_t x, std::int64_t y, int width, int depth, bool showRoutes) const;

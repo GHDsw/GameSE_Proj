@@ -8,7 +8,7 @@ Visual Studio에서 SimpleGame의 실행 인수에 `--wudang-dem`을 추가한�
 
 ### 원본 보관과 재변환
 
-- 전국 자료는 `.build/china-dem/glo90`에 보관한다. `glo90-manifest.json`은 Natural Earth 1:50m China 경계를 덮는 후보와 Copernicus 공개 목록에서 확인한 타일을 기록한다. 경계 후보 두 칸은 공개 목록에 없으므로 누락 목록에 표시했다. 이 경계는 다운로드 범위를 고르기 위한 기준이다. [Natural Earth 경계](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson) · [Copernicus 타일 형식](https://copernicus-dem-30m.s3.amazonaws.com/readme.html)
+- 전국 자료는 `.build/china-dem/glo90`에 보관한다. `glo90-manifest.json`은 Natural Earth 1:50m China 경계를 덮는 후보와 Copernicus 공개 목록에서 확인한 타일을 기록한다. 내려받은 공개 타일 1,099개(5,189,504,616바이트)의 이미지 크기와 내부 데이터 범위를 확인했다. 경계 후보 두 칸은 공개 목록에 없으므로 누락 목록에 표시했다. 이 경계는 다운로드 범위를 고르기 위한 기준이다. [Natural Earth 경계](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson) · [Copernicus 타일 형식](https://copernicus-dem-30m.s3.amazonaws.com/readme.html)
 - 무당산 상세 원본은 `.build/china-dem/glo30`의 N32 E110과 N32 E111이다. 두 파일을 이 폴더에 두고 아래 명령으로 게임 에셋을 다시 만들 수 있다. 무당산 변환에는 NumPy와 Pillow를 사용한다.
 - 원본 좌표 중심은 북위 32.455°, 동경 111.066°다. 72m 간격 257×257 표본은 약 18.43km 폭이다. 게임에서는 이 전체 범위를 한 변 2.048km의 모듈 월드에 적용한다. 현악문·자소궁·태화궁의 실제 좌표가 잘라낸 범위에 들어온다. 건물과 사찰의 형상은 후속 거점 배치에서 사용한다. [유네스코 무당산 좌표](https://whc.unesco.org/en/list/705/maps/)
 

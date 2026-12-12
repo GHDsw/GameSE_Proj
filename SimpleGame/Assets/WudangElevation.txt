@@ -1,0 +1,7 @@
+produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+
+Source: Copernicus GLO-30 Public, tiles N32 E110 and N32 E111.
+https://registry.opendata.aws/copernicus-dem/
+
+Adapted by cropping, bilinear resampling to a local east-north grid and rounding to whole metres.
+See Tools/ImportWudangElevation.py and WudangElevation.json for the source coordinates and tile URLs.

@@ -1,0 +1,29 @@
+{
+  "id": "wudang-glo30",
+  "binaryFormat": "WUY1, little-endian signed 16-bit metres",
+  "samples": [
+    257,
+    257
+  ],
+  "sampleSpacingSourceMeters": 72,
+  "sampleSpacingGameMeters": 16,
+  "centerLatitude": 32.455,
+  "centerLongitude": 111.066,
+  "bounds": {
+    "south": 32.371894211795926,
+    "north": 32.53810578820407,
+    "west": 110.96798198105185,
+    "east": 111.16401801894816
+  },
+  "minimumMeters": 148,
+  "maximumMeters": 1579,
+  "sources": [
+    "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N32_00_E110_00_DEM/Copernicus_DSM_COG_10_N32_00_E110_00_DEM.tif",
+    "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N32_00_E111_00_DEM/Copernicus_DSM_COG_10_N32_00_E111_00_DEM.tif"
+  ],
+  "horizontalReference": "WGS 84 (EPSG:4326)",
+  "verticalReference": "EGM2008 (EPSG:3855), metres",
+  "rows": "north to south",
+  "landmarkReference": "https://whc.unesco.org/en/list/705/maps/",
+  "attribution": "WudangElevation.txt"
+}

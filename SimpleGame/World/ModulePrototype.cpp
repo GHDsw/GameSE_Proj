@@ -52,10 +52,13 @@ void Box(Rect rect, double low, double high, RenderTint color, Draw draw)
 }
 
 struct CompoundPalette { RenderTint stone, wall, roof; };
-constexpr std::array<CompoundPalette, 3> compoundPalettes{{
+constexpr std::array<CompoundPalette, 6> compoundPalettes{{
     {{0.61f,0.67f,0.65f,1}, {0.63f,0.28f,0.19f,1}, {0.20f,0.34f,0.34f,1}},
     {{0.70f,0.61f,0.48f,1}, {0.68f,0.34f,0.19f,1}, {0.50f,0.30f,0.16f,1}},
-    {{0.56f,0.58f,0.60f,1}, {0.84f,0.82f,0.73f,1}, {0.20f,0.23f,0.27f,1}}
+    {{0.56f,0.58f,0.60f,1}, {0.84f,0.82f,0.73f,1}, {0.20f,0.23f,0.27f,1}},
+    {{0.59f,0.51f,0.41f,1}, {0.64f,0.47f,0.36f,1}, {0.42f,0.23f,0.17f,1}},
+    {{0.55f,0.47f,0.34f,1}, {0.56f,0.43f,0.32f,1}, {0.34f,0.39f,0.23f,1}},
+    {{0.52f,0.59f,0.61f,1}, {0.60f,0.54f,0.40f,1}, {0.23f,0.31f,0.43f,1}}
 }};
 
 template<class Draw>
@@ -217,8 +220,8 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     std::vector<std::size_t> reservedPlots;
     if (!siteCells_.empty())
     {
-        const auto& profiles = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
-        compounds_ = PlaceCompounds(map_, routes_.front(), siteCells_, profiles);
+        const auto& sites = world_ == ModuleWorld::Jianghu ? jianghuSites : wudangSites;
+        compounds_ = PlaceCompounds(map_, routes_.front(), siteCells_, CompoundProfiles(sites));
         for (const auto& entry : compounds_.plots) reservedPlots.push_back(entry.first);
     }
     villageMap_ = macro_ && fullMap_ ? GenerateVillages(map_, seed, {}, reservedPlots) : VillageMap{};
@@ -302,8 +305,8 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         const auto arena = map_.Placed(cell, model.arena);
         const auto plot = compounds_.plots.find(cell);
         const bool inCompound = plot != compounds_.plots.end();
-        const auto& profiles = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
-        const auto style = inCompound ? profiles[plot->second.site].style : CompoundStyle::Wudang;
+        const auto& sites = world_ == ModuleWorld::Jianghu ? jianghuSites : wudangSites;
+        const auto style = inCompound ? sites[plot->second.site].profile.style : CompoundStyle::Wudang;
         const auto& palette = compoundPalettes[static_cast<std::size_t>(style)];
         const unsigned approach = cell < approach_.size() ? approach_[cell] : 0;
         const unsigned internal = inCompound ? plot->second.links : 0;
@@ -467,8 +470,8 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         if (const auto* footprints = map_.CompoundFootprints(cell))
         {
             const auto& plot = compounds_.plots.at(cell);
-            const auto& profiles = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
-            const auto& plan = GetCompoundPlotPlan(profiles[plot.site].style, plot.use);
+            const auto& sites = world_ == ModuleWorld::Jianghu ? jianghuSites : wudangSites;
+            const auto& plan = GetCompoundPlotPlan(sites[plot.site].profile.style, plot.use);
             for (std::size_t i = 0; i < footprints->size(); ++i)
                 Plate((*footprints)[i], level + plan.buildings[i].wallHeight + plan.buildings[i].roofHeight + 0.25,
                     {1, 0.42f, 0.31f, 0.40f}, draw);
@@ -865,8 +868,13 @@ DebugPanelData ModulePrototype::Diagnostics() const
         panel.selectedRow = destination_ - first;
         for (auto i = first; i < (std::min)(first + 7, count); ++i)
         {
-            const auto name = i < siteCells_.size() ? std::wstring(sites[i].name)
+            auto name = i < siteCells_.size() ? std::wstring(sites[i].name)
                 : L"마을 " + std::to_wstring(i - siteCells_.size() + 1);
+            if (i < siteCells_.size() && sites[i].rank)
+            {
+                name += L"  ·  ";
+                name += rankNames[static_cast<std::size_t>(*sites[i].rank)];
+            }
             panel.rows.push_back((i == destination_ ? L"▶  " : L"     ") + name);
         }
         panel.controls = L"↑↓ 선택   Enter 이동   Esc / F7 닫기";
@@ -923,9 +931,15 @@ DebugPanelData ModulePrototype::Diagnostics() const
         const auto plot = compounds_.plots.find(ground->module);
         if (plot != compounds_.plots.end())
         {
-            const auto& profiles = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
-            add(L"거점  ", sites[plot->second.site].name);
-            add(GetCompoundPlotPlan(profiles[plot->second.site].style, plot->second.use).name);
+            const auto& site = sites[plot->second.site];
+            add(L"거점  ", site.name);
+            if (site.rank)
+            {
+                const auto size = std::count_if(compounds_.plots.begin(), compounds_.plots.end(), [&](const auto& entry)
+                { return entry.second.site == plot->second.site; });
+                add(rankNames[static_cast<std::size_t>(*site.rank)], L"  ·  ", size, L"타일");
+            }
+            add(GetCompoundPlotPlan(site.profile.style, plot->second.use).name);
         }
         panel.feedback = villageFeedback_;
         panel.controls = L"F2 패널   F4 지도   F6 마을   F7 이동";
@@ -1168,11 +1182,11 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
             const auto tint = Shade(TerrainTint(cell.terrain), static_cast<float>(0.78 + 0.5 * level / (level + 6)));
             rectangle(x, y, size, size, tint);
         }
-        const auto& profiles = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
+        const auto& sites = world_ == ModuleWorld::Jianghu ? jianghuSites : wudangSites;
         for (const auto& [index, plot] : compounds_.plots)
         {
             const auto& cell = map_.Modules()[index];
-            const auto& palette = compoundPalettes[static_cast<std::size_t>(profiles[plot.site].style)];
+            const auto& palette = compoundPalettes[static_cast<std::size_t>(sites[plot.site].profile.style)];
             rectangle(x0 + (cell.x + 0.08f) * size, y0 + (cell.y + 0.08f) * size,
                 size * 0.84f, size * 0.84f, IsCompoundCourt(plot.use) ? palette.stone : palette.roof);
         }

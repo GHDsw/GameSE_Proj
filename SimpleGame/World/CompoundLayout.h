@@ -4,7 +4,8 @@
 
 namespace wuxia
 {
-enum class CompoundStyle { Wudang, Shaolin, Huizhou };
+enum class CompoundStyle { Wudang, Shaolin, Huizhou, Manor, Guild, River };
+enum class CompoundRank { Branch, Regional, Major };
 enum class CompoundUse { Gate, Court, Hall, SideCourt, Lodging, Annex };
 
 struct CompoundBuilding
@@ -44,5 +45,5 @@ struct CompoundLayout
 inline bool IsCompoundCourt(CompoundUse use) { return use == CompoundUse::Court || use == CompoundUse::SideCourt; }
 const CompoundPlotPlan& GetCompoundPlotPlan(CompoundStyle style, CompoundUse use);
 CompoundLayout PlaceCompounds(ModuleMap& map, const std::vector<std::size_t>& route,
-    const std::vector<std::size_t>& anchors, const std::array<CompoundProfile, 3>& profiles);
+    const std::vector<std::size_t>& anchors, const std::vector<CompoundProfile>& profiles);
 }

@@ -11,7 +11,7 @@ using Use = CompoundUse;
 using Style = CompoundStyle;
 using Plans = std::array<CompoundPlotPlan, 6>;
 
-const std::array<Plans, 3> plans{{
+const std::array<Plans, 6> plans{{
     Plans{{
         {L"산문", {{-9,-11,9,4}},
             {{{-8,-9,-3.5,-5},4,1.6}, {{3.5,-9,8,-5},4,1.6}}},
@@ -52,6 +52,47 @@ const std::array<Plans, 3> plans{{
              {{-14,-13,-5,-4},3.5,1.1}, {{5,-13,14,-4},3.5,1.1}}},
         {L"사랑채와 창고", {{-7,-10,7,10}},
             {{{-13,4,-4,13},4.1,1.4}, {{5,-12,13,-4},3.2,1.1}}}
+    }},
+    Plans{{
+        {L"수비 정문", {{-8,-11,8,8}},
+            {{{-10,-11,-3.5,-5},5,1.3}, {{3.5,-11,10,-5},5,1.3}}},
+        {L"연병마당", {{-12,-12,12,12}}, {}},
+        {L"가주 대청", {{-11,-10,11,8}},
+            {{{-14,4,-3.5,14},5.3,1.8}, {{5,5,13,13},4.2,1.4}}},
+        {L"무기 점검마당", {{-10,-12,10,11}},
+            {{{-14,5,-10,13},3.1,1.0}}},
+        {L"가솔 숙소", {{-5,-11,5,11}},
+            {{{-14,-12,-4,-4},3.2,1.0}, {{4,4,14,13},3.2,1.0}}},
+        {L"병기고", {{-6,-10,6,10}},
+            {{{-13,4,-4,13},4.3,1.2}, {{4,-12,13,-4},4.3,1.2}}}
+    }},
+    Plans{{
+        {L"분타 입구", {{-6,-10,6,8}},
+            {{{-7,-10,-3.5,-6},2.3,0.9}, {{3.5,-10,7,-6},2.3,0.9}}},
+        {L"공동 마당", {{-10,-10,10,10}},
+            {{{-14,6,-10,12},2.2,0.8}}},
+        {L"분타 회합소", {{-9,-9,9,9}},
+            {{{-13,5,-4,13},3.4,1.3}}},
+        {L"배식 마당", {{-9,-11,9,9}},
+            {{{6,6,13,12},2.1,0.8}}},
+        {L"공동 숙소", {{-4,-10,4,10}},
+            {{{-13,-12,-4,-4},2.7,1.0}, {{4,4,13,12},2.7,1.0}}},
+        {L"구휼 창고", {{-7,-10,7,9}},
+            {{{-13,4,-4,13},3.0,1.0}}}
+    }},
+    Plans{{
+        {L"수운문 관문", {{-7,-11,7,11}},
+            {{{-9,-11,-3.5,-6},3.3,1.4}, {{3.5,-11,9,-6},3.3,1.4}}},
+        {L"화물 집결장", {{-12,-9,12,9}},
+            {{{-14,6,-10,13},2.6,0.9}, {{10,-13,14,-6},2.6,0.9}}},
+        {L"수운 회합소", {{-10,-12,10,9}},
+            {{{-14,4,-4,14},4.9,1.5}, {{5,5,13,12},3.7,1.3}}},
+        {L"짐 검수마당", {{-11,-8,11,8}},
+            {{{6,8,13,13},2.5,1.0}}},
+        {L"선원 숙소", {{-4,-12,4,12}},
+            {{{-13,-12,-4,-4},3.2,1.1}, {{5,4,13,12},3.2,1.1}}},
+        {L"수운 창고", {{-6,-11,6,11}},
+            {{{-14,4,-4,13},4.0,1.2}, {{4,-13,14,-4},4.0,1.2}}}
     }}
 }};
 
@@ -85,7 +126,7 @@ const CompoundPlotPlan& GetCompoundPlotPlan(CompoundStyle style, CompoundUse use
 }
 
 CompoundLayout PlaceCompounds(ModuleMap& map, const std::vector<std::size_t>& route,
-    const std::vector<std::size_t>& anchors, const std::array<CompoundProfile, 3>& profiles)
+    const std::vector<std::size_t>& anchors, const std::vector<CompoundProfile>& profiles)
 {
     CompoundLayout layout;
     constexpr auto noCell = static_cast<std::size_t>(-1);
@@ -116,7 +157,11 @@ CompoundLayout PlaceCompounds(ModuleMap& map, const std::vector<std::size_t>& ro
         layout.plots.emplace(*gate, CompoundPlot{i, Use::Gate, entrance});
         LinkPlots(layout, anchor, *gate, towardGate);
     }
-    for (std::size_t i = 0; i < anchors.size(); ++i)
+    std::vector<std::size_t> buildOrder;
+    for (std::size_t i = 0; i < anchors.size(); ++i) buildOrder.push_back(i);
+    std::stable_sort(buildOrder.begin(), buildOrder.end(), [&](auto a, auto b)
+    { return profiles[a].plotCount > profiles[b].plotCount; });
+    for (const auto i : buildOrder)
     {
         const auto anchor = anchors[i];
         const auto profile = profiles[i];
@@ -173,6 +218,15 @@ CompoundLayout PlaceCompounds(ModuleMap& map, const std::vector<std::size_t>& ro
         const auto lodging = addPlot(Use::Lodging, court, (forward + 1) % 4, false);
         addPlot(Use::Annex, hall, forward, profile.style == Style::Wudang);
         addPlot(Use::Lodging, lodging, forward, false);
+        // Larger compounds grow around their established functional courts and halls.
+        while (plotCount < profile.plotCount)
+        {
+            const auto before = plotCount;
+            court = addPlot(Use::SideCourt, court, (forward + 3) % 4, false);
+            hall = addPlot(Use::Annex, hall, forward, profile.style == Style::Wudang);
+            addPlot(Use::Lodging, court, (forward + 1) % 4, false);
+            if (plotCount == before) break;
+        }
     }
     for (const auto& [cell, plot] : layout.plots)
     {

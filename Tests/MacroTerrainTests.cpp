@@ -408,7 +408,7 @@ void CheckStreamedRoutes(const ModuleMap& initial, const std::vector<MacroTerrai
 }
 
 wuxia::CompoundLayout CheckCompounds(wuxia::TerrainPreview& preview, const std::vector<std::size_t>& anchors,
-    const std::array<wuxia::CompoundProfile, 3>& profiles)
+    const std::vector<wuxia::CompoundProfile>& profiles)
 {
     using namespace wuxia;
     auto& map = preview.map;
@@ -490,7 +490,7 @@ int main()
         const auto sites = WudangSiteCells(wudangSettings.width, wudangSettings.depth);
         auto wudangPreview = GenerateTerrainPreview(wudangTerrain, 0, 0, wudangSettings, 20261116, sites);
         CheckRoutes(wudangPreview);
-        const auto wudangLayout = CheckCompounds(wudangPreview, sites, wudangCompounds);
+        const auto wudangLayout = CheckCompounds(wudangPreview, sites, CompoundProfiles(wudangSites));
         std::vector<std::size_t> wudangPlots;
         for (const auto& entry : wudangLayout.plots) wudangPlots.push_back(entry.first);
         const auto villages = GenerateVillages(wudangPreview.map, 20261116, {}, wudangPlots);
@@ -510,11 +510,17 @@ int main()
         const auto jianghuTerrain = GenerateMacroTerrain({}, [&](double wx, double wy)
         { return jianghu.Height(static_cast<float>(wx), static_cast<float>(world::WuyiMap::extent - wy)); });
         const auto strongholds = JianghuSiteCells(64, 64);
-        Require(strongholds == std::vector<std::size_t>{34 * 64 + 5, 56 * 64 + 19, 6 * 64 + 59},
+        Require(strongholds == std::vector<std::size_t>{34 * 64 + 5, 29 * 64 + 13, 56 * 64 + 19,
+            59 * 64 + 30, 38 * 64 + 56, 6 * 64 + 59, 1 * 64 + 21},
             "regional landmarks retain their fixed east and north ordering");
+        const auto regionalProfiles = CompoundProfiles(jianghuSites);
+        std::vector<std::size_t> plotBudgets;
+        for (const auto& profile : regionalProfiles) plotBudgets.push_back(profile.plotCount);
+        Require(plotBudgets == std::vector<std::size_t>{13, 9, 13, 5, 5, 9, 9},
+            "major, regional and local sites have consistently ranked plot budgets");
         auto province = GenerateTerrainPreview(jianghuTerrain, 0, 0, wudangSettings, 20261116, strongholds);
         CheckRoutes(province);
-        const auto provinceLayout = CheckCompounds(province, strongholds, jianghuCompounds);
+        const auto provinceLayout = CheckCompounds(province, strongholds, regionalProfiles);
         std::vector<std::size_t> provincePlots;
         for (const auto& entry : provinceLayout.plots) provincePlots.push_back(entry.first);
         const auto settlements = GenerateVillages(province.map, 20261116, {}, provincePlots);

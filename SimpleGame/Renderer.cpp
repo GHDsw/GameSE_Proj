@@ -89,6 +89,7 @@ Renderer::Renderer(int width, int height)
     fadePassLocation_ = glGetUniformLocation(program_, "u_FadePass");
     fadeLocation_ = glGetUniformLocation(program_, "u_Fade");
     fadeCenterLocation_ = glGetUniformLocation(program_, "u_FadeCenter");
+    fadePlayerScaleLocation_ = glGetUniformLocation(program_, "u_FadePlayerScale");
     glGenBuffers(1, &buffer_);
     glGenVertexArrays(1, &vertexArray_);
     vertices_.reserve(24000);
@@ -116,6 +117,7 @@ void Renderer::BeginFrame()
 {
     glBindVertexArray(vertexArray_);
     vertices_.clear(); drawCalls_ = 0; quadCount_ = 0; terrainUploadBytes_ = 0;
+    occluders_.clear();
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE);
     glDisable(GL_CULL_FACE); glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -138,10 +140,66 @@ void Renderer::FlushDynamic()
 void Renderer::EndFrame()
 {
     FlushDynamic();
+    DrawDeferredOccluders();
     glDisableVertexAttribArray(0); glDisableVertexAttribArray(1);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }
+
+void Renderer::SetSurfaceTransform(SurfaceTransform transform)
+{
+    glUniform1i(retainedLocation_, 1);
+    glUniform4f(viewLocation_, transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY);
+    glUniform2f(depthLocation_, transform.depthScale, transform.depthOffset);
+}
+
+void Renderer::SetTerrainFade(const TerrainFade& fade)
+{
+    glUniform2f(fadeCenterLocation_, width_ * 0.5f, height_ * 0.5f + fade.centerOffsetY);
+    glUniform4f(fadeLocation_, fade.depth, fade.innerRadius, fade.outerRadius, fade.opacity);
+    glUniform1f(fadePlayerScaleLocation_, fade.playerPixelsPerMeter);
+}
+
+void Renderer::DrawRanges(const std::vector<GLint>& starts, const std::vector<GLsizei>& counts)
+{
+    glMultiDrawArrays(GL_TRIANGLES, starts.data(), counts.data(), static_cast<GLsizei>(starts.size()));
+    ++drawCalls_;
+    for (const auto count : counts) quadCount_ += count / 6;
+}
+
+void Renderer::DrawDeferredOccluders()
+{
+    if (occluders_.empty()) return;
+    const auto draw = [&]
+    {
+        for (const auto& batch : occluders_)
+        {
+            BindVertices(batch.buffer);
+            SetSurfaceTransform(batch.transform);
+            SetTerrainFade(batch.fade);
+            const int radius = static_cast<int>(batch.fade.outerRadius) + 1;
+            const int x = width_ / 2, y = static_cast<int>(height_ * 0.5f + batch.fade.centerOffsetY);
+            glScissor(x - radius, y - radius, 2 * radius + 1, 2 * radius + 1);
+            DrawRanges(batch.starts, batch.counts);
+        }
+    };
+    glEnable(GL_SCISSOR_TEST);
+    glUseProgram(program_);
+    glUniform1i(fadePassLocation_, 2);
+    // Resolve one frontmost layer across all terrain and building meshes.
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    draw();
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthFunc(GL_EQUAL);
+    glDepthMask(GL_FALSE);
+    draw();
+    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LEQUAL);
+    glDisable(GL_SCISSOR_TEST);
+    glUniform1i(fadePassLocation_, 0);
+    occluders_.clear();
+}
+
 void Renderer::DrawRetainedSurface(RetainedSurface& surface, const std::vector<GLint>& starts,
     const std::vector<GLsizei>& counts, SurfaceTransform transform, bool transparent, const TerrainFade* fade)
 {
@@ -164,22 +222,20 @@ void Renderer::DrawRetainedSurface(RetainedSurface& surface, const std::vector<G
             count * sizeof(SurfaceVertex), surface.vertices.data() + surface.uploadedVertices);
         terrainUploadBytes_ += count * sizeof(SurfaceVertex); surface.uploadedVertices = size;
     }
-    glUniform1i(retainedLocation_, 1);
-    glUniform4f(viewLocation_, transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY);
-    glUniform2f(depthLocation_, transform.depthScale, transform.depthOffset);
-    const auto draw = [&]()
-    {
-        glMultiDrawArrays(GL_TRIANGLES, starts.data(), counts.data(), static_cast<GLsizei>(starts.size()));
-        ++drawCalls_;
-        for (const auto count : counts) quadCount_ += count / 6;
-    };
+    SetSurfaceTransform(transform);
+    const auto draw = [&] { DrawRanges(starts, counts); };
     if (fade)
     {
-        const float x = width_ * 0.5f, y = height_ * 0.5f + 12;
-        glUniform2f(fadeCenterLocation_, x, y);
-        glUniform4f(fadeLocation_, fade->depth, fade->innerRadius, fade->outerRadius, fade->opacity);
+        const float x = width_ * 0.5f, y = height_ * 0.5f + fade->centerOffsetY;
+        SetTerrainFade(*fade);
         glUniform1i(fadePassLocation_, 1);
         draw();
+        if (fade->afterActors)
+        {
+            occluders_.push_back({surface.buffer, starts, counts, transform, *fade});
+            glUniform1i(fadePassLocation_, 0);
+            return;
+        }
 
         // Pick the nearest cut-out fragment before blending so overlapping
         // slopes do not stack up and become opaque again.

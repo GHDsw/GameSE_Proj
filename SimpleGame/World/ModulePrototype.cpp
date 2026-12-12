@@ -751,17 +751,31 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
     const world::CameraView& camera, float height) const
 {
     const auto view = world::MakeTerrainViewTransform(geometry.anchor, camera, height, depthRange);
-    std::vector<GLint> terrainStarts, debugStarts;
-    std::vector<GLsizei> terrainCounts, debugCounts;
+    const float zoom = camera.pixelsPerMeter;
+    const Renderer::TerrainFade fade{0.75f, zoom * 1.1f, (std::max)(2.0f, zoom * 1.85f), 0.28f,
+        zoom * 0.95f, zoom, true};
+    const float radiusX = 2 * fade.outerRadius / camera.width, radiusY = 2 * fade.outerRadius / camera.height;
+    const float fadeY = 2 * fade.centerOffsetY / camera.height;
+    std::vector<GLint> terrainStarts, fadeStarts, debugStarts;
+    std::vector<GLsizei> terrainCounts, fadeCounts, debugCounts;
     terrainStarts.reserve(geometry.blocks.size()); terrainCounts.reserve(geometry.blocks.size());
     for (const auto& block : geometry.blocks)
     {
-        if (block.right * view.scaleX + view.offsetX < -1 || block.left * view.scaleX + view.offsetX > 1
-            || block.top * view.scaleY + view.offsetY < -1 || block.bottom * view.scaleY + view.offsetY > 1) continue;
-        terrainStarts.push_back(block.terrain.first); terrainCounts.push_back(block.terrain.count);
+        const float left = block.left * view.scaleX + view.offsetX, right = block.right * view.scaleX + view.offsetX;
+        const float bottom = block.bottom * view.scaleY + view.offsetY, top = block.top * view.scaleY + view.offsetY;
+        if (right < -1 || left > 1 || top < -1 || bottom > 1) continue;
+        if (right >= -radiusX && left <= radiusX && top >= fadeY - radiusY && bottom <= fadeY + radiusY)
+        {
+            fadeStarts.push_back(block.terrain.first); fadeCounts.push_back(block.terrain.count);
+        }
+        else
+        {
+            terrainStarts.push_back(block.terrain.first); terrainCounts.push_back(block.terrain.count);
+        }
         if (debug_) { debugStarts.push_back(block.debug.first); debugCounts.push_back(block.debug.count); }
     }
     renderer.DrawRetainedSurface(*geometry.surface, terrainStarts, terrainCounts, view, false);
+    renderer.DrawRetainedSurface(*geometry.surface, fadeStarts, fadeCounts, view, false, &fade);
     if (debug_)
     {
         if (geometry.debugRoutes.count)

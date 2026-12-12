@@ -191,7 +191,7 @@ ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain>
 void ModulePrototype::Regenerate(std::uint64_t seed)
 {
     siteCells_.clear();
-    siteEntrances_.clear();
+    compounds_ = {};
     approach_.clear();
     destination_ = 0;
     destinationsOpen_ = false;
@@ -214,18 +214,14 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
         else map_.EnableExpansion(seed, MakeDemExpansionSource(expansionTemplates_,seed), DemExpansionBlend(expansionTemplates_));
     }
     seed_ = seed;
+    std::vector<std::size_t> reservedPlots;
     if (!siteCells_.empty())
     {
-        const auto& plans = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
-        for (std::size_t i = 0; i < siteCells_.size(); ++i)
-        {
-            const auto cell = siteCells_[i];
-            const auto entrance = CompoundEntrance(map_, routes_.front(), cell);
-            siteEntrances_.push_back(entrance);
-            PlaceCompound(map_, cell, plans[i], entrance);
-        }
+        const auto& profiles = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
+        compounds_ = PlaceCompounds(map_, routes_.front(), siteCells_, profiles);
+        for (const auto& entry : compounds_.plots) reservedPlots.push_back(entry.first);
     }
-    villageMap_ = macro_ && fullMap_ ? GenerateVillages(map_, seed, {}, siteCells_) : VillageMap{};
+    villageMap_ = macro_ && fullMap_ ? GenerateVillages(map_, seed, {}, reservedPlots) : VillageMap{};
     if (!siteCells_.empty()) approach_ = BuildSettlementRoads(map_, routes_.front(), villageMap_);
     nextVillage_ = 0;
     villageVisitLimit_ = 0;
@@ -304,10 +300,16 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         constexpr double rampStart = moduleSize * 0.5 - rampDepth;
         constexpr std::array cuts{-16.0, -rampStart, -portalHalfWidth, portalHalfWidth, rampStart, 16.0};
         const auto arena = map_.Placed(cell, model.arena);
-        const auto site = std::find(siteCells_.begin(), siteCells_.end(), cell);
-        const auto siteNumber = static_cast<std::size_t>(site - siteCells_.begin());
+        const auto plot = compounds_.plots.find(cell);
+        const bool inCompound = plot != compounds_.plots.end();
+        const auto& profiles = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
+        const auto style = inCompound ? profiles[plot->second.site].style : CompoundStyle::Wudang;
+        const auto& palette = compoundPalettes[static_cast<std::size_t>(style)];
         const unsigned approach = cell < approach_.size() ? approach_[cell] : 0;
+        const unsigned internal = inCompound ? plot->second.links : 0;
+        const unsigned roads = approach | internal;
         constexpr RenderTint trail{0.80f, 0.62f, 0.39f, 1};
+        const auto compoundRoad = Shade(palette.stone, 1.18f);
         for (std::size_t x = 1; x < cuts.size(); ++x)
             for (std::size_t y = 1; y < cuts.size(); ++y)
             {
@@ -326,22 +328,34 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 if (!ramp)
                 {
                     const auto color = villagePlot && inArena ? RenderTint{0.54f,0.48f,0.38f,1}
-                        : Shade(ground, inArena ? 1.10f : 1.0f);
+                        : Shade(ground, inArena && !inCompound ? 1.10f : 1.0f);
                     Plate(r, level, color, draw);
                 }
             }
-        if (approach)
-            Plate({center.x - 2, center.y - 2, center.x + 2, center.y + 2}, level + 0.024, trail, draw);
+        if (roads)
+            Plate({center.x - 2, center.y - 2, center.x + 2, center.y + 2}, level + 0.024,
+                internal ? compoundRoad : trail, draw);
         constexpr RenderTint border{0.47f, 0.43f, 0.33f, 1}, rampColor{0.72f, 0.65f, 0.46f, 1};
         for (int d = 0; d < 4; ++d)
         {
             const auto seamKind = map_.Seam(cell, d);
-            if (approach & Port(d))
+            const bool internalRoad = (internal & Port(d)) != 0;
+            const auto roadColor = internalRoad ? compoundRoad : trail;
+            if (internalRoad && seamKind == SeamKind::Flat && IsCompoundCourt(plot->second.use)
+                && IsCompoundCourt(compounds_.plots.at(*map_.Neighbor(cell, d)).use))
+            {
+                // The two halves meet at the shared edge to form one continuous courtyard.
+                const auto end = map_.Edge(cell, d);
+                const double x = std::abs(directionY[d]) * 9, y = std::abs(directionX[d]) * 9;
+                Plate({(std::min)(center.x, end.x) - x, (std::min)(center.y, end.y) - y,
+                    (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.014, palette.stone, draw);
+            }
+            if (roads & Port(d))
             {
                 const auto end = map_.Edge(cell, d, seamKind == SeamKind::Ramp ? rampDepth : 0);
                 const double x = std::abs(directionY[d]) * 2, y = std::abs(directionX[d]) * 2;
                 Plate({(std::min)(center.x, end.x) - x, (std::min)(center.y, end.y) - y,
-                    (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.02, trail, draw);
+                    (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.02, roadColor, draw);
             }
             const auto barrier = [&](double left, double right)
             {
@@ -370,11 +384,11 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             const Point c = portalPoint(cell, d, 0, portalHalfWidth);
             const Point e = portalPoint(cell, d, 0, -portalHalfWidth);
             draw({{{a, level}, {b, level}, {c, seam}, {e, seam}}}, rampColor);
-            if (approach & Port(d))
+            if (roads & Port(d))
                 draw({{{portalPoint(cell, d, rampDepth, -2), level + 0.02},
                     {portalPoint(cell, d, rampDepth, 2), level + 0.02},
                     {portalPoint(cell, d, 0, 2), seam + 0.02},
-                    {portalPoint(cell, d, 0, -2), seam + 0.02}}}, trail);
+                    {portalPoint(cell, d, 0, -2), seam + 0.02}}}, roadColor);
             const auto side = Shade(rampColor, 0.68f);
             Wall(a, e, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
             Wall(b, c, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
@@ -388,11 +402,10 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     Shade(rampColor, 0.76f));
             }
         }
-        if (site != siteCells_.end())
+        if (inCompound)
         {
-            const auto& plan = (world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds)[siteNumber];
-            const auto& palette = compoundPalettes[static_cast<std::size_t>(plan.style)];
-            const auto turns = (siteEntrances_[siteNumber] - South + 4) % 4;
+            const auto& plan = GetCompoundPlotPlan(style, plot->second.use);
+            const auto turns = (plot->second.entrance - South + 4) % 4;
             for (const auto rect : plan.paving)
             {
                 const auto r = ModuleMap::Rotate(rect, turns);
@@ -453,8 +466,9 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         Plate({floor.right - 0.15, floor.bottom, floor.right, floor.top}, level + 0.03, line, draw);
         if (const auto* footprints = map_.CompoundFootprints(cell))
         {
-            const auto number = std::find(siteCells_.begin(), siteCells_.end(), cell) - siteCells_.begin();
-            const auto& plan = (world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds)[number];
+            const auto& plot = compounds_.plots.at(cell);
+            const auto& profiles = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
+            const auto& plan = GetCompoundPlotPlan(profiles[plot.site].style, plot.use);
             for (std::size_t i = 0; i < footprints->size(); ++i)
                 Plate((*footprints)[i], level + plan.buildings[i].wallHeight + plan.buildings[i].roofHeight + 0.25,
                     {1, 0.42f, 0.31f, 0.40f}, draw);
@@ -704,10 +718,12 @@ void ModulePrototype::Key(unsigned char key)
     {
         if (key == '\r' || key == '\n')
         {
-            const auto cell = destination_ < siteCells_.size() ? siteCells_[destination_]
-                : villageMap_.villages[destination_ - siteCells_.size()].center;
-            player_ = destination_ < siteCells_.size()
-                ? map_.Edge(cell, siteEntrances_[destination_], 5.5) : map_.Center(cell);
+            if (destination_ < compounds_.sites.size())
+            {
+                const auto& site = compounds_.sites[destination_];
+                player_ = map_.Edge(site.gate, site.entrance, 5.5);
+            }
+            else player_ = map_.Center(villageMap_.villages[destination_ - siteCells_.size()].center);
             destinationsOpen_ = false;
             atlasMode_ = 0;
             strikeTimer_ = 0;
@@ -886,7 +902,7 @@ DebugPanelData ModulePrototype::Diagnostics() const
         {
             add(L"선택 영역  ", regionX_, L", ", regionY_);
             if (!siteCells_.empty() && atlasMode_ == 5)
-                panel.feedback = {L"금색 도로  ·  흰색 거점  ·  보라색 마을"};
+                panel.feedback = {L"금색 도로  ·  밝은 내부 길  ·  보라색 마을"};
         }
         panel.controls = L"방향키 이동   Enter 입장   F4 지도   F2 패널";
     }
@@ -904,13 +920,12 @@ DebugPanelData ModulePrototype::Diagnostics() const
             if (macro_ && !fullMap_) add(L"지도 셀  ", module.x + regionX_, L", ", module.y + regionY_);
         }
         add(L"훈련 상대 체력  ", enemyHealth_, L"/3  ·  발견한 마을 ", villageMap_.villages.size());
-        const auto site = std::find(siteCells_.begin(), siteCells_.end(), ground->module);
-        if (site != siteCells_.end())
+        const auto plot = compounds_.plots.find(ground->module);
+        if (plot != compounds_.plots.end())
         {
-            const auto i = site - siteCells_.begin();
-            add(L"거점  ", sites[i].name);
-            const auto& plans = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
-            add(plans[i].description);
+            const auto& profiles = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
+            add(L"거점  ", sites[plot->second.site].name);
+            add(GetCompoundPlotPlan(profiles[plot->second.site].style, plot->second.use).name);
         }
         panel.feedback = villageFeedback_;
         panel.controls = L"F2 패널   F4 지도   F6 마을   F7 이동";
@@ -1153,6 +1168,14 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
             const auto tint = Shade(TerrainTint(cell.terrain), static_cast<float>(0.78 + 0.5 * level / (level + 6)));
             rectangle(x, y, size, size, tint);
         }
+        const auto& profiles = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
+        for (const auto& [index, plot] : compounds_.plots)
+        {
+            const auto& cell = map_.Modules()[index];
+            const auto& palette = compoundPalettes[static_cast<std::size_t>(profiles[plot.site].style)];
+            rectangle(x0 + (cell.x + 0.08f) * size, y0 + (cell.y + 0.08f) * size,
+                size * 0.84f, size * 0.84f, IsCompoundCourt(plot.use) ? palette.stone : palette.roof);
+        }
         for (std::size_t i = 0; i < map_.InitialCount(); ++i)
         {
             const auto& cell = map_.Modules()[i];
@@ -1178,8 +1201,13 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
                 const auto& a = map_.Modules()[i];
                 const float x = x0 + (a.x + 0.5f) * size - thickness * 0.5f;
                 const float y = y0 + (a.y + 0.5f) * size - thickness * 0.5f;
-                if (approach_[i] & Port(East)) rectangle(x, y, size + thickness, thickness, {1,0.78f,0.28f,1});
-                if (approach_[i] & Port(North)) rectangle(x, y, thickness, size + thickness, {1,0.78f,0.28f,1});
+                const auto plot = compounds_.plots.find(i);
+                const unsigned internal = plot != compounds_.plots.end() ? plot->second.links : 0;
+                const RenderTint externalColor{1,0.78f,0.28f,1}, internalColor{0.96f,0.91f,0.81f,1};
+                if ((approach_[i] | internal) & Port(East))
+                    rectangle(x, y, size + thickness, thickness, internal & Port(East) ? internalColor : externalColor);
+                if ((approach_[i] | internal) & Port(North))
+                    rectangle(x, y, thickness, size + thickness, internal & Port(North) ? internalColor : externalColor);
             }
         }
         else
@@ -1199,14 +1227,12 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
             rectangle(x0 + (center.x + 0.1f) * size, y0 + (center.y + 0.1f) * size,
                 size * 0.8f, size * 0.8f, {0.92f,0.49f,0.84f,1});
         }
-        for (std::size_t i = 0; i < siteCells_.size(); ++i)
+        for (const auto& site : compounds_.sites)
         {
-            const auto& cell = map_.Modules()[siteCells_[i]];
-            const auto& plans = world_ == ModuleWorld::Jianghu ? jianghuCompounds : wudangCompounds;
-            const auto& color = compoundPalettes[static_cast<std::size_t>(plans[i].style)].roof;
+            const auto& cell = map_.Modules()[site.gate];
             const float x = x0 + (cell.x + 0.5f) * size, y = y0 + (cell.y + 0.5f) * size;
-            rectangle(x - size * 0.65f, y - size * 0.65f, size * 1.3f, size * 1.3f, {0.98f,0.94f,0.83f,1});
-            rectangle(x - size * 0.45f, y - size * 0.45f, size * 0.9f, size * 0.9f, color);
+            rectangle(x - size * 0.38f, y - size * 0.38f, size * 0.76f, size * 0.76f, {0.98f,0.94f,0.83f,1});
+            rectangle(x - size * 0.22f, y - size * 0.22f, size * 0.44f, size * 0.44f, {0.31f,0.23f,0.18f,1});
         }
     }
     constexpr RenderTint outline{0.96f,0.90f,0.68f,1};

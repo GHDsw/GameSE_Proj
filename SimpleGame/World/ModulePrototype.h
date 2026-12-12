@@ -2,6 +2,7 @@
 
 #include "../Scene/Actor.h"
 #include "../DebugPanel.h"
+#include "CompoundLayout.h"
 #include "MacroTerrain.h"
 #include "PlayerMovement.h"
 #include "VillageMap.h"
@@ -84,7 +85,7 @@ private:
     std::vector<MacroTerrain> expansionTemplates_;
     std::vector<std::vector<std::size_t>> routes_;
     std::vector<std::size_t> siteCells_;
-    std::vector<int> siteEntrances_;
+    CompoundLayout compounds_;
     std::vector<unsigned> approach_;
     std::size_t destination_ = 0;
     bool destinationsOpen_ = false;

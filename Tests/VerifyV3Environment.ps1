@@ -25,7 +25,7 @@ try {
         $v3Sources = @("Tests/$v3Test.cpp")
         if ($v3Test -eq 'AffinityTests') { $v3Sources += @('SimpleGame/World/Affinity.cpp','SimpleGame/World/VillagePopulation.cpp') }
         if ($v3Test -eq 'MacroTerrainTests') {
-            $v3Sources += @('SimpleGame/World/Affinity.cpp','SimpleGame/World/VillagePopulation.cpp','SimpleGame/World/VillageMap.cpp')
+            $v3Sources += @('SimpleGame/World/Affinity.cpp','SimpleGame/World/VillagePopulation.cpp','SimpleGame/World/VillageMap.cpp','SimpleGame/World/CompoundLayout.cpp')
         }
         if ($v3Test -in @('ModuleMapTests','MacroTerrainTests','FarDemTests')) { $v3Sources += 'SimpleGame/World/ModuleMap.cpp' }
         if ($v3Test -in @('MacroTerrainTests','FarDemTests')) { $v3Sources += 'SimpleGame/World/MacroTerrain.cpp' }

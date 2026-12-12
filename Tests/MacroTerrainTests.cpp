@@ -407,30 +407,67 @@ void CheckStreamedRoutes(const ModuleMap& initial, const std::vector<MacroTerrai
 }
 }
 
-void CheckCompounds(wuxia::TerrainPreview& preview, const std::vector<std::size_t>& sites,
-    const std::array<wuxia::CompoundPlan, 3>& plans)
+wuxia::CompoundLayout CheckCompounds(wuxia::TerrainPreview& preview, const std::vector<std::size_t>& anchors,
+    const std::array<wuxia::CompoundProfile, 3>& profiles)
 {
     using namespace wuxia;
     auto& map = preview.map;
-    for (std::size_t i = 0; i < sites.size(); ++i)
+    const auto& route = preview.routes.front();
+    const auto layout = PlaceCompounds(map, route, anchors, profiles);
+    std::vector<bool> visited(map.InitialCount());
+    for (std::size_t i = 0; i < anchors.size(); ++i)
     {
-        const auto cell = sites[i];
-        const auto direction = CompoundEntrance(map, preview.routes.front(), cell);
-        PlaceCompound(map, cell, plans[i], direction);
-        const auto* footprints = map.CompoundFootprints(cell);
-        Require(footprints && footprints->size() == plans[i].buildings.size(), "every compound building has collision");
-        const auto entrance = map.Edge(cell, direction, 5.5);
-        const auto center = map.Center(cell);
-        Require(map.Seam(cell, direction) != SeamKind::Closed && map.Sample(entrance).has_value(),
-            "fast travel arrives at an open road entrance");
-        const auto reached = map.Move(entrance, {center.x - entrance.x, center.y - entrance.y});
-        Require(std::hypot(reached.x - center.x, reached.y - center.y) < 0.001,
-            "players can walk from the entrance into the compound");
-        for (const auto& rect : *footprints)
-            Require(!map.Sample({(rect.left + rect.right) * 0.5, (rect.bottom + rect.top) * 0.5}),
-                "ordinary buildings cannot be entered");
+        const auto [gate, direction] = layout.sites[i];
+        const auto entrance = map.Edge(gate, direction, 5.5);
+        const auto roadNeighbor = map.Neighbor(gate, direction);
+        Require(gate != anchors[i] && roadNeighbor && *roadNeighbor != anchors[i] &&
+            std::find(route.begin(), route.end(), *roadNeighbor) != route.end() && map.Sample(entrance),
+            "fast travel arrives on the road side of a separate gate plot");
+        std::vector<std::size_t> queue{gate};
+        visited[gate] = true;
+        bool hasHall = false, joinedCourts = false;
+        for (std::size_t n = 0; n < queue.size(); ++n)
+        {
+            const auto cell = queue[n];
+            const auto& plot = layout.plots.at(cell);
+            const auto& plan = GetCompoundPlotPlan(profiles[i].style, plot.use);
+            const auto* footprints = map.CompoundFootprints(cell);
+            Require(plot.site == i && footprints && footprints->size() == plan.buildings.size(),
+                "each plot belongs to one compound and every building has collision");
+            for (const auto& rect : *footprints)
+                Require(!map.Sample({(rect.left + rect.right) * 0.5, (rect.bottom + rect.top) * 0.5}),
+                    "ordinary buildings cannot be entered");
+            hasHall |= plot.use == CompoundUse::Hall;
+            for (int d = North; d <= West; ++d)
+            {
+                if (!(plot.links & Port(d))) continue;
+                const auto next = map.Neighbor(cell, d);
+                Require(next && map.Seam(cell, d) != SeamKind::Closed &&
+                    (layout.plots.at(*next).links & Port(Opposite(d))), "internal paths are reciprocal and walkable");
+                const auto a = map.Center(cell), b = map.Center(*next);
+                const auto reached = map.Move(a, {b.x - a.x, b.y - a.y});
+                Require(std::hypot(reached.x - b.x, reached.y - b.y) < 0.001, "can walk along each internal link");
+                joinedCourts |= map.Seam(cell, d) == SeamKind::Flat && IsCompoundCourt(plot.use)
+                    && IsCompoundCourt(layout.plots.at(*next).use);
+                if (!visited[*next]) { visited[*next] = true; queue.push_back(*next); }
+            }
+        }
+        std::cout << "Compound at (" << map.Modules()[anchors[i]].x << ',' << map.Modules()[anchors[i]].y
+            << "): " << queue.size() << '/' << profiles[i].plotCount << " walkable plots.\n";
+        Require(queue.size() == profiles[i].plotCount && visited[anchors[i]] && hasHall,
+            "gate reaches the full terrain compound including its fixed court and main hall");
+        if (profiles[i].style == CompoundStyle::Shaolin)
+        {
+            bool hasRoomForLevelCourt = false;
+            for (int d = North; d <= West; ++d)
+                if (map.Seam(anchors[i], d) == SeamKind::Flat && map.Neighbor(anchors[i], d) != gate)
+                    hasRoomForLevelCourt = true;
+            Require(!hasRoomForLevelCourt || joinedCourts, "Shaolin joins its training courts across an available level edge");
+            std::cout << "Shaolin courts: " << (joinedCourts ? "shared level" : "separate terraces") << ".\n";
+        }
     }
     Require(map.Validate(), "compound collision preserves map connectivity");
+    return layout;
 }
 
 int main()
@@ -453,15 +490,17 @@ int main()
         const auto sites = WudangSiteCells(wudangSettings.width, wudangSettings.depth);
         auto wudangPreview = GenerateTerrainPreview(wudangTerrain, 0, 0, wudangSettings, 20261116, sites);
         CheckRoutes(wudangPreview);
-        CheckCompounds(wudangPreview, sites, wudangCompounds);
-        const auto villages = GenerateVillages(wudangPreview.map, 20261116, {}, sites);
+        const auto wudangLayout = CheckCompounds(wudangPreview, sites, wudangCompounds);
+        std::vector<std::size_t> wudangPlots;
+        for (const auto& entry : wudangLayout.plots) wudangPlots.push_back(entry.first);
+        const auto villages = GenerateVillages(wudangPreview.map, 20261116, {}, wudangPlots);
         Require(villages.villages.size() == 3, "Wudang supports villages around the reserved landmarks");
         const auto& route = wudangPreview.routes.front();
         Require(sites == std::vector<std::size_t>{49 * 64 + 52, 21 * 64 + 17, 10 * 64 + 11}
             && route.front() == sites.front() && route.back() == sites.back()
             && std::find(route.begin(), route.end(), sites[1]) != route.end(),
             "Wudang's real coordinates map to the correct east/north cells in approach order");
-        Require(std::none_of(sites.begin(), sites.end(), [&](auto cell) { return villages.occupiedPlots[cell]; }),
+        Require(std::none_of(wudangPlots.begin(), wudangPlots.end(), [&](auto cell) { return villages.occupiedPlots[cell]; }),
             "procedurally generated villages respect fixed landmark land reservations");
         const auto alternate = GenerateTerrainPreview(wudangTerrain, 0, 0, wudangSettings, 42, sites);
         Require(alternate.routes.front() == route && alternate.map.Start() == wudangPreview.map.Start(),
@@ -475,8 +514,12 @@ int main()
             "regional landmarks retain their fixed east and north ordering");
         auto province = GenerateTerrainPreview(jianghuTerrain, 0, 0, wudangSettings, 20261116, strongholds);
         CheckRoutes(province);
-        CheckCompounds(province, strongholds, jianghuCompounds);
-        const auto settlements = GenerateVillages(province.map, 20261116, {}, strongholds);
+        const auto provinceLayout = CheckCompounds(province, strongholds, jianghuCompounds);
+        std::vector<std::size_t> provincePlots;
+        for (const auto& entry : provinceLayout.plots) provincePlots.push_back(entry.first);
+        const auto settlements = GenerateVillages(province.map, 20261116, {}, provincePlots);
+        Require(std::none_of(provincePlots.begin(), provincePlots.end(), [&](auto cell) { return settlements.occupiedPlots[cell]; }),
+            "villages avoid all compound plots");
         Require(settlements.villages.size() == 3, "regional routes include generated villages");
         const auto roads = BuildSettlementRoads(province.map, province.routes.front(), settlements);
         std::vector<bool> linked(roads.size());

@@ -34,4 +34,6 @@ void PrepareExpandedVillage(VillageMap& villages, ModuleMap& map, std::uint64_t 
     std::int64_t regionX, std::int64_t regionY);
 VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed,
     const std::vector<std::size_t>& fixedSites = {}, const std::vector<std::size_t>& reservedPlots = {});
+std::vector<unsigned> BuildSettlementRoads(const ModuleMap& map,
+    const std::vector<std::size_t>& mainRoute, const VillageMap& villages);
 }

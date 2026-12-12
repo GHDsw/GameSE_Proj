@@ -198,6 +198,54 @@ std::int64_t VillageRegionAt(std::int64_t module)
     return module / villageRegionSize - (module % villageRegionSize < 0 ? 1 : 0);
 }
 
+std::vector<unsigned> BuildSettlementRoads(const ModuleMap& map,
+    const std::vector<std::size_t>& mainRoute, const VillageMap& villages)
+{
+    const auto count = map.InitialCount();
+    std::vector<unsigned> roads(count);
+    std::vector<bool> joined(count);
+    const auto connect = [&](std::size_t a, std::size_t b)
+    {
+        for (int d = North; d <= West; ++d)
+            if (map.Neighbor(a, d) == b && map.Seam(a, d) != SeamKind::Closed)
+            {
+                roads[a] |= Port(d);
+                roads[b] |= Port(Opposite(d));
+                joined[a] = joined[b] = true;
+                return;
+            }
+        throw std::logic_error("road crosses a closed seam");
+    };
+    if (mainRoute.empty()) return roads;
+    joined[mainRoute.front()] = true;
+    for (std::size_t i = 1; i < mainRoute.size(); ++i) connect(mainRoute[i - 1], mainRoute[i]);
+    for (const auto& village : villages.villages)
+    {
+        if (village.center >= count || joined[village.center]) continue;
+        std::vector<std::size_t> parent(count, count), queue{village.center};
+        parent[village.center] = village.center;
+        for (std::size_t i = 0; i < queue.size(); ++i)
+        {
+            const auto cell = queue[i];
+            if (joined[cell])
+            {
+                for (auto step = cell; step != village.center; step = parent[step])
+                    connect(step, parent[step]);
+                break;
+            }
+            for (int d = North; d <= West; ++d)
+            {
+                const auto next = map.Neighbor(cell, d);
+                if (!next || *next >= count || parent[*next] != count || map.Seam(cell, d) == SeamKind::Closed)
+                    continue;
+                parent[*next] = cell;
+                queue.push_back(*next);
+            }
+        }
+    }
+    return roads;
+}
+
 void PrepareExpandedVillage(VillageMap& villages, ModuleMap& map, std::uint64_t seed,
     std::int64_t regionX, std::int64_t regionY)
 {

@@ -440,6 +440,35 @@ int main()
         Require(alternate.routes.front() == route && alternate.map.Start() == wudangPreview.map.Start(),
             "fixed landmark positions and approach route are seed independent");
         Require(!wudangPreview.map.PreviewCell(64, 32), "the Wudang map ends at the baked crop");
+        const world::WuyiMap jianghu("SimpleGame/Assets/JianghuElevation.bin");
+        const auto jianghuTerrain = GenerateMacroTerrain({}, [&](double wx, double wy)
+        { return jianghu.Height(static_cast<float>(wx), static_cast<float>(world::WuyiMap::extent - wy)); });
+        const auto strongholds = JianghuSiteCells(64, 64);
+        Require(strongholds == std::vector<std::size_t>{34 * 64 + 5, 56 * 64 + 19, 6 * 64 + 59},
+            "regional landmarks retain their fixed east and north ordering");
+        const auto province = GenerateTerrainPreview(jianghuTerrain, 0, 0, wudangSettings, 20261116, strongholds);
+        CheckRoutes(province);
+        const auto settlements = GenerateVillages(province.map, 20261116, {}, strongholds);
+        Require(settlements.villages.size() == 3, "regional routes include generated villages");
+        const auto roads = BuildSettlementRoads(province.map, province.routes.front(), settlements);
+        std::vector<bool> linked(roads.size());
+        std::vector<std::size_t> queue{strongholds.front()};
+        linked[queue.front()] = true;
+        for (std::size_t i = 0; i < queue.size(); ++i)
+            for (int d = North; d <= West; ++d)
+                if (roads[queue[i]] & Port(d))
+                {
+                    const auto next = province.map.Neighbor(queue[i], d);
+                    Require(next && (roads[*next] & Port(Opposite(d))) && province.map.Seam(queue[i], d) != SeamKind::Closed,
+                        "road tiles use reciprocal traversable connections");
+                    const auto startPoint = province.map.Center(queue[i]), endPoint = province.map.Center(*next);
+                    const auto moved = province.map.Move(startPoint, {endPoint.x - startPoint.x, endPoint.y - startPoint.y});
+                    Require(std::hypot(moved.x - endPoint.x, moved.y - endPoint.y) < 0.001,
+                        "the walkable ground matches a road tile connection");
+                    if (!linked[*next]) { linked[*next] = true; queue.push_back(*next); }
+                }
+        for (const auto cell : strongholds) Require(linked[cell], "all fixed factions share the road network");
+        for (const auto& village : settlements.villages) Require(linked[village.center], "all villages connect to the road network");
         const world::WuyiMap dem("SimpleGame/Assets/WuyiElevation.bin");
         const auto terrain = GenerateMacroTerrain({}, [&](double x0, double y0)
         {

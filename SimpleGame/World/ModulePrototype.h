@@ -5,6 +5,7 @@
 #include "CityLayout.h"
 #include "CompoundLayout.h"
 #include "MacroTerrain.h"
+#include "NationalRoads.h"
 #include "PlayerMovement.h"
 #include "VillageMap.h"
 #include "WudangSites.h"
@@ -27,6 +28,7 @@ public:
     void Key(unsigned char key);
     void ToggleDebug();
     void CycleAtlas();
+    void ToggleNationalAtlas();
     void TogglePreviewSize();
     void SelectRegion(int dx, int dy);
     bool ZoomWorldAtlas(int direction);
@@ -46,6 +48,7 @@ public:
 private:
     void PrepareNearby();
     void RenderAtlas(Renderer& renderer, const world::CameraView& camera) const;
+    void RenderNationalAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void RenderWorldAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void RefreshWorldAtlas();
     void Attack(Strike kind);
@@ -55,7 +58,10 @@ private:
     void MoveToDestination();
     bool OpenFactionRegion(const GeographicSite& site);
     bool OpenRegion(const char* asset, const GeographicSite* faction, const CitySite* city);
-    bool InLocalRegion() const { return localFaction_ || localCity_; }
+    bool OpenRoad(std::size_t road);
+    void SwitchRegion(MacroTerrain terrain, const GeographicSite* faction, const CitySite* city,
+        std::optional<std::size_t> road = {});
+    bool InLocalRegion() const { return localFaction_ || localCity_ || localRoad_; }
     bool UseCityEntrance();
     void ReturnToRegion();
     double PlayerHeight() const;
@@ -100,7 +106,10 @@ private:
     std::vector<GeographicSite> activeSites_;
     std::vector<const GeographicSite*> remoteSites_;
     std::vector<const CitySite*> availableCities_;
+    std::vector<std::size_t> availableRoads_;
     const CitySite* localCity_ = nullptr;
+    std::optional<std::size_t> localRoad_;
+    CityId nationalCity_ = CityId::kaifeng;
     const GeographicSite* localFaction_ = nullptr;
     struct RegionalState
     {

@@ -18,23 +18,27 @@ HALF_LATITUDE = 0.08
 RECIPE = re.compile(r'^(?:FACTION|CITY)\((\w+), L"[^"]+", (\d+\.\d+), (\d+\.\d+),')
 
 
+@lru_cache(maxsize=24)
+def load_dem_tile(archive, west, south):
+    name = f"Copernicus_DSM_COG_30_N{south:02d}_00_E{west:03d}_00_DEM"
+    with Image.open(archive / (name + ".tif")) as tile:
+        width, height = tile.size
+        tiepoint = tile.tag_v2.get(33922)
+        scale = tile.tag_v2.get(33550)
+        if height != POSTS or not tiepoint or tiepoint[:5] != (0, 0, 0, west, south + 1):
+            raise ValueError(f"Unexpected Copernicus Y grid: {name}")
+        if not scale or not np.allclose(scale[:2], (1 / width, 1 / POSTS), rtol=0, atol=1e-12):
+            raise ValueError(f"Unexpected Copernicus X grid: {name}")
+        values = np.asarray(tile)
+        nodata = tile.tag_v2.get(42113)
+        if not np.isfinite(values).all() or (nodata is not None and (values == float(nodata)).any()):
+            raise ValueError(f"Missing elevation in {name}")
+        return values
+
+
 def bake(archive, destination):
-    @lru_cache(maxsize=12)
     def load(west, south):
-        name = f"Copernicus_DSM_COG_30_N{south:02d}_00_E{west:03d}_00_DEM"
-        with Image.open(archive / (name + ".tif")) as tile:
-            width, height = tile.size
-            tiepoint = tile.tag_v2.get(33922)
-            scale = tile.tag_v2.get(33550)
-            if height != POSTS or not tiepoint or tiepoint[:5] != (0, 0, 0, west, south + 1):
-                raise ValueError(f"Unexpected Copernicus Y grid: {name}")
-            if not scale or not np.allclose(scale[:2], (1 / width, 1 / POSTS), rtol=0, atol=1e-12):
-                raise ValueError(f"Unexpected Copernicus X grid: {name}")
-            values = np.asarray(tile)
-            nodata = tile.tag_v2.get(42113)
-            if not np.isfinite(values).all() or (nodata is not None and (values == float(nodata)).any()):
-                raise ValueError(f"Missing elevation in {name}")
-            return values
+        return load_dem_tile(archive, west, south)
 
     def row_samples(row_posts, longitude):
         west_tiles = np.floor(longitude).astype(int)

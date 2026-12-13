@@ -1,5 +1,6 @@
 #include "../SimpleGame/World/CityLayout.h"
 #include "../SimpleGame/World/MacroTerrain.h"
+#include "../SimpleGame/World/NationalRoads.h"
 #include "../SimpleGame/World/VillageMap.h"
 #include "../SimpleGame/World/WuyiMap.h"
 #include "../SimpleGame/World/WudangSites.h"
@@ -600,6 +601,29 @@ int main()
             Require(cityPreview.map.Validate(), "city buildings preserve passable roads, gate and faction connections");
             std::cout << site.asset << ": " << city.plots.size() << " urban plots.\n";
         }
+        std::set<CityId> reachableCities{CityId::kaifeng};
+        std::vector<CityId> cityQueue{CityId::kaifeng};
+        for (std::size_t i = 0; i < cityQueue.size(); ++i)
+            for (const auto road : CityConnections(cityQueue[i]))
+            {
+                const auto next = OtherCity(cityRoads[road], cityQueue[i]);
+                if (reachableCities.insert(next).second) cityQueue.push_back(next);
+            }
+        Require(reachableCities.size() == std::size(citySites), "all cities are reachable from Kaifeng");
+        std::size_t ferries = 0;
+        for (std::size_t i = 0; i < std::size(cityRoads); ++i)
+        {
+            const auto& road = cityRoads[i];
+            ferries += road.kind == CityRoadKind::Ferry;
+            const auto terrain = LoadRoadTerrain("SimpleGame/Assets/NationalRoadElevation.bin", i);
+            const auto ends = RoadWaypoints(64, 64);
+            const auto preview = GenerateTerrainPreview(terrain, 0, 0, wudangSettings, 20261116, ends);
+            const auto& corridor = preview.routes.front();
+            Require(corridor.front() == ends.front() && corridor.back() == ends.back() &&
+                preview.map.Sample(preview.map.Center(ends.front())) && preview.map.Sample(preview.map.Center(ends.back())),
+                "each road DEM generates a walkable corridor with matching endpoints");
+        }
+        Require(ferries == 1, "one mainland-to-Hainan ferry connection");
         std::set<std::string_view> factionIds;
         for (const auto& site : factionSites)
         {

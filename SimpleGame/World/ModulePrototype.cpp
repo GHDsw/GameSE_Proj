@@ -1692,8 +1692,7 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
     };
     const auto covers = [&](const Occluder& object)
     {
-        if (object.terrain && (object.cell == ground.module
-            || std::abs(modules[object.cell].heightLevel - footingLevel) == 1)) return false;
+        if (object.terrain && std::abs(modules[object.cell].heightLevel - footingLevel) <= 1) return false;
         for (const auto& probe : probes)
         {
             if (!inside(probe, object)) continue;

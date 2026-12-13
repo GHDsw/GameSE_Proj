@@ -2,6 +2,7 @@
 
 #include "../Scene/Actor.h"
 #include "../DebugPanel.h"
+#include "../Combat/TrainingArts.h"
 #include "BanditEncounters.h"
 #include "CityLayout.h"
 #include "CompoundLayout.h"
@@ -28,7 +29,7 @@ public:
         std::vector<MacroTerrain> expansionTemplates = {}, ModuleWorld world = ModuleWorld::Expanded,
         std::filesystem::path assetDirectory = {});
     void Regenerate(std::uint64_t seed);
-    void Tick(double seconds, world::MovementInput input);
+    void Tick(double seconds, world::MovementInput input, bool guard = false, bool clearAim = false);
     void Key(unsigned char key);
     void ToggleDebug();
     void AdjustMovementSpeed(int step);
@@ -48,6 +49,13 @@ public:
     void CancelDestinations() { destinationsOpen_ = false; }
     bool DestinationsOpen() const { return destinationsOpen_; }
     bool SchoolPanelOpen() const { return schoolPanel_.has_value() || manualsOpen_; }
+    bool SkillsetOpen() const { return skillsetOpen_; }
+    void CloseSkillset() { skillsetOpen_ = false; }
+    void ToggleSkillset();
+    void ToggleManuals();
+    void BeginSeedEdit();
+    bool CombatDirection(int x, int y);
+    void BrowseSkillset(int slotStep, int moveStep);
     void CloseSchoolPanel() { schoolPanel_.reset(); manualsOpen_ = false; }
     void SelectManual(int step);
     void RenderResidents(Renderer& renderer, const world::CameraView& camera) const;
@@ -66,25 +74,32 @@ private:
     bool HasNationalAtlas() const { return world_ == ModuleWorld::Jianghu || continuous_; }
     unsigned ContinuousRoads(std::size_t index) const;
     void RenderContinuousLocalAtlas(Renderer& renderer, const world::CameraView& camera) const;
-    bool MovementDebugAvailable() const { return !editingSeed_ && !atlasMode_ && !destinationsOpen_ && !SchoolPanelOpen(); }
+    bool MovementDebugAvailable() const { return !editingSeed_ && !atlasMode_ && !destinationsOpen_ && !SchoolPanelOpen() && !skillsetOpen_; }
     double MovementSpeedMultiplier() const;
     std::optional<std::size_t> PickTile(const world::CameraView& camera, int x, int y) const;
     void RenderAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void RenderNationalAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void RenderWorldAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void RefreshWorldAtlas();
-    void Attack(Strike kind, const SchoolArt* art = nullptr);
+    void StartFieldAttack(int slot, combat::MartialArtElement element = {}, int manualDamage = 1);
+    void UpdateFieldCombat(double seconds, bool guard);
+    void ResetFieldActions();
+    void RenderFieldCombat(Renderer& renderer, const world::CameraView& camera) const;
+    DebugPanelData SkillsetDiagnostics() const;
+    void RebuildSkillCatalog();
+    combat::TrainingSkillset& FieldLoadout();
+    void SkillsetKey(unsigned char key);
+    bool FieldReachable(Point from, Point to) const;
     bool UseSchool();
     void SchoolAction(unsigned char key);
     void LearnSchoolArt(std::size_t school);
     void UpdateSchoolTrial(double seconds);
     bool StrikeSchoolTrial(Strike kind, int damage);
     void MoveEnemy(double seconds);
-    void UpdateBandits(double seconds);
     bool UseFerry(ContinuousWorld::Cell cell);
     void RenderBandits(Renderer& renderer, const world::CameraView& camera) const;
     void InteractWithResident(bool help);
-    Resident* FindResident(const Ground& ground, double range, std::optional<Strike> strike = {});
+    Resident* FindResident(const Ground& ground, double range, const combat::Fighter* attack = nullptr);
     std::size_t DestinationCount() const;
     void MoveToDestination();
     bool OpenFactionRegion(const GeographicSite& site);
@@ -145,7 +160,6 @@ private:
     struct SchoolOrder { std::size_t school, target; };
     std::optional<SchoolTrial> schoolTrial_;
     std::optional<SchoolOrder> schoolOrder_;
-    std::optional<SchoolElement> strikeElement_;
     double manualCooldown_ = 0;
     std::size_t nextVillage_ = 0;
     std::size_t villageVisitLimit_ = 0;
@@ -154,7 +168,6 @@ private:
     std::unique_ptr<ContinuousWorld> continuous_;
     std::unique_ptr<BanditEncounters> bandits_;
     std::optional<ContinuousWorld::Cell> ferryDestination_;
-    int travelHealth_ = 100;
     bool ferryCleared_ = false;
     unsigned ferryTrips_ = 0;
     std::map<std::size_t, const CitySite*> continuousCityPlots_;
@@ -197,10 +210,30 @@ private:
     BlockKey worldFocus_{0,0};
     int worldStride_ = 1;
     std::vector<std::optional<ModuleInstance>> worldAtlas_;
-    Point player_, enemy_, facing_{1, 0}, strikeOrigin_, strikeFacing_;
-    Strike strike_ = Strike::Slash;
-    double strikeTimer_ = 0, strikeHeight_ = 0;
-    int enemyHealth_ = 3;
+    Point player_, enemy_, facing_{1, 0};
+    static constexpr double FieldClashDuration = 0.32;
+    static constexpr float FieldHealthUnit = 12.0f;
+    struct FieldEnemy
+    {
+        combat::Fighter fighter{};
+        std::uint64_t playerAttack = 0;
+        bool hitByPlayer = false;
+        double burst = 0;
+    };
+    combat::Fighter fieldPlayer_{{}, {1, 0}, combat::Weapon::Sword, combat::Affinity::Quick};
+    FieldEnemy fieldDummy_;
+    std::map<const Bandit*, FieldEnemy> fieldBandits_;
+    std::vector<combat::Contact> fieldContacts_;
+    const BanditEncounter* activeEncounter_ = nullptr;
+    combat::MartialArtElement fieldElement_{};
+    double playerBurst_ = 0;
+    std::uint64_t fieldAttack_ = 0;
+    int attackLockX_ = 0, attackLockY_ = 0, fieldManualDamage_ = 1;
+    bool fieldAuxHit_ = false;
+    std::array<std::optional<combat::TrainingSkillset>, 5> fieldLoadouts_;
+    std::vector<combat::TrainingSkill> fieldCatalog_;
+    std::size_t fieldSlot_ = 0, fieldCandidate_ = 0;
+    bool skillsetOpen_ = false;
     bool debug_ = false, editingSeed_ = false;
     int movementSpeedStep_ = 0;
     bool clickTravel_ = false;

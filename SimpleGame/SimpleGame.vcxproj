@@ -72,7 +72,7 @@
   <PropertyGroup Label="UserMacros" />
   <ItemDefinitionGroup>
     <ClCompile>
-      <LanguageStandard>stdcpp17</LanguageStandard>
+      <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 /FS %(AdditionalOptions)</AdditionalOptions>
       <ProgramDataBaseFileName>$(IntDir)$(ProjectName).compile.pdb</ProgramDataBaseFileName>
@@ -186,6 +186,8 @@
     <ClInclude Include="World\NationalRoads.h" />
     <ClInclude Include="World\ContinuousWorld.h" />
     <ClInclude Include="World\BanditEncounters.h" />
+    <ClInclude Include="Combat\Combat.h" />
+    <ClInclude Include="Combat\TrainingArts.h" />
     <ClInclude Include="World\MinorSchools.h" />
     <ClInclude Include="World\CompoundLayout.h" />
     <ClInclude Include="World\ModulePrototype.h" />
@@ -232,6 +234,8 @@
     <ClCompile Include="World\NationalRoads.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\ContinuousWorld.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\BanditEncounters.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="World\FieldCombat.cpp" />
+    <ClCompile Include="Combat\Combat.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\MinorSchools.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\Affinity.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillagePopulation.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

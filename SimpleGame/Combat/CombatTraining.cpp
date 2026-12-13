@@ -10,9 +10,11 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <winrt/base.h>
 #include "../Renderer.h"
@@ -91,6 +93,7 @@ struct TrainingSetup
 {
     FighterSetup player;
     int playerSchool = 0;
+    std::array<std::optional<TrainingSkillset>, WeaponNames.size()> skillsets;
     struct Enemy
     {
         OpponentSetup fighter;
@@ -98,8 +101,16 @@ struct TrainingSetup
     };
     std::vector<Enemy> enemies{{}};
 };
-enum class SettingsPage { Closed, Player, Opponent };
+enum class SettingsPage { Closed, Player, Opponent, Skillset, Lineages };
 TrainingSetup setup, draft;
+TrainingSkillset equippedSkills;
+std::size_t selectedSkillSlot = 0;
+std::size_t selectedArt = 0;
+std::size_t catalogPage = 0;
+constexpr std::size_t CatalogPageSize = 6;
+std::vector<const TrainingArt*> availableArts;
+std::vector<TrainingSkill> catalogSkills;
+std::size_t lineageSchool = 1;
 TrainingSetup::Enemy newEnemy;
 std::size_t selectedEnemy = 0;
 SettingsPage settingsPage = SettingsPage::Closed;
@@ -109,7 +120,8 @@ FighterVisual playerVisual;
 struct EnemyVisual
 {
     FighterVisual visual;
-    std::vector<int> moves;
+    std::vector<TrainingSkill> moves;
+    TrainingSkill activeSkill;
     std::size_t nextMove = 0;
     float wait = 0.45f;
     Vec2 previousPosition;
@@ -149,25 +161,113 @@ LRESULT CALLBACK TrainingWindowProc(HWND handle, UINT message, WPARAM key, LPARA
 
 bool started = false;
 int pendingSlot = -1;
+int activeSkillSlot = -1;
 float feedbackTime = 0.0f;
 std::wstring feedback;
 Clock::time_point previousTick;
 double accumulator = 0.0;
 float scenerySeconds = 0.0f;
 
+TrainingSkillset LoadoutFor(const TrainingSetup& config)
+{
+    const auto weapon = config.player.weapon;
+    const auto& saved = config.skillsets[static_cast<std::size_t>(weapon)];
+    if (saved) return *saved;
+    return DefaultSkillset(weapon, FindTrainingArt(TrainingSchools[config.playerSchool], weapon));
+}
+
+void RefreshSkillCatalog()
+{
+    catalogPage = 0;
+    catalogSkills.clear();
+    const auto* art = availableArts[selectedArt];
+    if (art)
+    {
+        for (const auto& move : art->moves)
+        {
+            const auto skill = NamedSkill(*art, move);
+            if (CanEquipSkill(skill, draft.player.weapon)) catalogSkills.push_back(skill);
+        }
+        return;
+    }
+    for (std::size_t i = 0; i < Techniques.size(); ++i)
+    {
+        const TrainingSkill skill{static_cast<int>(i)};
+        if (CanEquipSkill(skill, draft.player.weapon)) catalogSkills.push_back(skill);
+    }
+}
+
+std::wstring_view SkillName(TrainingSkill skill)
+{
+    if (skill.technique < 0) return L"빈 슬롯";
+    if (skill.move) return skill.move->name;
+    static const auto commonNames = [] {
+        std::array<std::wstring, std::tuple_size_v<decltype(Techniques)>> names;
+        for (std::size_t i = 0; i < Techniques.size(); ++i)
+        {
+            const auto& move = Techniques[i];
+            auto& name = names[i];
+            name = AffinityNames[static_cast<int>(move.affinity)];
+            name += L"·";
+            name += FormNames[static_cast<int>(move.form)];
+            name += L" (";
+            name += static_cast<wchar_t>(move.key);
+            name += L')';
+        }
+        return names;
+    }();
+    return commonNames[skill.technique];
+}
+
+const TrainingArt* ActivePlayerArt()
+{
+    return activeSkillSlot < 0 ? nullptr : equippedSkills[activeSkillSlot].art;
+}
+
+const TrainingArt* EnemyArt(const TrainingSetup::Enemy& enemy)
+{
+    return FindTrainingArt(TrainingSchools[enemy.school], enemy.fighter.weapon);
+}
+
+Affinity EnemyAttackType(const TrainingSetup::Enemy& enemy)
+{
+    if (const auto* art = EnemyArt(enemy)) return art->affinity;
+    return enemy.fighter.attack;
+}
+
 void Reset()
 {
     std::vector<OpponentSetup> fighters;
     fighters.reserve(setup.enemies.size());
-    for (const auto& enemy : setup.enemies) fighters.push_back(enemy.fighter);
+    for (const auto& enemy : setup.enemies)
+    {
+        auto fighter = enemy.fighter;
+        fighter.attack = EnemyAttackType(enemy);
+        fighters.push_back(fighter);
+    }
     duel = Duel(setup.player, std::span<const OpponentSetup>(fighters));
     playerVisual = {};
+    equippedSkills = LoadoutFor(setup);
+    activeSkillSlot = -1;
     pendingSlot = -1;
     enemies.assign(duel.OpponentCount(), EnemyVisual{});
     enemyInputs.resize(enemies.size());
     for (std::size_t index = 0; index < enemies.size(); ++index)
+    {
+        const auto* art = EnemyArt(setup.enemies[index]);
+        if (art)
+        {
+            for (const auto& move : art->moves)
+            {
+                const auto skill = NamedSkill(*art, move);
+                if (duel.CanOpponentUse(SkillCombatSlot(skill, fighters[index].weapon), index))
+                    enemies[index].moves.push_back(skill);
+            }
+            continue;
+        }
         for (std::size_t i = 0; i < Techniques.size(); ++i)
-            if (duel.CanOpponentUse(static_cast<int>(i), index)) enemies[index].moves.push_back(static_cast<int>(i));
+            if (duel.CanOpponentUse(static_cast<int>(i), index)) enemies[index].moves.push_back({static_cast<int>(i)});
+    }
     feedbackTime = 0.0f;
     accumulator = 0.0;
 }
@@ -180,9 +280,31 @@ void OpenSettings(SettingsPage page)
         newEnemy = {};
         selectedEnemy = 0;
     }
+    if (page == SettingsPage::Skillset && settingsPage != SettingsPage::Skillset)
+    {
+        selectedSkillSlot = 0;
+        selectedArt = 0;
+        availableArts.assign(1, nullptr);
+        for (const auto& school : TrainingSchools)
+            for (const auto& art : school.arts)
+                if (HasCombatMoves(art, draft.player.weapon)) availableArts.push_back(&art);
+        RefreshSkillCatalog();
+    }
+    if (page == SettingsPage::Lineages && settingsPage != SettingsPage::Lineages
+        && !TrainingSchools[draft.playerSchool].arts.empty())
+        lineageSchool = static_cast<std::size_t>(draft.playerSchool);
     settingsPage = page;
     pendingSlot = -1;
     accumulator = 0.0;
+}
+
+void BrowseLineage(int direction)
+{
+    const int count = static_cast<int>(std::size(TrainingSchools));
+    do
+    {
+        lineageSchool = static_cast<std::size_t>((static_cast<int>(lineageSchool) + count + direction) % count);
+    } while (TrainingSchools[lineageSchool].arts.empty());
 }
 
 float PixelsPerMeter()
@@ -228,7 +350,8 @@ void Centered(float y, std::wstring_view label, Color color, bool heading = fals
 }
 
 enum class ButtonAction { Player, Opponent, Start, Weapon, Realm, Guard, Attack, InnerPower,
-    School, SelectEnemy, AddEnemy, DeleteEnemy, Apply, Cancel };
+    School, SelectEnemy, AddEnemy, DeleteEnemy, Apply, Cancel,
+    Skillset, BrowseArt, BrowseSkills, SelectSkillSlot, AssignSkill, ClearSkill, BrowseLineage };
 
 struct Button
 {
@@ -249,22 +372,65 @@ float SettingsScale()
     return std::clamp(std::min((width - 24.0f) / 588.0f, (height - 24.0f) / 427.0f), 0.25f, 1.0f);
 }
 
+std::vector<Button> ScaleSettingsButtons(std::vector<Button> buttons)
+{
+    const float scale = SettingsScale();
+    for (auto& button : buttons)
+    {
+        button.x *= scale;
+        button.y *= scale;
+        button.w *= scale;
+        button.h *= scale;
+    }
+    return buttons;
+}
+
+std::vector<Button> SkillsetButtons()
+{
+    const auto slots = LoadoutFor(draft);
+    std::vector<Button> buttons{
+        {-256, 126, 31, 28, L"<", ButtonAction::BrowseArt, -1},
+        {-55, 126, 31, 28, L">", ButtonAction::BrowseArt, 1},
+        {9, -202, 78, 33, L"취소", ButtonAction::Cancel},
+        {97, -202, 159, 33, started ? L"적용 후 재시작" : L"적용", ButtonAction::Apply, 0, true}};
+    const std::size_t first = catalogPage * CatalogPageSize;
+    const auto end = std::min(first + CatalogPageSize, catalogSkills.size());
+    for (std::size_t i = first; i < end; ++i)
+        buttons.push_back({-256, 71.0f - 35.0f * (i - first), 232, 28, SkillName(catalogSkills[i]),
+            ButtonAction::AssignSkill, static_cast<int>(i), catalogSkills[i] == slots[selectedSkillSlot]});
+    if (catalogPage > 0) buttons.push_back({-256, -143, 50, 26, L"이전", ButtonAction::BrowseSkills, -1});
+    if (end < catalogSkills.size()) buttons.push_back({-74, -143, 50, 26, L"다음", ButtonAction::BrowseSkills, 1});
+    for (std::size_t i = 0; i < slots.size(); ++i)
+        buttons.push_back({30.0f + 131.0f * (i % 2), 71.0f - 35.0f * (i / 2), 95, 28, SkillName(slots[i]),
+            ButtonAction::SelectSkillSlot, static_cast<int>(i), i == selectedSkillSlot});
+    if (slots[selectedSkillSlot].technique >= 0)
+        buttons.push_back({161, -143, 95, 26, L"슬롯 비우기", ButtonAction::ClearSkill});
+    return ScaleSettingsButtons(std::move(buttons));
+}
+
 std::vector<Button> MenuButtons()
 {
     if (settingsPage == SettingsPage::Closed)
     {
         if (started) return {};
         const float y = -height * 0.5f + 108.0f;
-        std::vector<Button> buttons{{-234, y, 150, 35, L"F1  플레이어 설정", ButtonAction::Player},
-            {84, y, 150, 35, L"F2  적 설정", ButtonAction::Opponent}};
-        if (!setup.enemies.empty()) buttons.push_back({-75, y, 150, 35, L"Enter  전투 시작", ButtonAction::Start, 0, true});
+        std::vector<Button> buttons{{-294, y, 140, 35, L"F1  플레이어 설정", ButtonAction::Player},
+            {-146, y, 140, 35, L"F2  적 설정", ButtonAction::Opponent},
+            {2, y, 140, 35, L"F3  스킬셋", ButtonAction::Skillset}};
+        if (!setup.enemies.empty()) buttons.push_back({150, y, 140, 35, L"Enter  전투 시작", ButtonAction::Start, 0, true});
         return buttons;
     }
+    if (settingsPage == SettingsPage::Skillset) return SkillsetButtons();
+    if (settingsPage == SettingsPage::Lineages)
+        return ScaleSettingsButtons({{-256, 118, 38, 29, L"<", ButtonAction::BrowseLineage, -1},
+            {218, 118, 38, 29, L">", ButtonAction::BrowseLineage, 1},
+            {154, -197, 102, 32, L"닫기", ButtonAction::Cancel}});
 
     const bool enemy = settingsPage == SettingsPage::Opponent;
     std::vector<Button> buttons{
-        {-256, 126, 252, 30, L"F1  플레이어", ButtonAction::Player, 0, !enemy},
-        {4, 126, 252, 30, L"F2  적 캐릭터", ButtonAction::Opponent, 0, enemy}};
+        {-256, 126, 164, 30, L"F1  플레이어", ButtonAction::Player, 0, !enemy},
+        {-82, 126, 164, 30, L"F2  적 캐릭터", ButtonAction::Opponent, 0, enemy},
+        {92, 126, 164, 30, L"F3  스킬셋", ButtonAction::Skillset}};
     const auto choices = [&](float y, const auto& names, int selected, ButtonAction action)
     {
         for (int i = 0; i < static_cast<int>(names.size()); ++i)
@@ -273,7 +439,8 @@ std::vector<Button> MenuButtons()
     choices(84, WeaponNames, static_cast<int>(enemy ? newEnemy.fighter.weapon : draft.player.weapon), ButtonAction::Weapon);
     choices(46, RealmNames, static_cast<int>(enemy ? newEnemy.fighter.realm : draft.player.realm), ButtonAction::Realm);
     choices(8, AffinityNames, static_cast<int>(enemy ? newEnemy.fighter.guard : draft.player.guard), ButtonAction::Guard);
-    if (enemy) choices(-30, AffinityNames, static_cast<int>(newEnemy.fighter.attack), ButtonAction::Attack);
+    if (enemy && !EnemyArt(newEnemy))
+        choices(-30, AffinityNames, static_cast<int>(newEnemy.fighter.attack), ButtonAction::Attack);
 
     const float powerY = enemy ? -68.0f : -30.0f;
     buttons.push_back({-146, powerY, 45, 28, L"-10", ButtonAction::InnerPower, -10});
@@ -295,15 +462,7 @@ std::vector<Button> MenuButtons()
     buttons.push_back({-4, bottom, 104, 33, L"취소", ButtonAction::Cancel});
     buttons.push_back({108, bottom, 148, 33, started ? L"적용 후 재시작" : L"적용", ButtonAction::Apply, 0, true});
 
-    const float scale = SettingsScale();
-    for (auto& button : buttons)
-    {
-        button.x *= scale;
-        button.y *= scale;
-        button.w *= scale;
-        button.h *= scale;
-    }
-    return buttons;
+    return ScaleSettingsButtons(std::move(buttons));
 }
 
 void DrawButtonBackgrounds(const std::vector<Button>& buttons, Color accent)
@@ -341,12 +500,24 @@ void DrawArena()
     }
 }
 
-void DrawAttackGuide(const Fighter& fighter, const TrainingArt* art, Color color)
+enum class AttackGuideSide { Player, Ally, Enemy };
+
+constexpr Color AttackGuideColor(AttackGuideSide side)
+{
+    switch (side)
+    {
+    case AttackGuideSide::Player: return Jade;
+    case AttackGuideSide::Ally: return Blue;
+    case AttackGuideSide::Enemy: return {1.0f, 0.25f, 0.29f};
+    }
+    return Jade;
+}
+
+void DrawAttackGuide(const Fighter& fighter, AttackGuideSide side)
 {
     if (fighter.health <= 0.0f || CurrentPhase(fighter) != Phase::Startup) return;
     const auto& technique = Techniques[fighter.action.slot];
-    if (!FindNamedMove(art, technique.key).empty())
-        color = {art->guideColor[0], art->guideColor[1], art->guideColor[2]};
+    const Color color = AttackGuideColor(side);
     const AttackArea area = Area(fighter);
     std::array<ScreenPoint, std::tuple_size_v<decltype(area.points)>> points;
     for (std::size_t i = 0; i < area.count; ++i) points[i] = Project(area.points[i]);
@@ -474,7 +645,7 @@ void DrawAttackEffect(const Fighter& fighter, const TrainingArt* art, bool onGro
     if (onGround != (technique.form == Form::Strike)) return;
 
     const float progress = (fighter.action.elapsed - technique.startup) / technique.active;
-    const auto element = FindNamedMove(art, technique.key).empty() ? MartialArtElement::None : art->element;
+    const auto element = art ? art->element : MartialArtElement::None;
     Color color = AttackEffectColor(element);
     color.a = std::min(1.0f, (1.0f - progress) / 0.37f);
     const auto area = Area(fighter);
@@ -557,7 +728,7 @@ std::wstring Stats(const Fighter& fighter)
         + L" / " + std::to_wstring(std::lround(fighter.innerPowerCapacity));
 }
 
-constexpr float SlotWidth = 88.0f;
+constexpr float SlotWidth = 108.0f;
 constexpr float SlotHeight = 19.0f;
 
 float SlotX(std::size_t slot) { return -2.0f * SlotWidth + (slot % 4) * SlotWidth; }
@@ -572,13 +743,12 @@ void DrawHud()
     const auto& playerSchool = TrainingSchools[setup.playerSchool];
     const auto closest = duel.ClosestOpponent();
     const bool hasEnemy = closest < duel.OpponentCount();
-    const auto* playerArt = FindTrainingArt(playerSchool, duel.Player().weapon);
     const auto buttons = settingsPage == SettingsPage::Closed ? MenuButtons() : std::vector<Button>{};
     DrawBars(left, top, duel.Player(), Jade);
     if (hasEnemy) DrawBars(right, top, duel.Opponent(closest), Amber);
     for (std::size_t i = 0; i < Techniques.size(); ++i)
     {
-        const bool selected = duel.Player().action.slot == static_cast<int>(i);
+        const bool selected = activeSkillSlot == static_cast<int>(i);
         Rectangle(SlotX(i), SlotY(i), SlotWidth - 5.0f, SlotHeight, selected ? Jade : Panel);
     }
     DrawButtonBackgrounds(buttons, Jade);
@@ -593,13 +763,8 @@ void DrawHud()
     Centered(top + 24, L"무협 전투 훈련", Ink, true);
     Centered(top - 26, attackAimLock.Label(), Jade);
     Text(left, top - 65, playerSchool.name, Jade);
-    const auto drawMoveName = [&](float x, const Fighter& fighter, const TrainingArt* art, Color color)
-    {
-        if (fighter.action.slot < 0) return;
-        const auto name = FindNamedMove(art, Techniques[fighter.action.slot].key);
-        if (!name.empty()) Text(x, top - 83, name, color);
-    };
-    drawMoveName(left, duel.Player(), playerArt, Jade);
+    if (const auto* art = ActivePlayerArt())
+        Text(left, top - 83, std::wstring(art->name) + L" / " + std::wstring(SkillName(equippedSkills[activeSkillSlot])), Jade);
     if (hasEnemy)
     {
         const auto& enemy = duel.Opponent(closest);
@@ -609,10 +774,11 @@ void DrawHud()
             + std::wstring(WeaponNames[static_cast<int>(enemy.weapon)]), Amber);
         Text(right, top - 29, Stats(enemy), Ink);
         Text(right, top - 47, std::wstring(RealmNames[static_cast<int>(enemy.realm)])
-            + L"    공격 " + std::wstring(AffinityNames[static_cast<int>(config.fighter.attack)])
+            + L"    공격 " + std::wstring(AffinityNames[static_cast<int>(EnemyAttackType(config))])
             + L"    방어 " + std::wstring(AffinityNames[static_cast<int>(enemy.guardAffinity)]), Amber);
         Text(right, top - 65, school.name, Amber);
-        drawMoveName(right, enemy, FindTrainingArt(school, enemy.weapon), Amber);
+        if (enemy.action.slot >= 0 && enemies[closest].activeSkill.art)
+            Text(right, top - 83, SkillName(enemies[closest].activeSkill), Amber);
     }
     Text(right, top - 103, L"남은 적 " + std::to_wstring(duel.LivingOpponents())
         + L" / " + std::to_wstring(duel.OpponentCount()), Muted);
@@ -638,22 +804,71 @@ void DrawHud()
 
     for (std::size_t i = 0; i < Techniques.size(); ++i)
     {
-        const auto& move = Techniques[i];
-        const bool armed = Supports(duel.Player().weapon, move.form);
-        const bool selected = duel.Player().action.slot == static_cast<int>(i);
-        std::wstring label(1, static_cast<wchar_t>(move.key));
+        const auto skill = equippedSkills[i];
+        const bool armed = skill.technique >= 0;
+        const bool selected = activeSkillSlot == static_cast<int>(i);
+        std::wstring label(1, static_cast<wchar_t>(Techniques[i].key));
         label += L"  ";
-        const auto name = FindNamedMove(playerArt, move.key);
-        label += name.empty() ? FormNames[static_cast<int>(move.form)] : name;
-        if (!name.empty() && trainingText->Width(label, false) > SlotWidth - 13.0f)
+        if (armed)
         {
-            label.resize(3);
-            label += FormNames[static_cast<int>(move.form)];
+            const auto& move = Techniques[SkillCombatSlot(skill, duel.Player().weapon)];
+            const auto prefix = label;
+            if (skill.art) label += SkillName(skill);
+            if (!skill.art || trainingText->Width(label, false) > SlotWidth - 13.0f)
+                label = prefix + std::wstring(AffinityNames[static_cast<int>(move.affinity)])
+                    + L"·" + std::wstring(FormNames[static_cast<int>(move.form)]);
         }
+        else label += L"—";
         Text(SlotX(i) + 7, SlotY(i) + 5, label, selected ? Panel : (armed ? Ink : Muted));
-        if (i % 4 == 0) Text(SlotX(i) - 48.0f, SlotY(i) + 5, AffinityNames[static_cast<int>(move.affinity)], Jade);
     }
-    Centered(footer, L"WASD 이동    Shift 달리기    Space 방어    방향키 조준 고정    Ctrl 해제    F1·F2 설정    R 처음으로", Muted);
+    Centered(footer, L"WASD 이동   Shift 달리기   Space 방어   방향키 조준   Ctrl 해제   F1·F2 설정   F3 스킬셋   F4 무공록   R 처음으로", Muted);
+    DrawButtonLabels(buttons);
+}
+
+void DrawSkillset()
+{
+    const float scale = SettingsScale();
+    const auto buttons = SkillsetButtons();
+    renderer->BeginFrame();
+    glDisable(GL_DEPTH_TEST);
+    Rectangle(-width * 0.5f, -height * 0.5f, static_cast<float>(width), static_cast<float>(height),
+        {0.02f, 0.035f, 0.045f, 0.78f});
+    Rectangle(-294 * scale, -222 * scale, 588 * scale, 427 * scale, {0.27f, 0.36f, 0.40f});
+    Rectangle(-294 * scale + 1, -222 * scale + 1, 588 * scale - 2, 427 * scale - 2, Panel);
+    Rectangle(-8 * scale, -115 * scale, scale, 272 * scale, {0.27f, 0.36f, 0.40f});
+    DrawButtonBackgrounds(buttons, Jade);
+    renderer->EndFrame();
+    glUseProgram(0);
+
+    const auto* art = availableArts[selectedArt];
+    Text(-256 * scale, 175 * scale, L"스킬셋", Ink, true);
+    Text(100 * scale, 175 * scale, L"장착 무기  " + std::wstring(WeaponNames[static_cast<int>(draft.player.weapon)]), Jade);
+    const auto catalogName = art ? std::wstring(art->name) + L" · "
+        + std::wstring(AffinityNames[static_cast<int>(art->affinity)]) : L"공용 초식";
+    Centered(135 * scale, catalogName, Ink, false, -140 * scale);
+    Text(-256 * scale, 107 * scale, L"등록할 초식", Muted);
+    Text(9 * scale, 107 * scale, L"전투 단축키 슬롯", Muted);
+    for (std::size_t i = 0; i < Techniques.size(); ++i)
+    {
+        const std::wstring key(1, static_cast<wchar_t>(Techniques[i].key));
+        Text((9.0f + 131.0f * (i % 2)) * scale, (80.0f - 35.0f * (i / 2)) * scale, key,
+            i == selectedSkillSlot ? Jade : Muted);
+    }
+    const auto pages = (catalogSkills.size() + CatalogPageSize - 1) / CatalogPageSize;
+    if (pages > 1)
+        Centered(-134 * scale, std::to_wstring(catalogPage + 1) + L" / " + std::to_wstring(pages), Muted, false, -140 * scale);
+    const auto selected = LoadoutFor(draft)[selectedSkillSlot];
+    std::wstring details(SkillName(selected));
+    if (selected.art)
+    {
+        const auto& move = Techniques[SkillCombatSlot(selected, draft.player.weapon)];
+        details += L"   " + std::wstring(AffinityNames[static_cast<int>(move.affinity)])
+            + L"·" + std::wstring(FormNames[static_cast<int>(move.form)]);
+        if (selected.move->original) details += L" · 게임 창작";
+    }
+    Text(9 * scale, -127 * scale, details, Ink);
+    if (selected.art) Text(9 * scale, -149 * scale, selected.art->name, Muted);
+    Text(-256 * scale, -182 * scale, L"슬롯 선택 → 초식 클릭   F1 무기 변경", Muted);
     DrawButtonLabels(buttons);
 }
 
@@ -688,7 +903,12 @@ void DrawSettings()
     Text(-256 * scale, 93 * scale, L"무기", Ink);
     Text(-256 * scale, 55 * scale, L"경지", Ink);
     Text(-256 * scale, 17 * scale, L"방어 속성", Ink);
-    if (enemy) Text(-256 * scale, -21 * scale, L"공격 속성", Ink);
+    if (enemy)
+    {
+        Text(-256 * scale, -21 * scale, L"공격 타입", Ink);
+        if (art)
+            Text(-146 * scale, -21 * scale, std::wstring(AffinityNames[static_cast<int>(art->affinity)]) + L" · 무공 고정", Amber);
+    }
     Text(-256 * scale, (powerY + 9) * scale, L"시작 내공", Ink);
     Centered((powerY + 9) * scale, std::to_wstring(enemy ? newEnemy.fighter.innerPower : draft.player.innerPower), Ink, false, -3 * scale);
     Text(156 * scale, (powerY + 9) * scale, L"0 ~ " + std::to_wstring(TrainingInnerPowerLimit), Muted);
@@ -703,7 +923,7 @@ void DrawSettings()
                 + L" / " + std::to_wstring(draft.enemies.size()), Amber);
             Text(-256 * scale, -162 * scale, std::wstring(WeaponNames[static_cast<int>(fighter.weapon)])
                 + L" / " + std::wstring(RealmNames[static_cast<int>(fighter.realm)])
-                + L" / 공격 " + std::wstring(AffinityNames[static_cast<int>(fighter.attack)])
+                + L" / 공격 " + std::wstring(AffinityNames[static_cast<int>(EnemyAttackType(selected))])
                 + L" / 방어 " + std::wstring(AffinityNames[static_cast<int>(fighter.guard)])
                 + L" / 내공 " + std::to_wstring(fighter.innerPower)
                 + L" / " + std::wstring(TrainingSchools[selected.school].name), Ink);
@@ -713,20 +933,65 @@ void DrawSettings()
     DrawButtonLabels(buttons);
 }
 
+void DrawLineages()
+{
+    const float scale = SettingsScale();
+    const auto buttons = MenuButtons();
+    const auto& school = TrainingSchools[lineageSchool];
+    constexpr std::wstring_view kindNames[]{L"공격형", L"심법", L"경공", L"방어형", L"진법"};
+    renderer->BeginFrame();
+    glDisable(GL_DEPTH_TEST);
+    Rectangle(-width * 0.5f, -height * 0.5f, static_cast<float>(width), static_cast<float>(height),
+        {0.02f, 0.035f, 0.045f, 0.78f});
+    Rectangle(-294 * scale, -222 * scale, 588 * scale, 427 * scale, {0.27f, 0.36f, 0.40f});
+    Rectangle(-294 * scale + 1, -222 * scale + 1, 588 * scale - 2, 427 * scale - 2, Panel);
+    for (std::size_t row = 0; row < school.arts.size(); ++row)
+        Rectangle(-256 * scale, (53.0f - 47.0f * row) * scale, 512 * scale, 41 * scale,
+            {0.12f, 0.17f, 0.20f});
+    DrawButtonBackgrounds(buttons, Jade);
+    renderer->EndFrame();
+    glUseProgram(0);
+
+    Text(-256 * scale, 175 * scale, L"문파·세가 무공록", Ink, true);
+    Centered(128 * scale, school.name, Jade);
+    for (std::size_t row = 0; row < school.arts.size(); ++row)
+    {
+        const auto& art = school.arts[row];
+        const float y = 53.0f - 47.0f * row;
+        Text(-244 * scale, (y + 23) * scale, art.name, Ink);
+        Text(104 * scale, (y + 23) * scale, kindNames[static_cast<std::size_t>(art.kind)], Jade);
+        if (art.original) Text(168 * scale, (y + 23) * scale, L"게임 창작", Muted);
+        if (HasCombatMoves(art, art.weapon))
+        {
+            const auto details = std::wstring(WeaponNames[static_cast<int>(art.weapon)]) + L" · "
+                + std::wstring(AffinityNames[static_cast<int>(art.affinity)]) + L" · "
+                + std::to_wstring(art.moves.size()) + L"초식 · F3 등록 가능";
+            Text(-244 * scale, (y + 6) * scale, details, Muted);
+        }
+        else
+        {
+            Text(-244 * scale, (y + 6) * scale, art.role, Muted);
+            Text(168 * scale, (y + 6) * scale, L"기획 등록", Muted);
+        }
+    }
+    Text(-256 * scale, -184 * scale, L"← → 세력 이동   Esc 닫기", Muted);
+    DrawButtonLabels(buttons);
+}
+
 void Display()
 {
-    const auto* playerArt = FindTrainingArt(TrainingSchools[setup.playerSchool], duel.Player().weapon);
+    const auto* playerArt = ActivePlayerArt();
     glClearColor(0.045f, 0.065f, 0.082f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     renderer->BeginFrame();
     DrawArena();
-    DrawAttackGuide(duel.Player(), playerArt, Jade);
+    DrawAttackGuide(duel.Player(), AttackGuideSide::Player);
     DrawAttackEffect(duel.Player(), playerArt, true);
     for (std::size_t i = 0; i < enemies.size(); ++i)
     {
         const auto& enemy = duel.Opponent(i);
-        const auto* art = FindTrainingArt(TrainingSchools[setup.enemies[i].school], enemy.weapon);
-        DrawAttackGuide(enemy, art, Amber);
+        const auto* art = enemies[i].activeSkill.art;
+        DrawAttackGuide(enemy, AttackGuideSide::Enemy);
         DrawAttackEffect(enemy, art, true);
     }
     DrawFighter(duel.Player(), Jade);
@@ -753,12 +1018,14 @@ void Display()
     for (std::size_t i = 0; i < enemies.size(); ++i)
     {
         const auto& enemy = duel.Opponent(i);
-        const auto* art = FindTrainingArt(TrainingSchools[setup.enemies[i].school], enemy.weapon);
+        const auto* art = enemies[i].activeSkill.art;
         DrawAttackEffect(enemy, art, false);
         DrawClashBurst(enemy, enemies[i].visual);
     }
     DrawHud();
-    if (settingsPage != SettingsPage::Closed) DrawSettings();
+    if (settingsPage == SettingsPage::Skillset) DrawSkillset();
+    else if (settingsPage == SettingsPage::Lineages) DrawLineages();
+    else if (settingsPage != SettingsPage::Closed) DrawSettings();
     glutSwapBuffers();
 }
 
@@ -770,11 +1037,13 @@ Input OpponentInput(std::size_t index)
     auto& state = enemies[index];
     if (opponent.health <= 0.0f || CurrentPhase(opponent) != Phase::Ready || state.moves.empty()) return {};
     const Vec2 delta = duel.Player().position - opponent.position;
-    const int slot = state.moves[state.nextMove];
+    const TrainingSkill skill = state.moves[state.nextMove];
+    const int slot = SkillCombatSlot(skill, opponent.weapon);
     state.wait = std::max(0.0f, state.wait - StepSeconds);
     const float distance = Length(delta);
     if (distance > Techniques[slot].reach * 0.8f) return {duel.OpponentApproach(index)};
     if (state.wait > 0.0f) return {{}, -1, true};
+    state.activeSkill = skill;
     state.nextMove = (state.nextMove + 1) % state.moves.size();
     state.wait = 0.43f;
     return {delta, slot};
@@ -805,6 +1074,17 @@ void Report(std::size_t index, const StepResult& result, bool showText)
     feedbackTime = 1.1f;
 }
 
+std::span<const StepResult> StepWithSkill(Input input, int skillSlot)
+{
+    const auto skill = skillSlot < 0 ? TrainingSkill{} : equippedSkills[skillSlot];
+    input.slot = SkillCombatSlot(skill, duel.Player().weapon);
+    const bool ready = duel.Player().action.slot < 0;
+    const auto result = duel.StepGroup(input, enemyInputs);
+    if (duel.Player().action.slot < 0) activeSkillSlot = -1;
+    else if (ready && input.slot >= 0) activeSkillSlot = skillSlot;
+    return result;
+}
+
 void Tick(int)
 {
     const auto now = Clock::now();
@@ -821,8 +1101,9 @@ void Tick(int)
             static_cast<float>(Held('W') - Held('S'))}, 1.0f);
         while (accumulator >= StepSeconds && !duel.Finished())
         {
-            const Input input{{ground.x, ground.z}, pendingSlot, Held(VK_SPACE), Held(VK_SHIFT),
+            const Input input{{ground.x, ground.z}, -1, Held(VK_SPACE), Held(VK_SHIFT),
                 attackAimLock.GroundDirection()};
+            const int skillSlot = pendingSlot;
             pendingSlot = -1;
             feedbackTime = std::max(0.0f, feedbackTime - StepSeconds);
             const Vec2 playerPosition = duel.Player().position;
@@ -831,7 +1112,7 @@ void Tick(int)
                 enemies[i].previousPosition = duel.Opponent(i).position;
                 enemyInputs[i] = OpponentInput(i);
             }
-            const auto results = duel.StepGroup(input, enemyInputs);
+            const auto results = StepWithSkill(input, skillSlot);
             const auto clash = std::find_if(results.begin(), results.end(),
                 [](const auto& result) { return result.clash != Clash::None; });
             Hit playerHit = Hit::None;
@@ -883,7 +1164,7 @@ void Keyboard(unsigned char key, int, int)
     }
     if (duel.Finished()) return;
     for (std::size_t i = 0; i < Techniques.size(); ++i)
-        if (key == Techniques[i].key && Supports(duel.Player().weapon, Techniques[i].form)) pendingSlot = static_cast<int>(i);
+        if (key == Techniques[i].key && equippedSkills[i].technique >= 0) pendingSlot = static_cast<int>(i);
 }
 
 void SpecialKeyboard(int key, int, int)
@@ -892,7 +1173,17 @@ void SpecialKeyboard(int key, int, int)
     {
     case GLUT_KEY_F1: OpenSettings(SettingsPage::Player); return;
     case GLUT_KEY_F2: OpenSettings(SettingsPage::Opponent); return;
+    case GLUT_KEY_F3: OpenSettings(SettingsPage::Skillset); return;
+    case GLUT_KEY_F4:
+        if (settingsPage == SettingsPage::Lineages) settingsPage = SettingsPage::Closed;
+        else OpenSettings(SettingsPage::Lineages);
+        return;
     default: break;
+    }
+    if (settingsPage == SettingsPage::Lineages)
+    {
+        if (key == GLUT_KEY_LEFT || key == GLUT_KEY_RIGHT) BrowseLineage(key == GLUT_KEY_LEFT ? -1 : 1);
+        return;
     }
     if (settingsPage != SettingsPage::Closed) return;
     const auto toggle = [](int& axis, int direction) { axis = axis == direction ? 0 : direction; };
@@ -918,6 +1209,7 @@ void ClickButton(const Button& button)
     {
     case ButtonAction::Player: OpenSettings(SettingsPage::Player); break;
     case ButtonAction::Opponent: OpenSettings(SettingsPage::Opponent); break;
+    case ButtonAction::Skillset: OpenSettings(SettingsPage::Skillset); break;
     case ButtonAction::Start: Keyboard('\r', 0, 0); break;
     case ButtonAction::Weapon:
         (enemy ? newEnemy.fighter.weapon : draft.player.weapon) = static_cast<Weapon>(button.value);
@@ -954,6 +1246,24 @@ void ClickButton(const Button& button)
         draft.enemies.erase(draft.enemies.begin() + static_cast<std::ptrdiff_t>(selectedEnemy));
         selectedEnemy = draft.enemies.empty() ? 0 : std::min(selectedEnemy, draft.enemies.size() - 1);
         break;
+    case ButtonAction::BrowseArt:
+        selectedArt = static_cast<std::size_t>((static_cast<int>(selectedArt) + button.value
+            + static_cast<int>(availableArts.size())) % static_cast<int>(availableArts.size()));
+        RefreshSkillCatalog();
+        break;
+    case ButtonAction::BrowseSkills:
+        catalogPage = static_cast<std::size_t>(static_cast<int>(catalogPage) + button.value);
+        break;
+    case ButtonAction::SelectSkillSlot: selectedSkillSlot = static_cast<std::size_t>(button.value); break;
+    case ButtonAction::AssignSkill:
+    case ButtonAction::ClearSkill:
+    {
+        auto slots = LoadoutFor(draft);
+        slots[selectedSkillSlot] = button.action == ButtonAction::AssignSkill ? catalogSkills[button.value] : TrainingSkill{};
+        draft.skillsets[static_cast<std::size_t>(draft.player.weapon)] = slots;
+        break;
+    }
+    case ButtonAction::BrowseLineage: BrowseLineage(button.value); break;
     case ButtonAction::Apply:
         setup = draft;
         settingsPage = SettingsPage::Closed;

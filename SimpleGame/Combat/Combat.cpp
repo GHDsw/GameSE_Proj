@@ -62,21 +62,12 @@ void ReadInput(Fighter& fighter, Input input, Vec2 opponentPosition)
             const Vec2 targetDirection = Direction(opponentPosition - fighter.position);
             const Vec2 aim = Dot(lockedDirection, lockedDirection) > 0.0f ? lockedDirection : targetDirection;
             const Vec2 attackDirection = Dot(aim, aim) > 0.0f ? aim : fighter.facing;
-            fighter.facing = attackDirection;
-            fighter.action = {input.slot, attackDirection};
+            BeginAction(fighter, input.slot, attackDirection);
         }
     }
 
     const float step = input.sprint ? MoveStep * SprintMultiplier : MoveStep;
     fighter.position = BoundedPosition(fighter.position + direction * step);
-}
-
-void Advance(Fighter& fighter)
-{
-    if (fighter.action.slot < 0) return;
-    const auto& move = Techniques[fighter.action.slot];
-    fighter.action.elapsed += StepSeconds;
-    if (fighter.action.elapsed >= move.startup + move.active + move.recovery) fighter.action = {};
 }
 
 bool SeparatedByEdges(const AttackArea& edges, const AttackArea& other)
@@ -115,9 +106,11 @@ bool TouchesFighter(const AttackArea& area, Vec2 center)
     return inside;
 }
 
-Hit ApplyHit(const Technique& move, Fighter& defender, bool clashDamage)
+Hit ApplyHit(const Fighter& attacker, Fighter& defender, bool clashDamage)
 {
-    const float damage = move.damage * (1.0f + AffinityDamageBonus * Compare(move.affinity, defender.guardAffinity));
+    const auto& move = Techniques[attacker.action.slot];
+    const float damage = move.damage * attacker.action.damageMultiplier
+        * (1.0f + AffinityDamageBonus * Compare(move.affinity, defender.guardAffinity));
     float healthDamage = damage;
     Hit result = Hit::Damaged;
     if (clashDamage)
@@ -151,7 +144,7 @@ Hit Cancel(Fighter& loser, Fighter& winner, bool allowStrikeDamage)
 {
     const auto& move = Techniques[loser.action.slot];
     StartRecovery(loser);
-    if (allowStrikeDamage && move.form == Form::Strike && !loser.action.hit) return ApplyHit(move, winner, true);
+    if (allowStrikeDamage && move.form == Form::Strike && !loser.action.hit) return ApplyHit(loser, winner, true);
     return Hit::None;
 }
 
@@ -291,6 +284,93 @@ AttackArea Area(const Fighter& fighter)
     return area;
 }
 
+bool Reaches(const Fighter& fighter, Vec2 target)
+{
+    const auto area = Area(fighter);
+    return area.count != 0 && TouchesFighter(area, target);
+}
+
+bool BeginAction(Fighter& fighter, int slot, Vec2 direction, float damageMultiplier)
+{
+    if (fighter.health <= 0.0f || fighter.guarding || fighter.action.slot >= 0 || slot < 0
+        || static_cast<std::size_t>(slot) >= Techniques.size()) return false;
+    const Vec2 aim = Direction(direction);
+    if (Length(aim) > 0.0f) fighter.facing = aim;
+    fighter.action = {slot, fighter.facing, 0.0f, false, damageMultiplier};
+    return true;
+}
+
+void AdvanceAction(Fighter& fighter, float seconds)
+{
+    if (fighter.action.slot < 0) return;
+    const auto& move = Techniques[fighter.action.slot];
+    fighter.action.elapsed += seconds;
+    if (fighter.action.elapsed >= move.startup + move.active + move.recovery) fighter.action = {};
+}
+
+void ResolveContacts(Fighter& player, std::span<Contact> contacts)
+{
+    for (auto& contact : contacts) contact.result = {};
+    // Resolve clashes before applying direct hits. A canceled attack cannot hit another target.
+    const auto phase = CurrentPhase(player);
+    const AttackArea playerArea = phase == Phase::Active || phase == Phase::Startup ? Area(player) : AttackArea{};
+    for (auto& contact : contacts)
+    {
+        const Phase playerPhase = CurrentPhase(player);
+        if (playerPhase != Phase::Active && playerPhase != Phase::Startup) break;
+        if (!contact.reachable) continue;
+        auto& opponent = *contact.opponent;
+        if (opponent.health <= 0.0f) continue;
+        const Phase opponentPhase = CurrentPhase(opponent);
+        const bool playerActive = playerPhase == Phase::Active;
+        const bool opponentActive = opponentPhase == Phase::Active;
+        if (!(playerActive && (opponentActive || opponentPhase == Phase::Startup))
+            && !(playerPhase == Phase::Startup && opponentActive)) continue;
+        const auto opponentArea = Area(opponent);
+        if (SeparatedByEdges(playerArea, opponentArea) || SeparatedByEdges(opponentArea, playerArea)) continue;
+
+        auto& result = contact.result;
+        const int advantage = Compare(Techniques[player.action.slot].affinity, Techniques[opponent.action.slot].affinity);
+        result.clash = ResolveClash(player, opponent, advantage);
+        switch (result.clash)
+        {
+        case Clash::MutualBreak:
+            StartRecovery(player);
+            StartRecovery(opponent);
+            break;
+        case Clash::PlayerWins:
+            result.playerHit = Cancel(opponent, player, advantage != 0 && opponentActive);
+            break;
+        case Clash::OpponentWins:
+            result.opponentHit = Cancel(player, opponent, advantage != 0 && playerActive);
+            break;
+        case Clash::None:
+            break;
+        }
+    }
+
+    const bool playerActive = CurrentPhase(player) == Phase::Active;
+    for (auto& contact : contacts)
+    {
+        if (!contact.reachable) continue;
+        auto& opponent = *contact.opponent;
+        auto& result = contact.result;
+        if (opponent.health <= 0.0f && result.clash == Clash::None) continue;
+        const bool opponentActive = CurrentPhase(opponent) == Phase::Active;
+        if (playerActive && !*contact.hitByPlayer && TouchesFighter(playerArea, opponent.position))
+        {
+            result.opponentHit = ApplyHit(player, opponent, false);
+            *contact.hitByPlayer = true;
+            player.action.hit = true;
+        }
+        if (opponentActive && !opponent.action.hit && TouchesFighter(Area(opponent), player.position))
+        {
+            result.playerHit = ApplyHit(opponent, player, false);
+            opponent.action.hit = true;
+        }
+    }
+}
+
 Duel::Duel(Weapon weapon, Affinity guard, OpponentSetup opponent)
     : Duel(FighterSetup{weapon, guard}, opponent)
 {
@@ -303,7 +383,7 @@ Duel::Duel(FighterSetup player, OpponentSetup opponent)
 
 Duel::Duel(FighterSetup player, std::span<const OpponentSetup> opponents)
     : player_{{-2.7f, 2.7f}, Direction({1, -1}), player.weapon, player.guard},
-      results_(std::min(opponents.size(), MaxTrainingOpponents))
+      results_(std::min(opponents.size(), MaxTrainingOpponents)), contacts_(results_.size())
 {
     player_.innerPowerCapacity = static_cast<float>(std::clamp(player.innerPower, 0, TrainingInnerPowerLimit));
     player_.innerPower = player_.innerPowerCapacity;
@@ -446,7 +526,7 @@ std::span<const StepResult> Duel::StepGroup(Input playerInput, std::span<const I
         Input input = i < opponentInputs.size() ? opponentInputs[i] : Input{};
         if (!CanOpponentUse(input.slot, i)) input.slot = -1;
         ReadInput(opponent, input, playerPosition);
-        Advance(opponent);
+        AdvanceAction(opponent, StepSeconds);
     }
 
     // A rollback can put a fighter back in the path of another fighter.
@@ -490,65 +570,11 @@ std::span<const StepResult> Duel::StepGroup(Input playerInput, std::span<const I
             }
         }
     } while (rolledBack && opponents_.size() > 1);
-    Advance(player_);
-
-    // Resolve clashes before applying direct hits. A canceled attack cannot hit another target.
-    const auto phase = CurrentPhase(player_);
-    const AttackArea playerArea = phase == Phase::Active || phase == Phase::Startup ? Area(player_) : AttackArea{};
+    AdvanceAction(player_, StepSeconds);
     for (std::size_t i = 0; i < opponents_.size(); ++i)
-    {
-        const Phase playerPhase = CurrentPhase(player_);
-        if (playerPhase != Phase::Active && playerPhase != Phase::Startup) break;
-        auto& opponent = opponents_[i].fighter;
-        if (opponent.health <= 0.0f) continue;
-        const Phase opponentPhase = CurrentPhase(opponent);
-        const bool playerActive = playerPhase == Phase::Active;
-        const bool opponentActive = opponentPhase == Phase::Active;
-        if (!(playerActive && (opponentActive || opponentPhase == Phase::Startup))
-            && !(playerPhase == Phase::Startup && opponentActive)) continue;
-        const auto opponentArea = Area(opponent);
-        if (SeparatedByEdges(playerArea, opponentArea) || SeparatedByEdges(opponentArea, playerArea)) continue;
-
-        auto& result = results_[i];
-        const int advantage = Compare(Techniques[player_.action.slot].affinity, Techniques[opponent.action.slot].affinity);
-        result.clash = ResolveClash(player_, opponent, advantage);
-        switch (result.clash)
-        {
-        case Clash::MutualBreak:
-            StartRecovery(player_);
-            StartRecovery(opponent);
-            break;
-        case Clash::PlayerWins:
-            result.playerHit = Cancel(opponent, player_, advantage != 0 && opponentActive);
-            break;
-        case Clash::OpponentWins:
-            result.opponentHit = Cancel(player_, opponent, advantage != 0 && playerActive);
-            break;
-        case Clash::None:
-            break;
-        }
-    }
-
-    const bool playerActive = CurrentPhase(player_) == Phase::Active;
-    for (std::size_t i = 0; i < opponents_.size(); ++i)
-    {
-        auto& state = opponents_[i];
-        auto& opponent = state.fighter;
-        auto& result = results_[i];
-        if (opponent.health <= 0.0f && result.clash == Clash::None) continue;
-        const bool opponentActive = CurrentPhase(opponent) == Phase::Active;
-        if (playerActive && !state.hitByPlayer && TouchesFighter(playerArea, opponent.position))
-        {
-            result.opponentHit = ApplyHit(Techniques[player_.action.slot], opponent, false);
-            state.hitByPlayer = true;
-            player_.action.hit = true;
-        }
-        if (opponentActive && !opponent.action.hit && TouchesFighter(Area(opponent), player_.position))
-        {
-            result.playerHit = ApplyHit(Techniques[opponent.action.slot], player_, false);
-            opponent.action.hit = true;
-        }
-    }
+        contacts_[i] = {&opponents_[i].fighter, &opponents_[i].hitByPlayer};
+    ResolveContacts(player_, contacts_);
+    for (std::size_t i = 0; i < opponents_.size(); ++i) results_[i] = contacts_[i].result;
     return results_;
 }
 }

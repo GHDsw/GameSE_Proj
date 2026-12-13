@@ -284,6 +284,10 @@ ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain>
 
 void ModulePrototype::Regenerate(std::uint64_t seed)
 {
+    ResetFieldActions();
+    fieldBandits_.clear();
+    fieldPlayer_.health = combat::MaxHealth;
+    fieldPlayer_.innerPower = fieldPlayer_.innerPowerCapacity;
     if (world_ == ModuleWorld::Continuous) { GenerateContinuous(seed); return; }
     siteCells_.clear();
     activeSites_.clear();
@@ -395,8 +399,8 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     player_ = {center.x - 6, center.y};
     enemy_ = {center.x + 6, center.y};
     facing_ = {1, 0};
-    strikeTimer_ = 0;
-    enemyHealth_ = 3;
+    fieldDummy_ = {};
+    fieldDummy_.fighter.health = 3 * FieldHealthUnit;
     expansionGeometry_.clear();
     lastDrawBlock_.reset();
     geometry_ = BuildGeometry(0, 0, map_.Settings().width, map_.Settings().depth, true);
@@ -421,7 +425,6 @@ void ModulePrototype::GenerateContinuous(std::uint64_t seed)
     bandits_->Reset();
     ferryCleared_ = false;
     ferryTrips_ = 0;
-    travelHealth_ = 100;
     map_ = ModuleMap::Stream(seed, [this](auto x, auto y) -> std::optional<TerrainPlacement>
     {
         const auto& deck = BanditEncounters::ferryDeck;
@@ -494,7 +497,8 @@ void ModulePrototype::GenerateContinuous(std::uint64_t seed)
     const auto& start = GetCity(nationalCity_);
     MoveToContinuousCell(ContinuousWorld::At(start.latitude, start.longitude));
     enemy_ = {player_.x + 6, player_.y};
-    enemyHealth_ = map_.Sample(enemy_) ? 3 : 0;
+    fieldDummy_ = {};
+    fieldDummy_.fighter.health = map_.Sample(enemy_) ? 3 * FieldHealthUnit : 0.0f;
 }
 
 void ModulePrototype::MoveToContinuousCell(ContinuousWorld::Cell cell)
@@ -507,7 +511,7 @@ void ModulePrototype::MoveToContinuousCell(ContinuousWorld::Cell cell)
     schoolTrial_.reset();
     destinationsOpen_ = false;
     atlasMode_ = 0;
-    strikeTimer_ = 0;
+    ResetFieldActions();
     residentFeedback_.clear();
     PrepareNearby();
 }
@@ -928,10 +932,11 @@ void ModulePrototype::PrepareContinuous()
 
 double ModulePrototype::PlayerHeight() const { return map_.Sample(player_)->elevation; }
 
-void ModulePrototype::Tick(double seconds, world::MovementInput input)
+void ModulePrototype::Tick(double seconds, world::MovementInput input, bool guard, bool clearAim)
 {
     seconds = std::clamp(seconds, 0.0, 0.05);
-    if (editingSeed_ || atlasMode_ || destinationsOpen_ || SchoolPanelOpen()) return;
+    if (clearAim) attackLockX_ = attackLockY_ = 0;
+    if (!MovementDebugAvailable()) return;
     const float x = static_cast<float>(input.right) - input.left, y = static_cast<float>(input.forward) - input.backward;
     const auto length = std::hypot(x, y);
     if (length > 0)
@@ -943,11 +948,10 @@ void ModulePrototype::Tick(double seconds, world::MovementInput input)
         player_ = map_.Move(player_, {facing_.x * distance, facing_.y * distance});
         PrepareNearby();
     }
-    strikeTimer_ = (std::max)(0.0, strikeTimer_ - seconds);
     manualCooldown_ = (std::max)(0.0, manualCooldown_ - seconds);
     if (schoolTrial_) UpdateSchoolTrial(seconds);
     MoveEnemy(seconds);
-    if (bandits_) UpdateBandits(seconds);
+    UpdateFieldCombat(seconds, guard);
     if (continuous_ && lastDrawBlock_)
         VisitResidentBlocks(settlementResidents_, *lastDrawBlock_, continuousRadius + residentRouteBlockReach,
             [&](Resident& resident) { AdvanceResident(map_, resident, seconds); });
@@ -955,10 +959,10 @@ void ModulePrototype::Tick(double seconds, world::MovementInput input)
 
 void ModulePrototype::MoveEnemy(double seconds)
 {
-    if (enemyHealth_ <= 0) return;
+    if (fieldDummy_.fighter.health <= 0 || combat::CurrentPhase(fieldDummy_.fighter) != combat::Phase::Ready) return;
     const auto playerGround = map_.Sample(player_);
     const auto enemyGround = map_.Sample(enemy_);
-    if (playerGround->module != enemyGround->module || playerGround->ramp >= 0) return;
+    if (!playerGround || !enemyGround || playerGround->module != enemyGround->module || playerGround->ramp >= 0) return;
     const auto& module = map_.Modules()[enemyGround->module];
     const auto arena = map_.Placed(enemyGround->module, ModuleMap::Template(module.templateId).arena);
     if (player_.x < arena.left || player_.x > arena.right || player_.y < arena.bottom || player_.y > arena.top) return;
@@ -969,62 +973,6 @@ void ModulePrototype::MoveEnemy(double seconds)
     enemy_ = map_.Move(enemy_, {delta.x * step, delta.y * step});
 }
 
-void ModulePrototype::UpdateBandits(double seconds)
-{
-    const auto ground = map_.Sample(player_);
-    auto* encounter = ground ? bandits_->At(map_, ground->module) : nullptr;
-    if (!encounter) return;
-    const auto damage = AdvanceBandits(map_, *encounter, player_, seconds);
-    if (!damage) return;
-    travelHealth_ -= damage;
-    if (travelHealth_ > 0)
-    {
-        residentFeedback_ = {std::wstring(BanditName(encounter->kind)) + L"의 공격  ·  피해 " + std::to_wstring(damage)};
-        return;
-    }
-    const auto& city = GetCity(CityId::kaifeng);
-    MoveToContinuousCell(ContinuousWorld::At(city.latitude, city.longitude));
-    travelHealth_ = 100;
-    residentFeedback_ = {L"습격에 쓰러져 개봉에서 회복했습니다."};
-}
-
-void ModulePrototype::Attack(Strike kind, const SchoolArt* art)
-{
-    strike_ = kind; strikeOrigin_ = player_; strikeFacing_ = facing_;
-    strikeHeight_ = PlayerHeight(); strikeTimer_ = 0.45;
-    strikeElement_ = art ? std::optional<SchoolElement>(art->element) : std::nullopt;
-    const auto damage = art ? SchoolArtDamage(art->rarity) : 1;
-    if (StrikeSchoolTrial(kind, damage)) return;
-    const auto enemyGround = enemyHealth_ > 0 ? map_.Sample(enemy_) : std::nullopt;
-    if (enemyGround && std::abs(enemyGround->elevation - strikeHeight_) < 0.25
-        && map_.Sample(player_)->module == enemyGround->module && StrikeContains(kind, player_, facing_, enemy_))
-    {
-        --enemyHealth_;
-        std::cout << "공격 명중 | 적 체력 " << enemyHealth_ << "/3\n";
-    }
-    const auto playerGround = map_.Sample(player_);
-    if (!playerGround) return;
-    if (bandits_)
-        if (auto* encounter = bandits_->At(map_, playerGround->module))
-            if (const auto* hit = HitBandit(*encounter, player_, facing_, kind, damage))
-            {
-                const auto remaining = encounter->Remaining();
-                const auto& cell = map_.Modules()[encounter->tile];
-                if (remaining == 0 && ContinuousWorld::Cell{cell.x, cell.y} == BanditEncounters::ferryDeck)
-                    ferryCleared_ = true;
-                residentFeedback_ = {std::wstring(BanditName(encounter->kind)) +
-                    (hit->health ? L" 명중  ·  체력 " + std::to_wstring(hit->health) : L" 격퇴")};
-                return;
-            }
-    auto* hit = FindResident(*playerGround, 8, kind);
-    if (!hit) return;
-    --hit->health;
-    villageMap_.affinity.AdjustPersonal(hit->npc.id, -40);
-    if (hit->health == 0) villageMap_.affinity.RecordPlayerKill(hit->npc.id);
-    residentFeedback_ = {std::wstring(NpcRoleName(hit->npc.role)) + L"  체력 "
-        + std::to_wstring(hit->health) + L"/3"};
-}
-
 void ModulePrototype::VisitNextVillage()
 {
     if (editingSeed_ || atlasMode_ || villageMap_.villages.empty()) return;
@@ -1033,7 +981,7 @@ void ModulePrototype::VisitNextVillage()
     player_ = map_.Center(villageMap_.villages[nextVillage_].center);
     residentFeedback_ = {L"마을 " + std::to_wstring(nextVillage_ + 1) + L"  ·  E 대화  ·  G 도움"};
     nextVillage_ = (nextVillage_ + 1) % villageVisitLimit_;
-    strikeTimer_ = 0;
+    ResetFieldActions();
     PrepareNearby();
 }
 
@@ -1287,19 +1235,21 @@ void ModulePrototype::MoveToDestination()
     destinationsOpen_ = false;
     destinationError_.clear();
     atlasMode_ = 0;
-    strikeTimer_ = 0;
+    ResetFieldActions();
     residentFeedback_.clear();
     PrepareNearby();
 }
 
-Resident* ModulePrototype::FindResident(const Ground& ground, double range, std::optional<Strike> strike)
+Resident* ModulePrototype::FindResident(const Ground& ground, double range, const combat::Fighter* attack)
 {
     Resident* nearby = nullptr;
     const auto consider = [&](Resident& resident)
     {
         if (resident.health <= 0 || std::abs(resident.elevation - ground.elevation) >= 0.25) return;
         const auto distance = std::hypot(resident.position.x - player_.x, resident.position.y - player_.y);
-        if (distance >= range || (strike && !StrikeContains(*strike, player_, facing_, resident.position))) return;
+        if (distance >= range) return;
+        if (attack && (!combat::Reaches(*attack, {static_cast<float>(resident.position.x - player_.x),
+            static_cast<float>(resident.position.y - player_.y)}) || !FieldReachable(player_, resident.position))) return;
         const auto sample = map_.Sample(resident.position);
         if (!sample || sample->module != ground.module) return;
         range = distance;
@@ -1460,7 +1410,8 @@ bool ModulePrototype::StrikeSchoolTrial(Strike kind, int damage)
         residentFeedback_ = {L"도장이 지정한 공격 타입을 사용하세요."};
         return true;
     }
-    if (!StrikeContains(kind, player_, facing_, trial.target)) return true;
+    if (!combat::Reaches(fieldPlayer_, {static_cast<float>(trial.target.x - player_.x),
+        static_cast<float>(trial.target.y - player_.y)}) || !FieldReachable(player_, trial.target)) return false;
     trial.hits -= trial.duel ? damage : 1;
     if (trial.hits <= 0)
     {
@@ -1473,6 +1424,7 @@ bool ModulePrototype::StrikeSchoolTrial(Strike kind, int damage)
 void ModulePrototype::CancelSeedEdit() { editingSeed_ = false; seedInput_.clear(); }
 void ModulePrototype::Key(unsigned char key)
 {
+    if (skillsetOpen_) { SkillsetKey(key); return; }
     if (schoolPanel_) { SchoolAction(key); return; }
     if (manualsOpen_)
     {
@@ -1521,7 +1473,7 @@ void ModulePrototype::Key(unsigned char key)
             if (!index) return;
             player_=map_.Center(*index);
             PrepareNearby();
-            strikeTimer_=0;
+            ResetFieldActions();
             atlasMode_=0;
             return;
         }
@@ -1531,28 +1483,39 @@ void ModulePrototype::Key(unsigned char key)
                 + regionX_ + PreviewWidth() / 2;
             player_ = map_.Center(index);
             PrepareNearby();
-            strikeTimer_ = 0;
+            ResetFieldActions();
         }
         atlasMode_ = 0;
         return;
     }
+    if (!atlasMode_)
+    {
+        const auto upper = key >= 'a' && key <= 'z' ? key - 'a' + 'A' : key;
+        const auto move = std::find_if(combat::Techniques.begin(), combat::Techniques.end(),
+            [upper](const combat::Technique& technique) { return technique.key == upper; });
+        if (move != combat::Techniques.end())
+        {
+            const auto skill = FieldLoadout()[move - combat::Techniques.begin()];
+            StartFieldAttack(combat::SkillCombatSlot(skill, fieldPlayer_.weapon),
+                skill.art ? skill.art->element : combat::MartialArtElement::None);
+            return;
+        }
+    }
     switch (key)
     {
-    case 'i': case 'I': editingSeed_ = true; break;
     case 'r': case 'R': Regenerate(seed_); break;
-    case 'n': case 'N': Regenerate(seed_ + 1); break;
-    case '1': if (!atlasMode_) Attack(Strike::Slash); break;
-    case '2': if (!atlasMode_) Attack(Strike::Pierce); break;
-    case '3': if (!atlasMode_) Attack(Strike::Hit); break;
+    case 'b': case 'B': Regenerate(seed_ + 1); break;
+    case '1': case '2': case '3': if (!atlasMode_) StartFieldAttack(key - '1'); break;
     case '4':
-        if (!atlasMode_ && equippedSchool_ && manualCooldown_ == 0)
+        if (!atlasMode_ && equippedSchool_ && manualCooldown_ == 0 && !fieldPlayer_.guarding && fieldPlayer_.action.slot < 0)
         {
             const auto& art = minorSchools_.at(*equippedSchool_).art;
-            Attack(art.form, &art);
+            const int slot = art.form == Strike::Slash ? 0 : art.form == Strike::Pierce ? 1 : 2;
+            const auto element = static_cast<combat::MartialArtElement>(static_cast<int>(art.element) + 1);
+            StartFieldAttack(slot, element, SchoolArtDamage(art.rarity));
             manualCooldown_ = 1.30 - 0.15 * static_cast<int>(art.rarity);
         }
         break;
-    case 'k': case 'K': if (continuous_ && !atlasMode_) { selectedManual_ = 0; manualsOpen_ = true; } break;
     case 'x': case 'X':
         if (schoolOrder_ && !atlasMode_) { schoolOrder_.reset(); residentFeedback_ = {L"토벌 의뢰를 포기했습니다."}; }
         break;
@@ -1641,7 +1604,7 @@ bool ModulePrototype::JumpToClickedTile(const world::CameraView& camera, int x, 
         if (best == noLanding) return false;
     }
     player_ = landing;
-    strikeTimer_ = 0;
+    ResetFieldActions();
     residentFeedback_.clear();
     PrepareNearby();
     return true;
@@ -1762,6 +1725,7 @@ void ModulePrototype::Follow(world::CameraView& camera) const
 
 DebugPanelData ModulePrototype::Diagnostics() const
 {
+    if (skillsetOpen_) return SkillsetDiagnostics();
     DebugPanelData panel;
     if (manualsOpen_)
     {
@@ -1928,7 +1892,7 @@ DebugPanelData ModulePrototype::Diagnostics() const
             if (macro_ && !fullMap_) add(L"지도 셀  ", module.x + regionX_, L", ", module.y + regionY_);
         }
         if (continuous_) add(L"발견한 마을 ", villageMap_.villages.size());
-        else add(L"훈련 상대 체력  ", enemyHealth_, L"/3  ·  발견한 마을 ", villageMap_.villages.size());
+        else add(L"훈련 상대 체력  ", static_cast<int>(std::ceil(fieldDummy_.fighter.health)), L"/36  ·  발견한 마을 ", villageMap_.villages.size());
         if (ground->module < villageMap_.occupiedPlots.size() && villageMap_.occupiedPlots[ground->module])
             for (const auto& village : villageMap_.villages)
                 if (std::find(village.plots.begin(), village.plots.end(), ground->module) != village.plots.end())
@@ -1951,6 +1915,11 @@ DebugPanelData ModulePrototype::Diagnostics() const
             }
             add(GetCompoundPlotPlan(site.profile.style, plot->second.use).name);
         }
+        add(L"전투  체력 ", static_cast<int>(std::ceil(fieldPlayer_.health)), L"/100  ·  내공 ",
+            static_cast<int>(std::ceil(fieldPlayer_.innerPower)), L"/", static_cast<int>(fieldPlayer_.innerPowerCapacity));
+        if (attackLockX_ || attackLockY_)
+            add(L"공격 방향 고정 ", attackLockY_ > 0 ? L"↑" : attackLockY_ < 0 ? L"↓" : L"",
+                attackLockX_ > 0 ? L"→" : attackLockX_ < 0 ? L"←" : L"");
         panel.feedback = residentFeedback_;
         panel.controls = continuous_ ? L"E 대화   G 도움   F4 지도   F7 이동" : L"F2 패널   F4 지도   F6 마을   F7 이동";
         if (const auto city = city_.plots.find(ground->module); city != city_.plots.end())
@@ -2007,8 +1976,8 @@ DebugPanelData ModulePrototype::Diagnostics() const
             if (const auto* encounter = bandits_->At(map_, ground->module))
             {
                 add(encounter->camp ? CampName(encounter->kind) : BanditName(encounter->kind),
-                    L"  ·  남은 적 ", encounter->Remaining(), L"  ·  내 체력 ", travelHealth_, L"/100");
-                if (encounter->Remaining()) panel.controls = L"1 참  2 관  3 타   WASD 이동";
+                    L"  ·  남은 적 ", encounter->Remaining(), L"  ·  내 체력 ", static_cast<int>(std::ceil(fieldPlayer_.health)), L"/100");
+                if (encounter->Remaining()) panel.controls = L"F1 스킬셋   1–3 기본 공격   Z 방어";
             }
             if (current == ContinuousWorld::ferryShore[0] || current == ContinuousWorld::ferryShore[1])
                 panel.controls = L"E 해협 나루 건너기   F4 지도";
@@ -2120,41 +2089,117 @@ void ModulePrototype::Render(Renderer& renderer, const world::FloatingOrigin&, c
     const auto height = PlayerHeight();
     if (geometry_.surface) DrawGeometry(renderer, geometry_, camera, static_cast<float>(height));
     for (const auto& entry : expansionGeometry_) DrawGeometry(renderer, entry.second, camera, static_cast<float>(height));
-    if (strikeTimer_ <= 0) return;
-    constexpr RenderTint elemental[]{{0.40f,0.9f,0.45f,0.65f}, {1,0.39f,0.20f,0.65f}, {0.86f,0.61f,0.28f,0.65f},
-        {0.89f,0.92f,1,0.65f}, {0.23f,0.68f,0.99f,0.65f}};
-    const RenderTint color = strikeElement_ ? elemental[static_cast<std::size_t>(*strikeElement_)]
-        : strike_ == Strike::Slash ? RenderTint{0.98f, 0.65f, 0.22f, 0.5f}
-        : strike_ == Strike::Pierce ? RenderTint{0.42f, 0.84f, 1, 0.5f} : RenderTint{0.98f, 0.37f, 0.37f, 0.5f};
-    const auto draw = [&](const Face& face, RenderTint tint) { DrawFace(renderer, face, tint, camera, height); };
-    const auto p = strikeOrigin_;
-    const auto h = strikeHeight_ + 0.08;
-    if (strike_ == Strike::Pierce)
-    {
-        const Point side{-strikeFacing_.y * 0.9, strikeFacing_.x * 0.9};
-        const Point tip{p.x + strikeFacing_.x * 7, p.y + strikeFacing_.y * 7};
-        draw({{{{p.x+side.x,p.y+side.y},h}, {{tip.x+side.x,tip.y+side.y},h},
-            {{tip.x-side.x,tip.y-side.y},h}, {{p.x-side.x,p.y-side.y},h}}}, color);
-    }
-    else
-    {
-        const bool circle = strike_ == Strike::Hit;
-        const double start = circle ? 0 : std::atan2(strikeFacing_.y, strikeFacing_.x) - pi / 4;
-        const double sweep = circle ? 2 * pi : pi / 2, radius = circle ? 3 : 4.5;
-        constexpr int count = 24;
-        for (int i = 0; i < count; ++i)
-        {
-            const auto a = start + sweep * i / count, b = start + sweep * (i + 1) / count;
-            draw({{{p,h}, {{p.x+std::cos(a)*radius,p.y+std::sin(a)*radius},h},
-                {{p.x+std::cos(b)*radius,p.y+std::sin(b)*radius},h}, {p,h}}}, color);
-        }
-    }
+    RenderFieldCombat(renderer, camera);
 }
 
+void ModulePrototype::RenderFieldCombat(Renderer& renderer, const world::CameraView& camera) const
+{
+    using namespace combat;
+    const double eyeHeight = PlayerHeight();
+    constexpr RenderTint elements[]{{1,1,1,1}, {0.40f,0.90f,0.45f,1}, {1,0.39f,0.20f,1},
+        {0.86f,0.61f,0.28f,1}, {0.89f,0.92f,1,1}, {0.23f,0.68f,0.99f,1}};
+    const auto draw = [&](const Face& face, RenderTint tint) { DrawFace(renderer, face, tint, camera, eyeHeight); };
+    const auto effect = [&](const Fighter& fighter, Point position, RenderTint warning, MartialArtElement element, double burst)
+    {
+        const auto phase = CurrentPhase(fighter);
+        if (phase == Phase::Ready && burst <= 0.0) return;
+        const auto ground = map_.Sample(position);
+        if (!ground) return;
+        const auto screen = world::ProjectElevated(static_cast<float>(position.x - player_.x),
+            static_cast<float>(position.y - player_.y), static_cast<float>(ground->elevation - eyeHeight), camera.pixelsPerMeter);
+        if (std::abs(screen.x) > camera.width / 2.0f + 150 || std::abs(screen.y) > camera.height / 2.0f + 150) return;
+
+        if (phase == Phase::Startup || phase == Phase::Active)
+        {
+            const auto area = Area(fighter);
+            const auto& move = Techniques[fighter.action.slot];
+            const auto offset = [&](Vec2 p) { return p - fighter.position; };
+            const auto vertex = [&](Vec2 p, double lift)
+            {
+                const Point point{position.x + p.x, position.y + p.z};
+                const auto floor = lift <= 0.1 ? map_.Sample(point) : ground;
+                const bool sameHeight = floor && std::abs(floor->elevation - ground->elevation) <= 0.75;
+                return sameHeight ? Face::value_type{point, floor->elevation + lift}
+                    : Face::value_type{position, ground->elevation + lift};
+            };
+            if (phase == Phase::Startup)
+            {
+                const float progress = std::clamp(fighter.action.elapsed / move.startup, 0.0f, 1.0f);
+                for (std::size_t i = 0; i < area.count; ++i)
+                {
+                    const auto a = offset(area.points[i]), b = offset(area.points[(i + 1) % area.count]);
+                    warning.alpha = 0.13f;
+                    const auto innerA = vertex(a * progress, 0.055), innerB = vertex(b * progress, 0.055);
+                    draw({{innerA, vertex(a, 0.055), vertex(b, 0.055), innerB}}, warning);
+                    warning.alpha = 0.48f;
+                    const auto center = vertex({}, 0.055);
+                    draw({{center, innerA, innerB, center}}, warning);
+                }
+            }
+            else
+            {
+                const float progress = std::clamp((fighter.action.elapsed - move.startup) / move.active, 0.0f, 1.0f);
+                auto tint = elements[static_cast<std::size_t>(element)];
+                tint.alpha = (std::min)(0.90f, (1.0f - progress) * 2.4f);
+                if (move.form == Form::Pierce)
+                {
+                    const auto left = offset(area.points[0]), right = offset(area.points[3]);
+                    const auto forward = fighter.action.direction * move.reach;
+                    const auto tail = forward * (std::max)(0.0f, progress - 0.48f);
+                    const auto tip = forward * (0.35f + 0.65f * progress);
+                    draw({{vertex(tail + left * 0.75f, 0.94), vertex(tip, 1.06),
+                        vertex(tail + right * 0.75f, 0.94), vertex(tail, 0.94)}}, tint);
+                }
+                else
+                {
+                    const bool wave = move.form == Form::Strike;
+                    const float outer = wave ? 0.15f + progress * 0.85f : 1.0f;
+                    const float inner = (std::max)(0.0f, outer - (wave ? 0.16f : 0.29f));
+                    const double lift = wave ? 0.075 : 0.96;
+                    for (std::size_t i = wave ? 0 : 1; i < (wave ? area.count : area.count - 1); ++i)
+                    {
+                        if (!wave && static_cast<float>(i - 1) / (area.count - 2) > progress + 0.18f) break;
+                        const auto a = offset(area.points[i]), b = offset(area.points[(i + 1) % area.count]);
+                        draw({{vertex(a * inner, lift), vertex(a * outer, lift),
+                            vertex(b * outer, lift), vertex(b * inner, lift)}}, tint);
+                    }
+                }
+            }
+        }
+
+        if (burst > 0.0)
+        {
+            const float remaining = static_cast<float>(std::clamp(burst / FieldClashDuration, 0.0, 1.0));
+            const Point anchor{position.x - 0.56, position.y - 0.56};
+            constexpr std::array<world::ScreenPoint, 4> rays{{{0.92f,0.42f}, {-0.76f,0.57f}, {-0.85f,-0.36f}, {0.68f,-0.61f}}};
+            const auto spark = [&](float x, float y)
+            { return Face::value_type{{anchor.x + x * 0.57735, anchor.y - x * 0.57735}, ground->elevation + 1.93 + y}; };
+            const float core = 0.28f + 0.38f * (1.0f - remaining);
+            draw({{spark(-core, 0), spark(0, core * 0.7f), spark(core, 0), spark(0, -core * 0.7f)}},
+                {1, 0.91f, 0.57f, remaining * remaining});
+            const float spread = 0.33f + 0.80f * (1.0f - remaining);
+            for (const auto ray : rays)
+            {
+                const float x = ray.x * spread, y = ray.y * spread;
+                const float width = 0.07f * remaining;
+                draw({{spark(x - ray.y * width, y + ray.x * width), spark(x + ray.y * width, y - ray.x * width),
+                    spark(x + ray.x * 0.40f, y + ray.y * 0.40f), spark(x + ray.x * 0.40f, y + ray.y * 0.40f)}},
+                    {1, 0.72f, 0.30f, remaining});
+            }
+        }
+    };
+    constexpr RenderTint enemyWarning{0.99f, 0.26f, 0.25f, 1};
+    effect(fieldPlayer_, player_, {0.21f, 0.92f, 0.78f, 1}, fieldElement_, playerBurst_);
+    effect(fieldDummy_.fighter, enemy_, enemyWarning, MartialArtElement::None, fieldDummy_.burst);
+    if (activeEncounter_)
+        for (const auto& bandit : activeEncounter_->bandits)
+            if (const auto found = fieldBandits_.find(&bandit); found != fieldBandits_.end())
+                effect(found->second.fighter, bandit.position, enemyWarning, MartialArtElement::None, found->second.burst);
+}
 void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& camera, bool enemy) const
 {
     if (atlasMode_) return;
-    if (enemy && enemyHealth_ <= 0) return;
+    if (enemy && fieldDummy_.fighter.health <= 0) return;
     const auto p = enemy ? enemy_ : player_;
     const double h = map_.Sample(p)->elevation, height = PlayerHeight();
     const RenderTint color = enemy ? RenderTint{0.89f, 0.33f, 0.24f, 1} : RenderTint{0.38f, 0.89f, 0.93f, 1};

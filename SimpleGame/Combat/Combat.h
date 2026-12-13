@@ -60,6 +60,7 @@ struct Action
     Vec2 direction;
     float elapsed = 0.0f;
     bool hit = false;
+    float damageMultiplier = 1.0f;
 };
 
 struct Fighter
@@ -98,6 +99,14 @@ struct StepResult
     Clash clash = Clash::None;
 };
 
+struct Contact
+{
+    Fighter* opponent;
+    bool* hitByPlayer;
+    bool reachable = true;
+    StepResult result{};
+};
+
 struct FighterSetup
 {
     Weapon weapon = Weapon::Sword;
@@ -117,6 +126,10 @@ struct OpponentSetup
 
 Phase CurrentPhase(const Fighter& fighter);
 AttackArea Area(const Fighter& fighter);
+bool Reaches(const Fighter& fighter, Vec2 target);
+bool BeginAction(Fighter& fighter, int slot, Vec2 direction, float damageMultiplier = 1.0f);
+void AdvanceAction(Fighter& fighter, float seconds);
+void ResolveContacts(Fighter& player, std::span<Contact> contacts);
 
 class Duel
 {
@@ -149,5 +162,6 @@ private:
     Fighter player_;
     std::vector<OpponentState> opponents_;
     std::vector<StepResult> results_;
+    std::vector<Contact> contacts_;
 };
 }

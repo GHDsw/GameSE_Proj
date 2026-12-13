@@ -54,6 +54,7 @@
     <ClInclude Include="Combat.h" />
     <ClInclude Include="CombatModels.h" />
     <ClInclude Include="TrainingArts.h" />
+    <ClInclude Include="TrainingLineages.inl" />
     <ClInclude Include="TrainingText.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

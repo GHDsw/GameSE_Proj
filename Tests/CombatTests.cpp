@@ -475,30 +475,76 @@ void CheckSprint()
 
 void CheckTrainingArts()
 {
+    constexpr std::wstring_view topSchools[]{L"소림파", L"무당파", L"화산파", L"청성파", L"곤륜파",
+        L"아미파", L"점창파", L"종남파", L"개방"};
     for (const auto& school : TrainingSchools)
     {
-        const auto& art = school.art;
-        const auto* selected = FindTrainingArt(school, art.weapon);
-        if (art.moves.empty())
+        if (school.arts.empty())
         {
-            Check(selected == nullptr && FindNamedMove(selected, 'J').empty(), "Empty school did not use the common effect");
+            Check(FindTrainingArt(school, Weapon::Sword) == nullptr, "Empty school did not use common moves");
             continue;
         }
-        Check(selected == &art && !art.name.empty(), "School did not load its art for the selected weapon");
-        const auto otherWeapon = art.weapon == Weapon::Staff ? Weapon::Sword : Weapon::Staff;
-        const auto* mismatched = FindTrainingArt(school, otherWeapon);
-        Check(mismatched == nullptr && FindNamedMove(mismatched, 'J').empty(), "Wrong weapon did not use the common effect");
-        Check(FindNamedMove(selected, '?').empty(), "Unassigned technique did not use the common effect");
-        for (const auto& move : art.moves)
+        const bool top = std::find(std::begin(topSchools), std::end(topSchools), school.name) != std::end(topSchools);
+        Check(school.arts.size() == 5, "A catalogued lineage does not have exactly five arts");
+        std::array<bool, 5> kinds{};
+        for (const auto& art : school.arts)
         {
-            const auto slot = std::find_if(Techniques.begin(), Techniques.end(), [&](const Technique& tech)
+            Check(!art.name.empty(), "An art does not have a name");
+            kinds[static_cast<std::size_t>(art.kind)] = true;
+            if (art.moves.empty())
             {
-                return tech.key == move.key;
-            });
-            Check(slot != Techniques.end() && Supports(art.weapon, slot->form), "Named move is bound to an unusable technique");
-            Check(!move.name.empty() && FindNamedMove(selected, move.key) == move.name, "Named move mapping is invalid");
+                Check(!art.role.empty(), "A planned art does not describe its role");
+                continue;
+            }
+            Check(HasCombatMoves(art, art.weapon), "Attack not visible in the skillset");
+            const auto otherWeapon = art.weapon == Weapon::Staff ? Weapon::Sword : Weapon::Staff;
+            Check(!HasCombatMoves(art, otherWeapon), "Wrong weapon can equip the art");
+            Check(art.moves.size() >= (top ? 7u : 5u), "Named attack art has too few moves for its tier");
+            const auto defaults = DefaultSkillset(art.weapon, &art);
+            for (const auto& move : art.moves)
+            {
+                const auto skill = NamedSkill(art, move);
+                Check(!move.name.empty() && skill.move == &move, "Named move identity is invalid");
+                const int combatSlot = SkillCombatSlot(skill, art.weapon);
+                Check(combatSlot >= 0 && Techniques[combatSlot].affinity == art.affinity
+                    && Techniques[combatSlot].form == Techniques[skill.technique].form,
+                    "A move did not inherit its art's attack type and keep its form");
+                Check(SkillCombatSlot(skill, otherWeapon) < 0, "A named move resolved for the wrong weapon");
+                Check(std::count(defaults.begin(), defaults.end(), skill) == 1,
+                    "The default skillset duplicated or dropped a named move");
+            }
         }
+        Check(kinds[0] && kinds[1] && kinds[2] && kinds[3], "A lineage is missing one of its core art categories");
     }
+}
+
+void CheckFieldContacts()
+{
+    Fighter player{{}, {1, 0}, Weapon::Sword, Affinity::Quick};
+    Fighter first{{1.5f, 0}, {-1, 0}, Weapon::Sword, Affinity::Quick};
+    Fighter second{{2.0f, 0}, {-1, 0}, Weapon::Sword, Affinity::Quick};
+    bool hitFirst = false, hitSecond = false;
+    std::array<Contact, 2> contacts{{{&first, &hitFirst}, {&second, &hitSecond, false}}};
+    Check(BeginAction(player, 0, {1, 0}), "Field attack failed to start");
+    ResolveContacts(player, contacts);
+    Check(Near(first.health, MaxHealth), "Field attack hit during preparation");
+    AdvanceAction(player, Techniques[0].startup);
+    ResolveContacts(player, contacts);
+    Check(Near(first.health, MaxHealth - Techniques[0].damage) && Near(second.health, MaxHealth),
+        "Field attack did not respect terrain contact");
+    contacts[1].reachable = true;
+    ResolveContacts(player, contacts);
+    Check(Near(first.health, MaxHealth - Techniques[0].damage) && Near(second.health, first.health),
+        "Field attack did not limit hits to one per target");
+
+    player.action = {};
+    player.realm = Realm::FirstRate;
+    hitFirst = false;
+    Check(BeginAction(player, 0, {1, 0}) && BeginAction(first, 4, {-1, 0}), "Field clash setup failed");
+    AdvanceAction(player, Techniques[0].startup);
+    ResolveContacts(player, std::span<Contact>(contacts).first(1));
+    Check(contacts[0].result.clash == Clash::OpponentWins && Near(first.innerPower, MaxInnerPower - 20)
+        && Near(player.innerPower, MaxInnerPower), "Field clash did not reuse realm and inner-power rules");
 }
 }
 
@@ -517,5 +563,6 @@ int main()
     CheckEnemyApproach();
     CheckSprint();
     CheckTrainingArts();
+    CheckFieldContacts();
     std::cout << "Combat tests passed.\n";
 }

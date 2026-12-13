@@ -591,7 +591,7 @@ bool IsHeld(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 DebugPanelData CollectDiagnostics()
 {
     auto panel = gModulePrototype ? gModulePrototype->Diagnostics() : DebugPanelData{};
-    if (gModulePrototype && (gModulePrototype->DestinationsOpen() || gModulePrototype->SchoolPanelOpen())) return panel;
+    if (gModulePrototype && (gModulePrototype->DestinationsOpen() || gModulePrototype->SchoolPanelOpen() || gModulePrototype->SkillsetOpen())) return panel;
     const auto add = [&](const auto&... values)
     {
         std::wostringstream line;
@@ -683,7 +683,8 @@ void RenderScene()
         VerifyRenderCacheFrame();
         VerifyTravelFrame();
         if (gDebugPanel && (gShowDebugPanel || (gModulePrototype
-            && (gModulePrototype->EditingSeed() || gModulePrototype->DestinationsOpen() || gModulePrototype->SchoolPanelOpen()))))
+            && (gModulePrototype->EditingSeed() || gModulePrototype->DestinationsOpen()
+                || gModulePrototype->SchoolPanelOpen() || gModulePrototype->SkillsetOpen()))))
         {
             if (gDebugRefresh || now - gLastDebugSample >= std::chrono::milliseconds(200))
             {
@@ -705,10 +706,11 @@ void Update(int)
     gCamera.travelVelocity = {};
     if (gModulePrototype)
     {
-        const auto input = GetForegroundWindow() == gWindow
+        const bool focused = GetForegroundWindow() == gWindow;
+        const auto input = focused
             ? world::MovementInput{IsHeld('W'), IsHeld('S'), IsHeld('A'), IsHeld('D'), IsHeld(VK_SHIFT)}
             : world::MovementInput{};
-        gModulePrototype->Tick(seconds, input);
+        gModulePrototype->Tick(seconds, input, focused && IsHeld('Z'), focused && IsHeld(VK_CONTROL));
         gModulePrototype->Follow(gCamera);
         gOrigin.Rebase(gCamera.position);
         glutPostRedisplay();
@@ -747,7 +749,8 @@ void KeyInput(unsigned char key, int, int)
     {
         if (key == 27)
         {
-            if (gModulePrototype->SchoolPanelOpen()) gModulePrototype->CloseSchoolPanel();
+            if (gModulePrototype->SkillsetOpen()) gModulePrototype->CloseSkillset();
+            else if (gModulePrototype->SchoolPanelOpen()) gModulePrototype->CloseSchoolPanel();
             else if (gModulePrototype->DestinationsOpen()) gModulePrototype->CancelDestinations();
             else if (gModulePrototype->EditingSeed()) gModulePrototype->CancelSeedEdit();
             else if (!gModulePrototype->CloseAtlas()) glutLeaveMainLoop();
@@ -838,6 +841,19 @@ void SpecialInput(int key, int, int)
     {
         try
         {
+            if (key == GLUT_KEY_F1) { gModulePrototype->ToggleSkillset(); return; }
+            if (gModulePrototype->SkillsetOpen())
+            {
+                if (key == GLUT_KEY_UP) gModulePrototype->BrowseSkillset(-1, 0);
+                if (key == GLUT_KEY_DOWN) gModulePrototype->BrowseSkillset(1, 0);
+                if (key == GLUT_KEY_LEFT) gModulePrototype->BrowseSkillset(0, -1);
+                if (key == GLUT_KEY_RIGHT) gModulePrototype->BrowseSkillset(0, 1);
+                if (key == GLUT_KEY_PAGE_UP) gModulePrototype->BrowseSkillset(0, -10);
+                if (key == GLUT_KEY_PAGE_DOWN) gModulePrototype->BrowseSkillset(0, 10);
+                return;
+            }
+            if (key == GLUT_KEY_F11) { gModulePrototype->ToggleManuals(); return; }
+            if (key == GLUT_KEY_F12) { gModulePrototype->BeginSeedEdit(); return; }
             if (gModulePrototype->SchoolPanelOpen())
             {
                 if (key == GLUT_KEY_UP) gModulePrototype->SelectManual(-1);
@@ -865,10 +881,10 @@ void SpecialInput(int key, int, int)
             if (key == GLUT_KEY_F6) gModulePrototype->VisitNextVillage();
             if (key == GLUT_KEY_F8) gModulePrototype->ToggleNationalAtlas();
             if (key == GLUT_KEY_F9) gModulePrototype->ToggleLocalAtlas();
-            if (key == GLUT_KEY_LEFT) gModulePrototype->SelectRegion(-1, 0);
-            if (key == GLUT_KEY_RIGHT) gModulePrototype->SelectRegion(1, 0);
-            if (key == GLUT_KEY_DOWN) gModulePrototype->SelectRegion(0, -1);
-            if (key == GLUT_KEY_UP) gModulePrototype->SelectRegion(0, 1);
+            if (key == GLUT_KEY_LEFT && !gModulePrototype->CombatDirection(-1, 0)) gModulePrototype->SelectRegion(-1, 0);
+            if (key == GLUT_KEY_RIGHT && !gModulePrototype->CombatDirection(1, 0)) gModulePrototype->SelectRegion(1, 0);
+            if (key == GLUT_KEY_DOWN && !gModulePrototype->CombatDirection(0, -1)) gModulePrototype->SelectRegion(0, -1);
+            if (key == GLUT_KEY_UP && !gModulePrototype->CombatDirection(0, 1)) gModulePrototype->SelectRegion(0, 1);
             gModulePrototype->Follow(gCamera);
         }
         catch (const std::exception& error) { std::cerr << "모듈 생성 실패 | " << error.what() << '\n'; }

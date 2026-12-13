@@ -2,6 +2,7 @@
 
 #include "../Scene/Actor.h"
 #include "../DebugPanel.h"
+#include "../GameHud.h"
 #include "../Combat/TrainingArts.h"
 #include "BanditEncounters.h"
 #include "CityLayout.h"
@@ -59,6 +60,13 @@ public:
     void CloseSchoolPanel() { schoolPanel_.reset(); manualsOpen_ = false; }
     void SelectManual(int step);
     void RenderResidents(Renderer& renderer, const world::CameraView& camera) const;
+    bool OpenInventory();
+    void CloseInventory() { inventoryOpen_ = false; }
+    bool InventoryOpen() const { return inventoryOpen_; }
+    InventoryView ReadInventory() const;
+    void ApplyInventory(InventoryCommand command);
+    void BeginHudFrame() const { npcHeadLabels_.clear(); }
+    const std::vector<NpcHeadLabel>& NpcHeadLabels() const { return npcHeadLabels_; }
     bool EditingSeed() const { return editingSeed_; }
     void CancelSeedEdit();
     void Follow(world::CameraView& camera) const;
@@ -74,7 +82,8 @@ private:
     bool HasNationalAtlas() const { return world_ == ModuleWorld::Jianghu || continuous_; }
     unsigned ContinuousRoads(std::size_t index) const;
     void RenderContinuousLocalAtlas(Renderer& renderer, const world::CameraView& camera) const;
-    bool MovementDebugAvailable() const { return !editingSeed_ && !atlasMode_ && !destinationsOpen_ && !SchoolPanelOpen() && !skillsetOpen_; }
+    bool MovementDebugAvailable() const { return !editingSeed_ && !atlasMode_ && !destinationsOpen_
+        && !SchoolPanelOpen() && !skillsetOpen_ && !inventoryOpen_; }
     double MovementSpeedMultiplier() const;
     std::optional<std::size_t> PickTile(const world::CameraView& camera, int x, int y) const;
     void RenderAtlas(Renderer& renderer, const world::CameraView& camera) const;
@@ -90,6 +99,8 @@ private:
     combat::TrainingSkillset& FieldLoadout();
     void SkillsetKey(unsigned char key);
     bool FieldReachable(Point from, Point to) const;
+    void QueueNpcLabel(const world::CameraView& camera, Point position, double height,
+        NpcHeadLabel label) const;
     bool UseSchool();
     void SchoolAction(unsigned char key);
     void LearnSchoolArt(std::size_t school);
@@ -164,6 +175,10 @@ private:
     std::size_t nextVillage_ = 0;
     std::size_t villageVisitLimit_ = 0;
     std::vector<std::wstring> residentFeedback_;
+    std::optional<NpcId> speakingNpc_;
+    std::wstring npcSpeech_;
+    double speechSeconds_ = 0;
+    mutable std::vector<NpcHeadLabel> npcHeadLabels_;
     std::optional<MacroTerrain> macro_;
     std::unique_ptr<ContinuousWorld> continuous_;
     std::unique_ptr<BanditEncounters> bandits_;
@@ -233,6 +248,11 @@ private:
     std::array<std::optional<combat::TrainingSkillset>, 5> fieldLoadouts_;
     std::vector<combat::TrainingSkill> fieldCatalog_;
     std::size_t fieldSlot_ = 0, fieldCandidate_ = 0;
+    bool inventoryOpen_ = false;
+    std::array<combat::Weapon, 3> inventoryGear_{combat::Weapon::Sword, combat::Weapon::Saber, combat::Weapon::Staff};
+    std::size_t inventoryGearSlot_ = 0;
+    std::array<int, 2> inventoryMedicine_{2, 2};
+    std::wstring inventoryFeedback_;
     bool skillsetOpen_ = false;
     bool debug_ = false, editingSeed_ = false;
     int movementSpeedStep_ = 0;

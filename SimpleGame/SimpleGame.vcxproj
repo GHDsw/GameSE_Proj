@@ -189,6 +189,7 @@
     <ClInclude Include="Combat\Combat.h" />
     <ClInclude Include="Combat\TrainingArts.h" />
     <ClInclude Include="World\MinorSchools.h" />
+    <ClInclude Include="GameHud.h" />
     <ClInclude Include="World\CompoundLayout.h" />
     <ClInclude Include="World\ModulePrototype.h" />
     <ClInclude Include="World\Hydrology.h" />
@@ -237,6 +238,8 @@
     <ClCompile Include="World\FieldCombat.cpp" />
     <ClCompile Include="Combat\Combat.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\MinorSchools.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="World\PlayerInventory.cpp" />
+    <ClCompile Include="GameHud.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\Affinity.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillagePopulation.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillageMap.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

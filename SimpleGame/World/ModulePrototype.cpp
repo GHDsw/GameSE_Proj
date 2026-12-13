@@ -284,6 +284,10 @@ ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain>
 
 void ModulePrototype::Regenerate(std::uint64_t seed)
 {
+    CloseInventory();
+    inventoryMedicine_ = {2, 2};
+    speakingNpc_.reset();
+    speechSeconds_ = 0;
     ResetFieldActions();
     fieldBandits_.clear();
     fieldPlayer_.health = combat::MaxHealth;
@@ -937,6 +941,7 @@ void ModulePrototype::Tick(double seconds, world::MovementInput input, bool guar
     seconds = std::clamp(seconds, 0.0, 0.05);
     if (clearAim) attackLockX_ = attackLockY_ = 0;
     if (!MovementDebugAvailable()) return;
+    speechSeconds_ = (std::max)(0.0, speechSeconds_ - seconds);
     const float x = static_cast<float>(input.right) - input.left, y = static_cast<float>(input.forward) - input.backward;
     const auto length = std::hypot(x, y);
     if (length > 0)
@@ -1283,6 +1288,9 @@ void ModulePrototype::InteractWithResident(bool help)
     const auto disposition = *affinity.disposition;
     const wchar_t* response = disposition >= 35 ? L"어서 오시오."
         : disposition <= -35 ? L"볼일 없으니 돌아가시오." : L"무슨 일이오?";
+    speakingNpc_ = nearby->npc.id;
+    npcSpeech_ = response;
+    speechSeconds_ = 4;
     std::wostringstream feedback;
     feedback << L"개인 " << affinity.personal << L"  ·  인연 " << affinity.surroundings;
     if (affinity.faction) feedback << L" | 소속 " << *affinity.faction;
@@ -2202,6 +2210,10 @@ void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& 
     if (enemy && fieldDummy_.fighter.health <= 0) return;
     const auto p = enemy ? enemy_ : player_;
     const double h = map_.Sample(p)->elevation, height = PlayerHeight();
+    if (enemy)
+        QueueNpcLabel(camera, p, h, {0, 0, 0, L"훈련 상대", L"", {},
+            static_cast<int>(std::ceil(fieldDummy_.fighter.health)), static_cast<int>(3 * FieldHealthUnit),
+            static_cast<int>(std::ceil(fieldDummy_.fighter.innerPower)), static_cast<int>(fieldDummy_.fighter.innerPowerCapacity)});
     const RenderTint color = enemy ? RenderTint{0.89f, 0.33f, 0.24f, 1} : RenderTint{0.38f, 0.89f, 0.93f, 1};
     DrawFigureMesh(renderer, camera, player_, height, p, h, enemy, [&](const auto& draw)
     {
@@ -2219,12 +2231,17 @@ void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraVie
         const auto& trial = *schoolTrial_;
         const auto position = trial.target;
         if (const auto ground = map_.Sample(position))
+        {
+            const auto maximum = trial.duel ? 3 + static_cast<int>(minorSchools_.at(trial.school).art.rarity) : 3;
+            QueueNpcLabel(camera, position, ground->elevation, {0, 0, 0, trial.duel ? L"비무 상대" : L"목인",
+                L"", {}, trial.hits, maximum, 0, 0});
             DrawFigureMesh(renderer, camera, player_, PlayerHeight(), position, ground->elevation, true, [&](const auto& draw)
             {
                 const auto h = ground->elevation;
                 const auto tint = trial.duel ? RenderTint{0.72f,0.35f,0.52f,1} : RenderTint{0.62f,0.46f,0.28f,1};
                 Box({position.x-0.42, position.y-0.42, position.x+0.42, position.y+0.42}, h, h+1.8, tint, draw);
             });
+        }
     }
     if (villageMap_.villages.empty() && settlementResidents_.empty()) return;
     const double height = PlayerHeight();
@@ -2241,6 +2258,11 @@ void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraVie
         const auto screen = world::ProjectElevated(x, y, static_cast<float>(resident.elevation - height), camera.pixelsPerMeter);
         if (std::abs(screen.x) > camera.width * 0.5f + 80 || std::abs(screen.y) > camera.height * 0.5f + 80) return;
         const auto h = resident.elevation;
+        const auto affinity = villageMap_.affinity.Evaluate(resident.npc.id);
+        const auto overall = static_cast<int>(std::lround(std::clamp(affinity.personal + affinity.surroundings, -100.0, 100.0)));
+        const bool speaking = speechSeconds_ > 0 && speakingNpc_ == resident.npc.id;
+        QueueNpcLabel(camera, p, h, {0, 0, 0, NpcRoleName(resident.npc.role), speaking ? npcSpeech_ : L"", overall,
+            resident.health, 3, 0, 0});
         const auto tint = coats[static_cast<std::size_t>(resident.npc.role)];
         // Draw a flat upright figure with a fixed width along the camera plane.
         const Point left{p.x - 0.40, p.y + 0.40}, right{p.x + 0.40, p.y - 0.40};
@@ -2281,6 +2303,12 @@ void ModulePrototype::RenderBandits(Renderer& renderer, const world::CameraView&
                 static_cast<float>(p.y - player_.y), static_cast<float>(ground->elevation - height), camera.pixelsPerMeter);
             if (std::abs(screen.x) > camera.width * 0.5f + 30 || std::abs(screen.y) > camera.height * 0.5f + 30) continue;
             const auto tint = coats[static_cast<std::size_t>(encounter.kind)];
+            const auto fighter = fieldBandits_.find(&bandit);
+            const auto* stats = fighter == fieldBandits_.end() ? nullptr : &fighter->second.fighter;
+            QueueNpcLabel(camera, p, ground->elevation, {0, 0, 0, BanditName(encounter.kind), L"", {},
+                static_cast<int>(std::ceil(stats ? stats->health : bandit.health * FieldHealthUnit)),
+                static_cast<int>(3 * FieldHealthUnit), static_cast<int>(std::ceil(stats ? stats->innerPower : combat::MaxInnerPower)),
+                static_cast<int>(stats ? stats->innerPowerCapacity : combat::MaxInnerPower)});
             DrawFigureMesh(renderer, camera, player_, height, p, ground->elevation, true, [&](const auto& draw)
             {
                 const auto h = ground->elevation;

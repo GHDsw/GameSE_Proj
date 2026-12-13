@@ -37,6 +37,7 @@ constexpr float kMinimumPixelsPerMeter = 0.0078125f, kMaximumPixelsPerMeter = 16
 using Clock = std::chrono::steady_clock;
 std::unique_ptr<Renderer> gRenderer;
 std::unique_ptr<DebugPanel> gDebugPanel;
+std::unique_ptr<GameHud> gGameHud;
 DebugPanelData gDebugData;
 bool gShowDebugPanel = true, gDebugRefresh = true;
 double gDebugFps = 0;
@@ -650,6 +651,7 @@ void RenderScene()
     {
         const auto renderStarted = Clock::now();
         gRenderer->BeginFrame();
+        if (gModulePrototype) gModulePrototype->BeginHudFrame();
         gScene.Render(*gRenderer, gOrigin, gCamera);
         gRenderer->EndFrame();
         ++gFrames;
@@ -682,7 +684,10 @@ void RenderScene()
         }
         VerifyRenderCacheFrame();
         VerifyTravelFrame();
-        if (gDebugPanel && (gShowDebugPanel || (gModulePrototype
+        const bool inventory = gGameHud && gModulePrototype && gModulePrototype->InventoryOpen();
+        if (gGameHud && gModulePrototype && !inventory)
+            gGameHud->DrawNpcLabels(gModulePrototype->NpcHeadLabels(), gCamera.width, gCamera.height);
+        if (!inventory && gDebugPanel && (gShowDebugPanel || (gModulePrototype
             && (gModulePrototype->EditingSeed() || gModulePrototype->DestinationsOpen()
                 || gModulePrototype->SchoolPanelOpen() || gModulePrototype->SkillsetOpen()))))
         {
@@ -694,6 +699,7 @@ void RenderScene()
             }
             gDebugPanel->Draw(gDebugData, gCamera.width, gCamera.height);
         }
+        if (inventory) gGameHud->DrawInventory(gModulePrototype->ReadInventory(), gCamera.width, gCamera.height);
     }
     glutSwapBuffers();
 }
@@ -747,6 +753,17 @@ void KeyInput(unsigned char key, int, int)
     gDebugRefresh = true;
     if (gModulePrototype)
     {
+        if (key == '\t' && gGameHud)
+        {
+            if (gModulePrototype->InventoryOpen()) gModulePrototype->CloseInventory();
+            else if (gModulePrototype->OpenInventory()) gGameHud->Open(InventorySection::Techniques);
+            return;
+        }
+        if (gModulePrototype->InventoryOpen())
+        {
+            if (key == 27) gModulePrototype->CloseInventory();
+            return;
+        }
         if (key == 27)
         {
             if (gModulePrototype->SkillsetOpen()) gModulePrototype->CloseSkillset();
@@ -841,6 +858,12 @@ void SpecialInput(int key, int, int)
     {
         try
         {
+            if (key == GLUT_KEY_F11 && gGameHud)
+            {
+                if (gModulePrototype->OpenInventory()) gGameHud->Open(InventorySection::Arts);
+                return;
+            }
+            if (gModulePrototype->InventoryOpen()) return;
             if (key == GLUT_KEY_F1) { gModulePrototype->ToggleSkillset(); return; }
             if (gModulePrototype->SkillsetOpen())
             {
@@ -916,10 +939,17 @@ void SpecialInput(int key, int, int)
 }
 void MouseInput(int button, int state, int x, int y)
 {
-    if (button != GLUT_LEFT_BUTTON || state != GLUT_DOWN || !gModulePrototype
-        || !gDebugPanel || !gShowDebugPanel || gDebugPanel->Contains(x, y)) return;
+    if (button != GLUT_LEFT_BUTTON || state != GLUT_DOWN || !gModulePrototype) return;
     try
     {
+        if (gGameHud && gModulePrototype->InventoryOpen())
+        {
+            gModulePrototype->ApplyInventory(gGameHud->Click(x, y));
+            gDebugRefresh = true;
+            glutPostRedisplay();
+            return;
+        }
+        if (!gDebugPanel || !gShowDebugPanel || gDebugPanel->Contains(x, y)) return;
         if (!gModulePrototype->JumpToClickedTile(gCamera, x, y)) return;
         gModulePrototype->Follow(gCamera);
         gOrigin.Rebase(gCamera.position);
@@ -940,6 +970,7 @@ void Close()
 {
     if (gInspectionCancel) gInspectionCancel->store(true);
     gDebugPanel.reset();
+    gGameHud.reset();
     gRenderer.reset();
 }
 std::filesystem::path WuyiElevationPath()
@@ -1106,6 +1137,11 @@ int main(int argc, char** argv)
     {
         try { gDebugPanel = std::make_unique<DebugPanel>(); }
         catch (const std::exception& error) { std::cerr << "디버그 패널 초기화 실패 | " << error.what() << '\n'; }
+        if (gModulePrototype)
+        {
+            try { gGameHud = std::make_unique<GameHud>(); }
+            catch (const std::exception& error) { std::cerr << "게임 UI 초기화 실패 | " << error.what() << '\n'; }
+        }
     }
     glutIgnoreKeyRepeat(1);
     glutDisplayFunc(RenderScene); glutReshapeFunc(Resize); glutKeyboardFunc(KeyInput); glutCloseFunc(Close);
@@ -1113,6 +1149,6 @@ int main(int argc, char** argv)
     glutMouseFunc(MouseInput);
     glutTimerFunc(16, Update, 0);
     glutMainLoop();
-    gPlayer = nullptr; gDebugPanel.reset(); gRenderer.reset();
+    gPlayer = nullptr; gDebugPanel.reset(); gGameHud.reset(); gRenderer.reset();
     return gVerificationFailed ? 1 : 0;
 }

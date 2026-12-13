@@ -76,8 +76,9 @@ InventoryView ModulePrototype::ReadInventory() const
     for (const auto id : learnedSchools_)
     {
         const auto& art = minorSchools_.at(id).art;
-        view.arts.push_back({art.name, DescribeSchoolArt(art), InventoryIcon::Art, equippedSchool_ == id,
-            static_cast<int>(art.rarity), static_cast<int>(art.element)});
+        view.arts.push_back({{art.name, DescribeSchoolArt(art), InventoryIcon::Art, equippedSchool_ == id,
+            static_cast<int>(art.rarity), static_cast<int>(art.element)},
+            {art.name + L" · " + forms[static_cast<std::size_t>(art.form)]}});
     }
     for (std::size_t i = 0; i < std::size(weapons); ++i)
     {

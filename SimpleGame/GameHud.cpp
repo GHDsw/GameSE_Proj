@@ -153,15 +153,15 @@ void DrawIcon(const Canvas& out, InventoryIcon icon, int x, int y, COLORREF colo
     SelectObject(out.dc, old);
 }
 
-std::vector<std::size_t> ArtOrder(const std::vector<InventoryTile>& arts, ArtSort order)
+std::vector<std::size_t> ArtOrder(const std::vector<InventoryView::Art>& arts, ArtSort order)
 {
     std::vector<std::size_t> indices(arts.size());
     std::iota(indices.begin(), indices.end(), std::size_t{0});
     if (order != ArtSort::Acquired)
         std::stable_sort(indices.begin(), indices.end(), [&](auto a, auto b)
         {
-            const auto& first = arts[a];
-            const auto& second = arts[b];
+            const auto& first = arts[a].tile;
+            const auto& second = arts[b].tile;
             if (order == ArtSort::Rarity) return first.rarity > second.rarity;
             if (order == ArtSort::Element) return first.element < second.element;
             return CompareStringEx(L"ko-KR", 0, first.name.c_str(), -1, second.name.c_str(), -1,
@@ -178,13 +178,13 @@ struct GameHud::Impl
         captionFont = Font(12, FW_NORMAL);
     GLuint program = 0, vao = 0;
     GLint bounds = -1;
-    InventorySection section = InventorySection::Techniques;
     ArtSort order = ArtSort::Acquired;
-    std::size_t page = 0;
-    std::optional<std::size_t> selection;
-    int left = 0, top = 0;
+    std::size_t artPage = 0, itemPage = 0, movePage = 0;
+    std::optional<std::size_t> artSelection, itemSelection;
+    bool focusArts = false, revealArt = false;
+    int left = 0, top = 0, panelWidth = 0, panelHeight = 0;
     bool dirty = true;
-    enum class HitKind { Content, Tab, Sort, Previous, Next, Command };
+    enum class HitKind { Art, Item, ArtPage, ItemPage, MovePage, CloseArt, Sort, Command };
     struct Hit { RECT box; HitKind kind; std::size_t index; InventoryCommand command; };
     std::vector<Hit> hits;
 
@@ -222,15 +222,17 @@ void main(){ vec3 rgb=texture(content,uv).rgb; if (max(max(rgb.r,rgb.g),rgb.b)==
         glGenVertexArrays(1, &vao);
     }
 
-    void Blit(Canvas& canvas, int x, int y, int width, int height, bool repaint = true)
+    void Blit(Canvas& canvas, int x, int y, int width, int height, bool repaint = true,
+        int displayWidth = 0, int displayHeight = 0)
     {
         glDisable(GL_DEPTH_TEST);
         glUseProgram(program);
         if (repaint) canvas.Upload();
         else glBindTexture(GL_TEXTURE_2D, canvas.texture);
         glBindVertexArray(vao);
-        glUniform4f(bounds, 2.0f*x/width-1, 1-2.0f*y/height,
-            2.0f*(x+canvas.width)/width-1, 1-2.0f*(y+canvas.height)/height);
+        const int right = x + (displayWidth > 0 ? displayWidth : canvas.width);
+        const int bottom = y + (displayHeight > 0 ? displayHeight : canvas.height);
+        glUniform4f(bounds, 2.0f*x/width-1, 1-2.0f*y/height, 2.0f*right/width-1, 1-2.0f*bottom/height);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glBindVertexArray(0);
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -253,21 +255,46 @@ void main(){ vec3 rgb=texture(content,uv).rgb; if (max(max(rgb.r,rgb.g),rgb.b)==
         inventory.Frame(box, selected ? jade : edge);
         const auto accent = rarityColors[std::clamp(item.rarity, 0, 3)];
         inventory.Fill({box.left + 1, box.top + 1, box.left + 3, box.bottom - 1}, accent);
-        DrawIcon(inventory, item.icon, box.left + 9, box.top + 8, accent);
-        inventory.Label(item.name, {box.left + 37, box.top + 3, box.right - 5, box.top + 27}, body, text);
-        inventory.Label(item.detail, {box.left + 8, box.top + 28, box.right - 5, box.bottom - 3}, captionFont, muted);
+        const bool compact = box.right - box.left < 88 || box.bottom - box.top < 39;
+        const int labelLeft = box.left + (compact || item.icon == InventoryIcon::Empty ? 7 : 36);
+        if (!compact) DrawIcon(inventory, item.icon, box.left + 9, box.top + 7, accent);
+        inventory.Label(item.name, {labelLeft, box.top + 2, box.right - 4, box.top + 25},
+            compact ? captionFont : body, text);
+        if (box.bottom - box.top >= 36)
+            inventory.Label(item.detail, {labelLeft, box.top + 24, box.right - 4, box.bottom - 3}, captionFont, muted);
         if (item.equipped) inventory.Fill({box.right - 6, box.top + 4, box.right - 3, box.top + 8}, jade);
+    }
+
+    void ItemCard(RECT box, const InventoryTile& item, bool selected)
+    {
+        inventory.Fill(box, selected ? RGB(49, 73, 65) : tile);
+        inventory.Frame(box, selected ? jade : edge);
+        DrawIcon(inventory, item.icon, (box.left + box.right - 24) / 2, box.top + 4, selected ? jade : muted);
+        if (box.bottom - box.top >= 40)
+            inventory.Label(item.name, {box.left+2, box.bottom-17, box.right-2, box.bottom-2}, captionFont, text, DT_CENTER);
+        if (item.equipped) inventory.Fill({box.right-7, box.top+4, box.right-4, box.top+8}, jade);
+    }
+
+    void Pager(int right, int y, std::size_t page, std::size_t pages, HitKind kind)
+    {
+        if (pages <= 1) return;
+        if (page > 0) Button({right-90, y, right-68, y+22}, L"‹", kind, page-1);
+        inventory.Label(std::to_wstring(page+1) + L" / " + std::to_wstring(pages),
+            {right-66, y, right-24, y+22}, captionFont, muted, DT_CENTER);
+        if (page+1 < pages) Button({right-22, y, right, y+22}, L"›", kind, page+1);
     }
 };
 
 GameHud::GameHud() : impl_(std::make_unique<Impl>()) { impl_->Initialize(); }
 GameHud::~GameHud() = default;
 
-void GameHud::Open(InventorySection section)
+void GameHud::Open(bool focusArts)
 {
-    impl_->section = section;
-    impl_->page = 0;
-    impl_->selection.reset();
+    impl_->focusArts = focusArts;
+    impl_->revealArt = false;
+    impl_->artPage = impl_->itemPage = impl_->movePage = 0;
+    impl_->artSelection.reset();
+    impl_->itemSelection.reset();
     impl_->hits.clear();
     impl_->dirty = true;
 }
@@ -277,13 +304,16 @@ void GameHud::DrawInventory(const InventoryView& view, int width, int height)
     auto& ui = *impl_;
     auto& out = ui.inventory;
     if (width < 340 || height < 330) { ui.hits.clear(); ui.dirty = true; return; }
-    const int w = (std::min)(1000, width - 24), h = (std::min)(640, height - 24);
+    const int w = std::clamp(width - 24, 560, 1000), h = std::clamp(height - 24, 520, 640);
     if (!out.Resize(w, h)) return;
-    ui.left = (width - w) / 2;
-    ui.top = (height - h) / 2;
+    const auto scale = (std::min)((width - 24.0) / w, (height - 24.0) / h);
+    ui.panelWidth = static_cast<int>(w * (std::min)(scale, 1.0));
+    ui.panelHeight = static_cast<int>(h * (std::min)(scale, 1.0));
+    ui.left = (width - ui.panelWidth) / 2;
+    ui.top = (height - ui.panelHeight) / 2;
     if (!ui.dirty && !out.resized)
     {
-        ui.Blit(out, ui.left, ui.top, width, height, false);
+        ui.Blit(out, ui.left, ui.top, width, height, false, ui.panelWidth, ui.panelHeight);
         return;
     }
     ui.hits.clear();
@@ -294,113 +324,170 @@ void GameHud::DrawInventory(const InventoryView& view, int width, int height)
     out.Label(L"인벤토리", {20, 9, w-60, 51}, ui.title, text);
     ui.Button({w-52, 12, w-14, 45}, L"닫기", Impl::HitKind::Command, 0, {InventoryAction::Close});
 
-    const int rail = std::clamp(w / 4, 116, 222);
+    const int rail = std::clamp(w / 4, 116, 236);
     out.Fill({12, 55, rail, h-13}, paper);
-    out.Label(L"플레이어 스탯", {22, 61, rail-5, 87}, ui.sectionFont, jade);
-    out.Label(view.realm, {22, 89, rail-5, 109}, ui.body, text);
-    out.Label(view.health, {22, 110, rail-5, 130}, ui.body, text);
-    out.Label(view.innerPower, {22, 131, rail-5, 151}, ui.body, text);
-    out.Label(L"장비 슬롯", {22, 158, rail-5, 184}, ui.sectionFont, jade);
-    const int gearHeight = (std::min)(58, (h - 201) / 3);
+    constexpr int statTop = 87, statHeight = 20;
+    out.Label(L"플레이어 스탯", {22, 56, rail-5, statTop}, ui.sectionFont, jade);
+    const std::wstring* stats[]{&view.realm, &view.health, &view.innerPower};
+    for (int i = 0; i < 3; ++i)
+        out.Label(*stats[i], {22, statTop+i*statHeight, rail-5, statTop+(i+1)*statHeight}, ui.body, text);
+    constexpr int gearTop = statTop + 3 * statHeight + 23, gearHeight = 49;
+    out.Label(L"장비 슬롯", {22, gearTop-21, rail-5, gearTop}, ui.sectionFont, jade);
     for (std::size_t i = 0; i < view.gear.size(); ++i)
     {
-        const int y = 186 + static_cast<int>(i) * gearHeight;
+        const int y = gearTop + static_cast<int>(i) * gearHeight;
         const RECT bounds{21, y, rail-8, y+gearHeight-4};
         auto item = view.gear[i];
         item.name = std::to_wstring(i + 1) + L"  " + item.name;
         ui.Card(bounds, item, view.gearSlot == i);
         ui.hits.push_back({bounds, Impl::HitKind::Command, 0, {InventoryAction::Gear, i}});
     }
-
-    const int x = rail + 12, contentWidth = w - x - 12;
-    const int tabWidth = contentWidth / 3;
-    constexpr const wchar_t* tabs[]{L"장착 초식", L"획득 무공", L"획득 아이템"};
-    for (int i = 0; i < 3; ++i)
-        ui.Button({x+i*tabWidth, 55, x+(i+1)*tabWidth-4, 88}, tabs[i], Impl::HitKind::Tab, i, {},
-            static_cast<int>(ui.section) == i);
-
-    const auto& entries = ui.section == InventorySection::Techniques ? view.techniques
-        : ui.section == InventorySection::Arts ? view.arts : view.items;
-    const auto indices = ArtOrder(entries, ui.section == InventorySection::Arts ? ui.order : ArtSort::Acquired);
-    int y = 98;
-    if (ui.section == InventorySection::Arts)
+    const int itemHead = gearTop + 3 * gearHeight + 6, itemTop = itemHead + 27;
+    const int itemWidth = rail - 29, itemColumns = std::clamp(itemWidth / 48, 2, 4);
+    const int itemCellWidth = itemWidth / itemColumns, itemCellHeight = 55;
+    const int itemRows = (std::max)(1, (h - 90 - itemTop) / itemCellHeight);
+    const auto itemsPerPage = static_cast<std::size_t>(itemColumns * itemRows);
+    const auto itemPages = (std::max)(std::size_t{1}, (view.items.size()+itemsPerPage-1) / itemsPerPage);
+    ui.itemPage = (std::min)(ui.itemPage, itemPages-1);
+    out.Label(L"아이템", {22,itemHead,rail-8,itemHead+22}, ui.sectionFont, jade);
+    const auto firstItem = ui.itemPage * itemsPerPage;
+    for (auto i = firstItem; i < (std::min)(firstItem+itemsPerPage, view.items.size()); ++i)
     {
-        constexpr const wchar_t* sorts[]{L"획득순", L"가나다순", L"희귀도순", L"속성순"};
-        const int sortWidth = contentWidth / 4;
-        for (int i = 0; i < 4; ++i)
-            ui.Button({x+i*sortWidth, y, x+(i+1)*sortWidth-3, y+27}, sorts[i], Impl::HitKind::Sort, i, {},
-                static_cast<int>(ui.order) == i);
-        y += 34;
+        const int offset = static_cast<int>(i - firstItem);
+        const int x = 21+(offset%itemColumns)*itemCellWidth, y = itemTop+(offset/itemColumns)*itemCellHeight;
+        const RECT box{x,y,x+itemCellWidth-3,y+itemCellHeight-4};
+        ui.ItemCard(box, view.items[i], ui.itemSelection == i);
+        ui.hits.push_back({box, Impl::HitKind::Item, i, {}});
     }
-    const int columns = std::clamp(contentWidth / 155, 1, 4);
-    const int cellWidth = contentWidth / columns;
-    constexpr int cellHeight = 57;
-    const int footer = h - 110;
-    const auto perPage = static_cast<std::size_t>(columns * (std::max)(1, (footer - y) / cellHeight));
-    const auto pages = (std::max)(std::size_t{1}, (indices.size() + perPage - 1) / perPage);
-    ui.page = (std::min)(ui.page, pages - 1);
-    const auto first = ui.page * perPage;
-    for (std::size_t i = first; i < (std::min)(first + perPage, indices.size()); ++i)
+    if (view.items.empty()) out.Label(L"보유 아이템 없음", {22,itemTop,rail-7,itemTop+24}, ui.captionFont, muted);
+    ui.Pager(rail-8, h-88, ui.itemPage, itemPages, Impl::HitKind::ItemPage);
+    if (ui.itemSelection && *ui.itemSelection < view.items.size())
+    {
+        const auto index = *ui.itemSelection;
+        const auto& item = view.items[index];
+        out.Label(item.name + L" · " + item.detail, {22,h-64,rail-8,h-45}, ui.captionFont, gold);
+        ui.Button({21,h-43,rail-8,h-17}, item.icon == InventoryIcon::Medicine ? L"사용" : L"장비 장착",
+            Impl::HitKind::Command, 0, {InventoryAction::UseItem, index});
+    }
+
+    const int left = rail + 12, right = w - 13, contentWidth = right - left;
+    out.Label(L"장착 초식", {left,55,right,80}, ui.sectionFont, jade);
+    const int slotHeight = std::clamp((h - 242)/3, 29, 49), slotWidth = contentWidth/4;
+    constexpr int slotTop = 81, slotsPerRow = 4;
+    const int slotCount = static_cast<int>(view.techniques.size());
+    for (int i = 0; i < slotCount; ++i)
+    {
+        const int x = left+(i%slotsPerRow)*slotWidth, y = slotTop+(i/slotsPerRow)*slotHeight;
+        const RECT box{x,y,x+slotWidth-4,y+slotHeight-4};
+        const auto index = static_cast<std::size_t>(i);
+        ui.Card(box, view.techniques[index], view.techniqueSlot == index);
+        ui.hits.push_back({box, Impl::HitKind::Command, 0, {InventoryAction::Technique, index}});
+    }
+    const int actionY = slotTop + ((slotCount+slotsPerRow-1)/slotsPerRow)*slotHeight;
+    if (!view.candidatePage.empty())
+    {
+        ui.Button({left,actionY,left+23,actionY+24}, L"‹", Impl::HitKind::Command, 0, {InventoryAction::BrowseTechnique, 0, -1});
+        ui.Button({left+26,actionY,left+49,actionY+24}, L"›", Impl::HitKind::Command, 0, {InventoryAction::BrowseTechnique, 0, 1});
+        out.Label(view.candidatePage + L"  " + view.candidate.name, {left+56,actionY,right-94,actionY+24}, ui.captionFont, gold);
+        ui.Button({right-89,actionY,right-46,actionY+24}, L"등록", Impl::HitKind::Command, 0, {InventoryAction::EquipTechnique});
+        ui.Button({right-43,actionY,right,actionY+24}, L"해제", Impl::HitKind::Command, 0, {InventoryAction::ClearTechnique});
+    }
+
+    const auto indices = ArtOrder(view.arts, ui.order);
+    if (ui.focusArts && !indices.empty()) ui.artSelection = indices.front();
+    ui.focusArts = false;
+    const bool detailsOpen = ui.artSelection && *ui.artSelection < view.arts.size();
+    const int artHead = actionY + 35, sortY = artHead+26, artTop = sortY+29, artBottom = h-26;
+    const int sortWidth = contentWidth / 4;
+    out.Fill({left, artHead-4, right, artHead-3}, edge);
+    out.Label(L"획득 무공", {left,artHead,right,sortY}, ui.sectionFont, jade);
+    constexpr const wchar_t* sorts[]{L"획득순", L"가나다순", L"희귀도순", L"속성순"};
+    for (int i = 0; i < 4; ++i)
+        ui.Button({left+i*sortWidth,sortY,left+(i+1)*sortWidth-3,sortY+23}, sorts[i], Impl::HitKind::Sort, i, {},
+            static_cast<int>(ui.order) == i);
+
+    const int artWidth = detailsOpen ? std::clamp(contentWidth/3, 73, 208) : contentWidth;
+    const int artColumns = detailsOpen ? 1 : std::clamp(artWidth/120, 1, 4);
+    const int artCellWidth = artWidth/artColumns, artCellHeight = 52;
+    const auto artsPerPage = static_cast<std::size_t>(artColumns * (std::max)(1, (artBottom-artTop)/artCellHeight));
+    const auto artPages = (std::max)(std::size_t{1}, (indices.size()+artsPerPage-1)/artsPerPage);
+    ui.artPage = (std::min)(ui.artPage, artPages-1);
+    if (detailsOpen)
+    {
+        const auto selected = std::find(indices.begin(), indices.end(), *ui.artSelection);
+        if (selected != indices.end() && ui.revealArt)
+            ui.artPage = static_cast<std::size_t>(selected-indices.begin())/artsPerPage;
+    }
+    ui.revealArt = false;
+    ui.Pager(right, artHead+1, ui.artPage, artPages, Impl::HitKind::ArtPage);
+    const auto firstArt = ui.artPage*artsPerPage;
+    for (auto i = firstArt; i < (std::min)(firstArt+artsPerPage, indices.size()); ++i)
     {
         const auto index = indices[i];
-        const int offset = static_cast<int>(i - first);
-        const int left = x + (offset % columns) * cellWidth, top = y + (offset / columns) * cellHeight;
-        const RECT bounds{left, top, left+cellWidth-5, top+cellHeight-5};
-        const bool techniques = ui.section == InventorySection::Techniques;
-        ui.Card(bounds, entries[index], techniques ? view.techniqueSlot == index : ui.selection == index);
-        ui.hits.push_back({bounds, techniques ? Impl::HitKind::Command : Impl::HitKind::Content, index,
-            {InventoryAction::Technique, index}});
+        const int offset = static_cast<int>(i-firstArt);
+        const int x = left+(offset%artColumns)*artCellWidth, y = artTop+(offset/artColumns)*artCellHeight;
+        const RECT box{x,y,x+artCellWidth-4,y+artCellHeight-4};
+        ui.Card(box, view.arts[index].tile, ui.artSelection == index);
+        ui.hits.push_back({box, Impl::HitKind::Art, index, {}});
     }
-    if (entries.empty())
-        out.Label(ui.section == InventorySection::Arts ? L"습득한 무공이 없습니다." : L"획득한 아이템이 없습니다.",
-            {x+8, y+10, w-20, y+40}, ui.body, muted);
+    if (indices.empty()) out.Label(L"습득한 무공이 없습니다.", {left+6,artTop,right,artTop+28}, ui.body, muted);
 
-    if (pages > 1)
+    if (detailsOpen)
     {
-        const int right = w-13;
-        if (ui.page > 0) ui.Button({right-110, footer, right-88, footer+24}, L"‹", Impl::HitKind::Previous);
-        out.Label(std::to_wstring(ui.page+1) + L" / " + std::to_wstring(pages),
-            {right-85, footer, right-25, footer+24}, ui.captionFont, muted, DT_CENTER);
-        if (ui.page+1 < pages) ui.Button({right-22, footer, right, footer+24}, L"›", Impl::HitKind::Next);
+        const auto index = *ui.artSelection;
+        const auto& art = view.arts[index];
+        const int x = left+artWidth+7;
+        out.Fill({x,artTop,right,artBottom}, paper);
+        out.Frame({x,artTop,right,artBottom}, edge);
+        out.Label(art.tile.name, {x+10,artTop+3,right-39,artTop+27}, ui.sectionFont,
+            rarityColors[std::clamp(art.tile.rarity,0,3)]);
+        ui.Button({right-33,artTop+4,right-5,artTop+25}, L"‹", Impl::HitKind::CloseArt);
+        out.Label(art.tile.detail, {x+10,artTop+27,right-8,artTop+46}, ui.captionFont, muted);
+        const int movesTop = artTop+54, buttonY = artBottom-31;
+        if (movesTop+18 < buttonY)
+        {
+            out.Label(L"초식", {x+10,movesTop,right-8,movesTop+20}, ui.sectionFont, jade);
+            constexpr int moveHeight = 26;
+            const auto movesPerPage = static_cast<std::size_t>((std::max)(1, (buttonY-movesTop-24)/moveHeight));
+            const auto movePages = (std::max)(std::size_t{1}, (art.moves.size()+movesPerPage-1)/movesPerPage);
+            ui.movePage = (std::min)(ui.movePage, movePages-1);
+            ui.Pager(right-8, movesTop, ui.movePage, movePages, Impl::HitKind::MovePage);
+            const auto firstMove = ui.movePage*movesPerPage;
+            for (auto i = firstMove; i < (std::min)(firstMove+movesPerPage, art.moves.size()); ++i)
+            {
+                const int row = movesTop + 23 + static_cast<int>(i-firstMove)*moveHeight;
+                out.Fill({x+8,row,right-8,(std::min)(row+23,buttonY-1)}, tile);
+                out.Label(std::to_wstring(i+1) + L"초식", {x+13,row,x+62,row+23}, ui.captionFont, gold);
+                out.Label(art.moves[i], {x+65,row,right-13,row+23}, ui.body, text);
+            }
+        }
+        if (buttonY >= artTop+47)
+            ui.Button({x+8,buttonY,right-8,artBottom-6}, art.tile.equipped ? L"장착 중 · 4 사용" : L"무공 장착",
+                Impl::HitKind::Command, 0, {InventoryAction::EquipArt, index}, art.tile.equipped);
     }
-    const int actionY = h-52;
-    if (ui.section == InventorySection::Techniques)
-    {
-        out.Label(view.candidatePage + L"  " + view.candidate.name, {x, footer+27, w-16, actionY-2}, ui.body, gold);
-        ui.Button({x,actionY,x+26,actionY+29}, L"‹", Impl::HitKind::Command, 0, {InventoryAction::BrowseTechnique, 0, -1});
-        ui.Button({x+29,actionY,x+55,actionY+29}, L"›", Impl::HitKind::Command, 0, {InventoryAction::BrowseTechnique, 0, 1});
-        ui.Button({x+59,actionY,x+108,actionY+29}, L"등록", Impl::HitKind::Command, 0, {InventoryAction::EquipTechnique});
-        ui.Button({x+112,actionY,x+161,actionY+29}, L"해제", Impl::HitKind::Command, 0, {InventoryAction::ClearTechnique});
-    }
-    else if (ui.selection && *ui.selection < entries.size())
-    {
-        const auto index = *ui.selection;
-        out.Label(entries[index].name + L"  ·  " + entries[index].detail,
-            {x, footer+27, w-15, actionY-2}, ui.body, gold);
-        const bool arts = ui.section == InventorySection::Arts;
-        const auto label = arts ? L"무공 장착" : entries[index].icon == InventoryIcon::Medicine ? L"사용" : L"선택 슬롯에 장착";
-        ui.Button({x,actionY,(std::min)(x+141,w-14),actionY+29}, label, Impl::HitKind::Command, 0,
-            {arts ? InventoryAction::EquipArt : InventoryAction::UseItem, index});
-    }
-    out.Label(view.feedback, {x, h-21, w-15, h-5}, ui.captionFont, gold);
-    ui.Blit(out, ui.left, ui.top, width, height);
+    out.Label(view.feedback, {left,h-22,right,h-5}, ui.captionFont, gold);
+    ui.Blit(out, ui.left, ui.top, width, height, true, ui.panelWidth, ui.panelHeight);
 }
 
 InventoryCommand GameHud::Click(int x, int y)
 {
     auto& ui = *impl_;
-    const POINT local{x-ui.left, y-ui.top};
+    if (ui.hits.empty() || x < ui.left || y < ui.top || x >= ui.left+ui.panelWidth || y >= ui.top+ui.panelHeight)
+        return {};
+    const POINT local{(x-ui.left)*ui.inventory.width/ui.panelWidth, (y-ui.top)*ui.inventory.height/ui.panelHeight};
     for (const auto& hit : ui.hits)
     {
         if (!PtInRect(&hit.box, local)) continue;
         ui.dirty = true;
         switch (hit.kind)
         {
-        case Impl::HitKind::Content: ui.selection = hit.index; break;
-        case Impl::HitKind::Tab: Open(static_cast<InventorySection>(hit.index)); break;
-        case Impl::HitKind::Sort: ui.order = static_cast<ArtSort>(hit.index); ui.page = 0; ui.selection.reset(); break;
-        case Impl::HitKind::Previous: if (ui.page) --ui.page; break;
-        case Impl::HitKind::Next: ++ui.page; break;
+        case Impl::HitKind::Art: ui.artSelection = hit.index; ui.revealArt = true; ui.movePage = 0; break;
+        case Impl::HitKind::Item: ui.itemSelection = hit.index; break;
+        case Impl::HitKind::ArtPage: ui.artPage = hit.index; break;
+        case Impl::HitKind::ItemPage: ui.itemPage = hit.index; break;
+        case Impl::HitKind::MovePage: ui.movePage = hit.index; break;
+        case Impl::HitKind::CloseArt: ui.artSelection.reset(); ui.artPage = 0; break;
+        case Impl::HitKind::Sort: ui.order = static_cast<ArtSort>(hit.index); ui.artPage = 0; ui.artSelection.reset(); break;
         case Impl::HitKind::Command: return hit.command;
         }
         break;

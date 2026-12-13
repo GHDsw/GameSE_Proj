@@ -756,7 +756,7 @@ void KeyInput(unsigned char key, int, int)
         if (key == '\t' && gGameHud)
         {
             if (gModulePrototype->InventoryOpen()) gModulePrototype->CloseInventory();
-            else if (gModulePrototype->OpenInventory()) gGameHud->Open(InventorySection::Techniques);
+            else if (gModulePrototype->OpenInventory()) gGameHud->Open();
             return;
         }
         if (gModulePrototype->InventoryOpen())
@@ -860,7 +860,7 @@ void SpecialInput(int key, int, int)
         {
             if (key == GLUT_KEY_F11 && gGameHud)
             {
-                if (gModulePrototype->OpenInventory()) gGameHud->Open(InventorySection::Arts);
+                if (gModulePrototype->OpenInventory()) gGameHud->Open(true);
                 return;
             }
             if (gModulePrototype->InventoryOpen()) return;

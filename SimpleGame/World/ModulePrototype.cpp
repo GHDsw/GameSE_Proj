@@ -18,6 +18,7 @@ namespace
 {
 constexpr float depthRange = 16384;
 constexpr int previewModules = 5, renderBlockModules = 8;
+constexpr double walkSpeed = 5.0, runSpeed = 9.0;
 constexpr double pi = 3.14159265358979323846;
 constexpr double halfModule = moduleSize * 0.5, rampStart = halfModule - rampDepth;
 constexpr std::array tileCuts{-halfModule, -rampStart, -portalHalfWidth, portalHalfWidth, rampStart, halfModule};
@@ -161,19 +162,25 @@ auto TileFooting(const ModuleMap& map, std::size_t cell, world::WorldPosition an
 
 struct VisibilityProbe { world::ScreenPoint point; float depth; };
 
-bool TriangleCovers(const Renderer::SurfaceVertex& a, const Renderer::SurfaceVertex& b,
-    const Renderer::SurfaceVertex& c, const VisibilityProbe& probe)
+std::optional<float> TriangleDepthAt(const Renderer::SurfaceVertex& a, const Renderer::SurfaceVertex& b,
+    const Renderer::SurfaceVertex& c, world::ScreenPoint point)
 {
     const float bx = b.point.x - a.point.x, by = b.point.y - a.point.y;
     const float cx = c.point.x - a.point.x, cy = c.point.y - a.point.y;
-    const float px = probe.point.x - a.point.x, py = probe.point.y - a.point.y;
+    const float px = point.x - a.point.x, py = point.y - a.point.y;
     const float area = bx * cy - by * cx;
-    if (std::abs(area) < 1e-5f) return false;
+    if (std::abs(area) < 1e-5f) return {};
     const float u = (px * cy - py * cx) / area;
     const float v = (bx * py - by * px) / area;
-    if (u < 0 || v < 0 || u + v > 1) return false;
-    const float depth = a.depth + u * (b.depth - a.depth) + v * (c.depth - a.depth);
-    return depth < probe.depth - 0.12f;
+    if (u < 0 || v < 0 || u + v > 1) return {};
+    return a.depth + u * (b.depth - a.depth) + v * (c.depth - a.depth);
+}
+
+bool TriangleCovers(const Renderer::SurfaceVertex& a, const Renderer::SurfaceVertex& b,
+    const Renderer::SurfaceVertex& c, const VisibilityProbe& probe)
+{
+    const auto depth = TriangleDepthAt(a, b, c, probe.point);
+    return depth && *depth < probe.depth - 0.12f;
 }
 
 std::array<VisibilityProbe, 12> PlayerProbes(Point player, double height, world::WorldPosition anchor)
@@ -731,7 +738,7 @@ void ModulePrototype::Tick(double seconds, world::MovementInput input)
         const auto step = world::UnprojectGround({x / length, y / length}, 1);
         const double magnitude = std::hypot(step.x, step.z);
         facing_ = {step.x / magnitude, step.z / magnitude};
-        const double distance = seconds * (input.running ? 9.0 : 5.0);
+        const double distance = seconds * (input.running ? runSpeed : walkSpeed) * MovementSpeedMultiplier();
         player_ = map_.Move(player_, {facing_.x * distance, facing_.y * distance});
         PrepareNearby();
     }
@@ -1103,6 +1110,87 @@ void ModulePrototype::Key(unsigned char key)
 }
 
 void ModulePrototype::ToggleDebug() { debug_ = !debug_; }
+
+double ModulePrototype::MovementSpeedMultiplier() const { return std::ldexp(1.0, movementSpeedStep_); }
+
+void ModulePrototype::AdjustMovementSpeed(int step)
+{
+    if (MovementDebugAvailable()) movementSpeedStep_ = std::clamp(movementSpeedStep_ + step, -2, 6);
+}
+
+void ModulePrototype::ToggleClickTravel()
+{
+    if (MovementDebugAvailable()) clickTravel_ = !clickTravel_;
+}
+
+std::optional<std::size_t> ModulePrototype::PickTile(const world::CameraView& camera, int x, int y) const
+{
+    const world::ScreenPoint cursor{2.0f * (x + 0.5f) / camera.width - 1,
+        1 - 2.0f * (y + 0.5f) / camera.height};
+    const auto height = static_cast<float>(PlayerHeight());
+    float nearest = 1;
+    std::optional<std::size_t> tile;
+    const auto pick = [&](const Geometry& geometry)
+    {
+        const auto view = world::MakeTerrainViewTransform(geometry.anchor, camera, height, depthRange);
+        const world::ScreenPoint point{(cursor.x - view.offsetX) / view.scaleX, (cursor.y - view.offsetY) / view.scaleY};
+        const auto contains = [&](const auto& bounds)
+        { return point.x >= bounds.left && point.x <= bounds.right && point.y >= bounds.bottom && point.y <= bounds.top; };
+        const auto& vertices = geometry.surface->vertices;
+        for (const auto& block : geometry.blocks)
+        {
+            if (!contains(block)) continue;
+            for (auto i = block.firstOccluder; i < block.endOccluder; ++i)
+            {
+                const auto& object = geometry.occluders[i];
+                if (!contains(object)) continue;
+                for (auto first = object.mesh.first; first < object.mesh.first + object.mesh.count; first += 3)
+                {
+                    const auto depth = TriangleDepthAt(vertices[first], vertices[first + 1], vertices[first + 2], point);
+                    if (!depth) continue;
+                    const float screenDepth = *depth * view.depthScale + view.depthOffset;
+                    if (screenDepth < 0 || screenDepth >= nearest) continue;
+                    nearest = screenDepth;
+                    tile = object.cell;
+                }
+            }
+        }
+    };
+    pick(geometry_);
+    for (const auto& entry : expansionGeometry_) pick(entry.second);
+    return tile;
+}
+
+bool ModulePrototype::JumpToClickedTile(const world::CameraView& camera, int x, int y)
+{
+    if (!clickTravel_ || !MovementDebugAvailable()) return false;
+    const auto tile = PickTile(camera, x, y);
+    if (!tile) return false;
+    const auto center = map_.Center(*tile);
+    auto landing = center;
+    if (!map_.Sample(landing))
+    {
+        // Search within this tile only when a building or rock covers its center.
+        constexpr int reach = static_cast<int>(halfModule) - 2;
+        constexpr int noLanding = 2 * reach * reach + 1;
+        int best = noLanding;
+        for (int dy = -reach; dy <= reach; dy += 2)
+            for (int dx = -reach; dx <= reach; dx += 2)
+            {
+                const int distance = dx * dx + dy * dy;
+                const Point candidate{center.x + dx, center.y + dy};
+                if (distance >= best || !map_.Sample(candidate)) continue;
+                best = distance;
+                landing = candidate;
+            }
+        if (best == noLanding) return false;
+    }
+    player_ = landing;
+    strikeTimer_ = 0;
+    villageFeedback_.clear();
+    PrepareNearby();
+    return true;
+}
 void ModulePrototype::CycleAtlas()
 {
     if (!macro_) return;
@@ -1318,6 +1406,10 @@ DebugPanelData ModulePrototype::Diagnostics() const
     else if (const auto ground = map_.Sample(player_))
     {
         const auto& module = map_.Modules()[ground->module];
+        const auto multiplier = MovementSpeedMultiplier();
+        add(L"PgUp/PgDn 속도 ×", std::defaultfloat, std::setprecision(4), multiplier, L"  ·  걷기 ", walkSpeed * multiplier,
+            L" / 달리기 ", runSpeed * multiplier, L" m/s");
+        add(L"F10  좌클릭 타일 이동 ", clickTravel_ ? L"켜짐" : L"꺼짐");
         add(L"위치  ", player_.x, L", ", player_.y, L" m");
         add(L"고도  ", ground->elevation, L" m  ·  층 ", module.heightLevel, ground->ramp >= 0 ? L"  ·  경사로" : L"");
         if (debug_)

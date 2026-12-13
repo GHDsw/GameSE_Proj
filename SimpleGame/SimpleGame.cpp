@@ -846,6 +846,12 @@ void SpecialInput(int key, int, int)
                 if (key == GLUT_KEY_PAGE_DOWN) gModulePrototype->SelectDestination(7);
                 return;
             }
+            if (gDebugPanel && gShowDebugPanel)
+            {
+                if (key == GLUT_KEY_PAGE_UP) { gModulePrototype->AdjustMovementSpeed(1); return; }
+                if (key == GLUT_KEY_PAGE_DOWN) { gModulePrototype->AdjustMovementSpeed(-1); return; }
+                if (key == GLUT_KEY_F10) { gModulePrototype->ToggleClickTravel(); return; }
+            }
             if (key == GLUT_KEY_F3) gModulePrototype->ToggleDebug();
             if (key == GLUT_KEY_F4) gModulePrototype->CycleAtlas();
             if (key == GLUT_KEY_F5) gModulePrototype->TogglePreviewSize();
@@ -884,6 +890,20 @@ void SpecialInput(int key, int, int)
     {
         MoveTo(moved);
     }
+}
+void MouseInput(int button, int state, int x, int y)
+{
+    if (button != GLUT_LEFT_BUTTON || state != GLUT_DOWN || !gModulePrototype
+        || !gDebugPanel || !gShowDebugPanel || gDebugPanel->Contains(x, y)) return;
+    try
+    {
+        if (!gModulePrototype->JumpToClickedTile(gCamera, x, y)) return;
+        gModulePrototype->Follow(gCamera);
+        gOrigin.Rebase(gCamera.position);
+        gDebugRefresh = true;
+        glutPostRedisplay();
+    }
+    catch (const std::exception& error) { std::cerr << "타일 이동 실패 | " << error.what() << '\n'; }
 }
 void Resize(int width, int height)
 {
@@ -1063,6 +1083,7 @@ int main(int argc, char** argv)
     glutIgnoreKeyRepeat(1);
     glutDisplayFunc(RenderScene); glutReshapeFunc(Resize); glutKeyboardFunc(KeyInput); glutCloseFunc(Close);
     glutSpecialFunc(SpecialInput);
+    glutMouseFunc(MouseInput);
     glutTimerFunc(16, Update, 0);
     glutMainLoop();
     gPlayer = nullptr; gDebugPanel.reset(); gRenderer.reset();

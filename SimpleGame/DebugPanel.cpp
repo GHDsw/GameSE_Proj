@@ -8,6 +8,7 @@
 
 namespace
 {
+constexpr int margin = 12;
 constexpr char vertexSource[] = R"(#version 330 core
 uniform vec4 bounds;
 out vec2 uv;
@@ -171,9 +172,13 @@ struct DebugPanel::Impl
 DebugPanel::DebugPanel() : impl_(std::make_unique<Impl>()) { impl_->Initialize(); }
 DebugPanel::~DebugPanel() = default;
 
+bool DebugPanel::Contains(int x, int y) const
+{
+    return x >= margin && x < margin + impl_->width && y >= margin && y < margin + impl_->height;
+}
+
 void DebugPanel::Draw(const DebugPanelData& data, int screenWidth, int screenHeight)
 {
-    constexpr int margin = 12;
     if (data.heading.empty() || screenWidth < 180 || screenHeight < 125) return;
     const int width = (std::min)(420, screenWidth - margin * 2);
     const int contentHeight = 68 + 22 * static_cast<int>(data.rows.size() + data.feedback.size())

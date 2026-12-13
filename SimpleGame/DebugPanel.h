@@ -20,6 +20,7 @@ public:
     DebugPanel();
     ~DebugPanel();
     void Draw(const DebugPanelData& data, int screenWidth, int screenHeight);
+    bool Contains(int x, int y) const;
 
 private:
     struct Impl;

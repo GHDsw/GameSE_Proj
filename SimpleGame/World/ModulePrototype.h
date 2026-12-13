@@ -27,6 +27,9 @@ public:
     void Tick(double seconds, world::MovementInput input);
     void Key(unsigned char key);
     void ToggleDebug();
+    void AdjustMovementSpeed(int step);
+    void ToggleClickTravel();
+    bool JumpToClickedTile(const world::CameraView& camera, int x, int y);
     void CycleAtlas();
     void ToggleNationalAtlas();
     void ToggleLocalAtlas();
@@ -49,6 +52,9 @@ public:
 
 private:
     void PrepareNearby();
+    bool MovementDebugAvailable() const { return !editingSeed_ && !atlasMode_ && !destinationsOpen_; }
+    double MovementSpeedMultiplier() const;
+    std::optional<std::size_t> PickTile(const world::CameraView& camera, int x, int y) const;
     void RenderAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void RenderNationalAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void RenderWorldAtlas(Renderer& renderer, const world::CameraView& camera) const;
@@ -147,6 +153,8 @@ private:
     double strikeTimer_ = 0, strikeHeight_ = 0;
     int enemyHealth_ = 3;
     bool debug_ = false, editingSeed_ = false;
+    int movementSpeedStep_ = 0;
+    bool clickTravel_ = false;
     std::string seedInput_;
 };
 

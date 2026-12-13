@@ -1432,7 +1432,6 @@ bool ModulePrototype::StrikeSchoolTrial(Strike kind, int damage)
 void ModulePrototype::CancelSeedEdit() { editingSeed_ = false; seedInput_.clear(); }
 void ModulePrototype::Key(unsigned char key)
 {
-    if (skillsetOpen_) { SkillsetKey(key); return; }
     if (schoolPanel_) { SchoolAction(key); return; }
     if (manualsOpen_)
     {
@@ -1733,7 +1732,6 @@ void ModulePrototype::Follow(world::CameraView& camera) const
 
 DebugPanelData ModulePrototype::Diagnostics() const
 {
-    if (skillsetOpen_) return SkillsetDiagnostics();
     DebugPanelData panel;
     if (manualsOpen_)
     {

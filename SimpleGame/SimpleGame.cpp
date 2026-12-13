@@ -592,7 +592,7 @@ bool IsHeld(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 DebugPanelData CollectDiagnostics()
 {
     auto panel = gModulePrototype ? gModulePrototype->Diagnostics() : DebugPanelData{};
-    if (gModulePrototype && (gModulePrototype->DestinationsOpen() || gModulePrototype->SchoolPanelOpen() || gModulePrototype->SkillsetOpen())) return panel;
+    if (gModulePrototype && (gModulePrototype->DestinationsOpen() || gModulePrototype->SchoolPanelOpen())) return panel;
     const auto add = [&](const auto&... values)
     {
         std::wostringstream line;
@@ -689,7 +689,7 @@ void RenderScene()
             gGameHud->DrawNpcLabels(gModulePrototype->NpcHeadLabels(), gCamera.width, gCamera.height);
         if (!inventory && gDebugPanel && (gShowDebugPanel || (gModulePrototype
             && (gModulePrototype->EditingSeed() || gModulePrototype->DestinationsOpen()
-                || gModulePrototype->SchoolPanelOpen() || gModulePrototype->SkillsetOpen()))))
+                || gModulePrototype->SchoolPanelOpen()))))
         {
             if (gDebugRefresh || now - gLastDebugSample >= std::chrono::milliseconds(200))
             {
@@ -766,8 +766,7 @@ void KeyInput(unsigned char key, int, int)
         }
         if (key == 27)
         {
-            if (gModulePrototype->SkillsetOpen()) gModulePrototype->CloseSkillset();
-            else if (gModulePrototype->SchoolPanelOpen()) gModulePrototype->CloseSchoolPanel();
+            if (gModulePrototype->SchoolPanelOpen()) gModulePrototype->CloseSchoolPanel();
             else if (gModulePrototype->DestinationsOpen()) gModulePrototype->CancelDestinations();
             else if (gModulePrototype->EditingSeed()) gModulePrototype->CancelSeedEdit();
             else if (!gModulePrototype->CloseAtlas()) glutLeaveMainLoop();
@@ -858,23 +857,13 @@ void SpecialInput(int key, int, int)
     {
         try
         {
-            if (key == GLUT_KEY_F11 && gGameHud)
+            if ((key == GLUT_KEY_F1 || key == GLUT_KEY_F11) && gGameHud)
             {
-                if (gModulePrototype->OpenInventory()) gGameHud->Open(true);
+                if (key == GLUT_KEY_F1 && gModulePrototype->InventoryOpen()) gModulePrototype->CloseInventory();
+                else if (gModulePrototype->OpenInventory()) gGameHud->Open(key == GLUT_KEY_F11);
                 return;
             }
             if (gModulePrototype->InventoryOpen()) return;
-            if (key == GLUT_KEY_F1) { gModulePrototype->ToggleSkillset(); return; }
-            if (gModulePrototype->SkillsetOpen())
-            {
-                if (key == GLUT_KEY_UP) gModulePrototype->BrowseSkillset(-1, 0);
-                if (key == GLUT_KEY_DOWN) gModulePrototype->BrowseSkillset(1, 0);
-                if (key == GLUT_KEY_LEFT) gModulePrototype->BrowseSkillset(0, -1);
-                if (key == GLUT_KEY_RIGHT) gModulePrototype->BrowseSkillset(0, 1);
-                if (key == GLUT_KEY_PAGE_UP) gModulePrototype->BrowseSkillset(0, -10);
-                if (key == GLUT_KEY_PAGE_DOWN) gModulePrototype->BrowseSkillset(0, 10);
-                return;
-            }
             if (key == GLUT_KEY_F11) { gModulePrototype->ToggleManuals(); return; }
             if (key == GLUT_KEY_F12) { gModulePrototype->BeginSeedEdit(); return; }
             if (gModulePrototype->SchoolPanelOpen())

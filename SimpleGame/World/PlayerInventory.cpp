@@ -14,6 +14,26 @@ constexpr const wchar_t* realms[]{L"삼류", L"이류", L"일류", L"절정", L"
 constexpr const wchar_t* affinities[]{L"쾌", L"중", L"환"};
 constexpr const wchar_t* forms[]{L"참", L"관", L"타"};
 constexpr const wchar_t* medicine[]{L"회복환", L"내공단"};
+constexpr const wchar_t* elements[]{L"무속성", L"목속성", L"화속성", L"토속성", L"금속성", L"수속성"};
+
+struct FixedArtEntry
+{
+    std::wstring_view faction;
+    const TrainingArt* art;
+};
+
+const std::vector<FixedArtEntry>& FixedCombatArts()
+{
+    static const auto entries = []
+    {
+        std::vector<FixedArtEntry> result;
+        for (const auto& school : TrainingSchools)
+            for (const auto& art : school.arts)
+                if (HasCombatMoves(art, art.weapon)) result.push_back({school.name, &art});
+        return result;
+    }();
+    return entries;
+}
 
 InventoryTile WeaponTile(Weapon weapon, std::wstring detail, bool equipped)
 {
@@ -37,6 +57,16 @@ std::wstring Meter(const wchar_t* name, float value, float maximum)
     return std::wstring(name) + L" " + std::to_wstring(static_cast<int>(std::ceil(value))) + L" / "
         + std::to_wstring(static_cast<int>(std::ceil(maximum)));
 }
+}
+
+void ModulePrototype::RebuildSkillCatalog()
+{
+    fieldCandidate_ = 0;
+    fieldCatalog_.clear();
+    for (std::size_t i = 0; i < Techniques.size(); ++i)
+        if (const TrainingSkill skill{static_cast<int>(i)}; CanEquipSkill(skill, fieldPlayer_.weapon))
+            fieldCatalog_.push_back(skill);
+    FieldLoadout();
 }
 
 bool ModulePrototype::OpenInventory()
@@ -73,11 +103,31 @@ InventoryView ModulePrototype::ReadInventory() const
         view.candidate = TechniqueTile(fieldCatalog_[fieldCandidate_], weapon);
         view.candidatePage = std::to_wstring(fieldCandidate_ + 1) + L"/" + std::to_wstring(fieldCatalog_.size());
     }
+    for (const auto& entry : FixedCombatArts())
+    {
+        const auto& art = *entry.art;
+        const auto element = static_cast<std::size_t>(art.element);
+        std::wstring detail(entry.faction);
+        detail += std::wstring(L" · ") + weapons[static_cast<std::size_t>(art.weapon)] + L" · "
+            + affinities[static_cast<std::size_t>(art.affinity)] + L" · " + elements[element];
+        InventoryView::Art card{{std::wstring(art.name), std::move(detail), InventoryIcon::Art,
+            std::any_of(loadout.begin(), loadout.end(), [&art](TrainingSkill skill) { return skill.art == &art; }),
+            -1, static_cast<int>(element)}, {}, true, weapon == art.weapon};
+        card.moves.reserve(art.moves.size());
+        for (const auto& move : art.moves)
+        {
+            std::wstring label(move.name);
+            const int profile = SkillCombatSlot(NamedSkill(art, move), art.weapon);
+            if (profile >= 0) label += std::wstring(L" · ") + forms[static_cast<std::size_t>(Techniques[profile].form)];
+            card.moves.push_back(std::move(label));
+        }
+        view.arts.push_back(std::move(card));
+    }
     for (const auto id : learnedSchools_)
     {
         const auto& art = minorSchools_.at(id).art;
         view.arts.push_back({{art.name, DescribeSchoolArt(art), InventoryIcon::Art, equippedSchool_ == id,
-            static_cast<int>(art.rarity), static_cast<int>(art.element)},
+            static_cast<int>(art.rarity), static_cast<int>(art.element) + 1},
             {art.name + L" · " + forms[static_cast<std::size_t>(art.form)]}});
     }
     for (std::size_t i = 0; i < std::size(weapons); ++i)
@@ -112,15 +162,43 @@ void ModulePrototype::ApplyInventory(InventoryCommand command)
     case InventoryAction::Technique:
         if (command.index < Techniques.size()) fieldSlot_ = command.index;
         break;
-    case InventoryAction::BrowseTechnique: BrowseSkillset(0, command.direction); break;
-    case InventoryAction::EquipTechnique:
-        if (!fieldCatalog_.empty()) { SkillsetKey('\r'); inventoryFeedback_ = L"초식을 등록했습니다."; }
+    case InventoryAction::BrowseTechnique:
+        if (!fieldCatalog_.empty())
+            fieldCandidate_ = command.direction < 0
+                ? (fieldCandidate_ + fieldCatalog_.size() - 1) % fieldCatalog_.size()
+                : (fieldCandidate_ + 1) % fieldCatalog_.size();
         break;
-    case InventoryAction::ClearTechnique: SkillsetKey('\b'); inventoryFeedback_ = L"초식 슬롯을 비웠습니다."; break;
-    case InventoryAction::EquipArt:
-        if (command.index < learnedSchools_.size())
+    case InventoryAction::EquipTechnique:
+        if (!fieldCatalog_.empty())
         {
-            equippedSchool_ = learnedSchools_[command.index];
+            FieldLoadout()[fieldSlot_] = fieldCatalog_[fieldCandidate_];
+            inventoryFeedback_ = L"공용 초식을 등록했습니다.";
+        }
+        break;
+    case InventoryAction::ClearTechnique:
+        FieldLoadout()[fieldSlot_] = {};
+        inventoryFeedback_ = L"초식 슬롯을 비웠습니다.";
+        break;
+    case InventoryAction::EquipArtMove:
+        if (command.index < FixedCombatArts().size())
+        {
+            const auto& art = *FixedCombatArts()[command.index].art;
+            if (command.move >= art.moves.size()) break;
+            const auto skill = NamedSkill(art, art.moves[command.move]);
+            if (!CanEquipSkill(skill, fieldPlayer_.weapon))
+            {
+                inventoryFeedback_ = L"현재 무기로 사용할 수 없는 초식입니다.";
+                break;
+            }
+            FieldLoadout()[fieldSlot_] = skill;
+            inventoryFeedback_ = std::wstring(skill.move->name) + L" · "
+                + static_cast<wchar_t>(Techniques[fieldSlot_].key) + L" 슬롯에 등록했습니다.";
+        }
+        break;
+    case InventoryAction::EquipArt:
+        if (command.index >= FixedCombatArts().size() && command.index - FixedCombatArts().size() < learnedSchools_.size())
+        {
+            equippedSchool_ = learnedSchools_[command.index - FixedCombatArts().size()];
             inventoryFeedback_ = minorSchools_.at(*equippedSchool_).art.name + L" 장착  ·  4 사용";
         }
         break;

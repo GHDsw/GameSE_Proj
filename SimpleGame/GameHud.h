@@ -8,13 +8,14 @@
 #include <vector>
 
 enum class InventoryIcon { Sword, Saber, Halberd, Spear, Staff, Art, Technique, Medicine, Empty };
-enum class InventoryAction { None, Close, Gear, Technique, BrowseTechnique, EquipTechnique, ClearTechnique, EquipArt, UseItem };
+enum class InventoryAction { None, Close, Gear, Technique, BrowseTechnique, EquipTechnique, ClearTechnique, EquipArt, EquipArtMove, UseItem };
 
 struct InventoryCommand
 {
     InventoryAction action = InventoryAction::None;
     std::size_t index = 0;
     int direction = 0;
+    std::size_t move = 0;
 };
 
 struct InventoryTile
@@ -34,6 +35,8 @@ struct InventoryView
     {
         InventoryTile tile;
         std::vector<std::wstring> moves;
+        bool usesTechniqueSlots = false;
+        bool compatibleWeapon = true;
     };
     std::vector<Art> arts;
     std::size_t gearSlot = 0, techniqueSlot = 0;

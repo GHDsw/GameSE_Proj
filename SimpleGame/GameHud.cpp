@@ -180,11 +180,11 @@ struct GameHud::Impl
     GLint bounds = -1;
     ArtSort order = ArtSort::Acquired;
     std::size_t artPage = 0, itemPage = 0, movePage = 0;
-    std::optional<std::size_t> artSelection, itemSelection;
+    std::optional<std::size_t> artSelection, itemSelection, moveSelection;
     bool focusArts = false, revealArt = false;
     int left = 0, top = 0, panelWidth = 0, panelHeight = 0;
     bool dirty = true;
-    enum class HitKind { Art, Item, ArtPage, ItemPage, MovePage, CloseArt, Sort, Command };
+    enum class HitKind { Art, Item, Move, ArtPage, ItemPage, MovePage, CloseArt, Sort, Command };
     struct Hit { RECT box; HitKind kind; std::size_t index; InventoryCommand command; };
     std::vector<Hit> hits;
 
@@ -295,6 +295,7 @@ void GameHud::Open(bool focusArts)
     impl_->artPage = impl_->itemPage = impl_->movePage = 0;
     impl_->artSelection.reset();
     impl_->itemSelection.reset();
+    impl_->moveSelection.reset();
     impl_->hits.clear();
     impl_->dirty = true;
 }
@@ -440,7 +441,7 @@ void GameHud::DrawInventory(const InventoryView& view, int width, int height)
         out.Fill({x,artTop,right,artBottom}, paper);
         out.Frame({x,artTop,right,artBottom}, edge);
         out.Label(art.tile.name, {x+10,artTop+3,right-39,artTop+27}, ui.sectionFont,
-            rarityColors[std::clamp(art.tile.rarity,0,3)]);
+            art.tile.rarity < 0 ? text : rarityColors[std::clamp(art.tile.rarity,0,3)]);
         ui.Button({right-33,artTop+4,right-5,artTop+25}, L"‹", Impl::HitKind::CloseArt);
         out.Label(art.tile.detail, {x+10,artTop+27,right-8,artTop+46}, ui.captionFont, muted);
         const int movesTop = artTop+54, buttonY = artBottom-31;
@@ -456,14 +457,33 @@ void GameHud::DrawInventory(const InventoryView& view, int width, int height)
             for (auto i = firstMove; i < (std::min)(firstMove+movesPerPage, art.moves.size()); ++i)
             {
                 const int row = movesTop + 23 + static_cast<int>(i-firstMove)*moveHeight;
-                out.Fill({x+8,row,right-8,(std::min)(row+23,buttonY-1)}, tile);
+                const RECT bounds{x+8,row,right-8,(std::min)(row+23,buttonY-1)};
+                const bool selected = ui.moveSelection == i;
+                out.Fill(bounds, selected ? RGB(49, 73, 65) : tile);
+                if (selected) out.Frame(bounds, jade);
                 out.Label(std::to_wstring(i+1) + L"초식", {x+13,row,x+62,row+23}, ui.captionFont, gold);
                 out.Label(art.moves[i], {x+65,row,right-13,row+23}, ui.body, text);
+                if (art.usesTechniqueSlots) ui.hits.push_back({bounds, Impl::HitKind::Move, i, {}});
             }
         }
         if (buttonY >= artTop+47)
-            ui.Button({x+8,buttonY,right-8,artBottom-6}, art.tile.equipped ? L"장착 중 · 4 사용" : L"무공 장착",
-                Impl::HitKind::Command, 0, {InventoryAction::EquipArt, index}, art.tile.equipped);
+        {
+            const RECT button{x+8,buttonY,right-8,artBottom-6};
+            if (!art.usesTechniqueSlots)
+                ui.Button(button, art.tile.equipped ? L"장착 중 · 4 사용" : L"무공 장착",
+                    Impl::HitKind::Command, 0, {InventoryAction::EquipArt, index}, art.tile.equipped);
+            else if (!art.compatibleWeapon)
+                out.Label(L"무공에 맞는 무기를 장착하세요", button, ui.captionFont, muted, DT_CENTER);
+            else if (!ui.moveSelection)
+                out.Label(L"장착할 초식을 선택하세요", button, ui.captionFont, muted, DT_CENTER);
+            else
+            {
+                const auto slot = view.techniqueSlot;
+                const std::wstring label = slot < view.techniques.size() && !view.techniques[slot].name.empty()
+                    ? std::wstring(1, view.techniques[slot].name.front()) + L" 슬롯에 등록" : L"선택 슬롯에 등록";
+                ui.Button(button, label, Impl::HitKind::Command, 0, {InventoryAction::EquipArtMove, index, 0, *ui.moveSelection});
+            }
+        }
     }
     out.Label(view.feedback, {left,h-22,right,h-5}, ui.captionFont, gold);
     ui.Blit(out, ui.left, ui.top, width, height, true, ui.panelWidth, ui.panelHeight);
@@ -481,8 +501,9 @@ InventoryCommand GameHud::Click(int x, int y)
         ui.dirty = true;
         switch (hit.kind)
         {
-        case Impl::HitKind::Art: ui.artSelection = hit.index; ui.revealArt = true; ui.movePage = 0; break;
+        case Impl::HitKind::Art: ui.artSelection = hit.index; ui.revealArt = true; ui.movePage = 0; ui.moveSelection.reset(); break;
         case Impl::HitKind::Item: ui.itemSelection = hit.index; break;
+        case Impl::HitKind::Move: ui.moveSelection = hit.index; break;
         case Impl::HitKind::ArtPage: ui.artPage = hit.index; break;
         case Impl::HitKind::ItemPage: ui.itemPage = hit.index; break;
         case Impl::HitKind::MovePage: ui.movePage = hit.index; break;

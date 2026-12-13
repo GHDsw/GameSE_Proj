@@ -9,32 +9,9 @@ namespace
 {
 using namespace combat;
 
-constexpr std::array<const wchar_t*, 5> WeaponNames{L"검", L"도", L"언월도", L"창", L"봉"};
-constexpr std::array<const wchar_t*, 3> AffinityNames{L"쾌", L"중", L"환"};
-constexpr std::array<const wchar_t*, 3> FormNames{L"참", L"관", L"타"};
-constexpr std::array<const wchar_t*, 6> RealmNames{L"삼류", L"이류", L"일류", L"절정", L"초절정", L"화경"};
-
 Vec2 Relative(Point origin, Point target)
 {
     return {static_cast<float>(target.x - origin.x), static_cast<float>(target.y - origin.y)};
-}
-
-std::size_t Cycle(std::size_t index, int step, std::size_t count)
-{
-    const auto size = static_cast<int>(count);
-    return (static_cast<int>(index) + step % size + size) % size;
-}
-
-std::wstring SkillLabel(TrainingSkill skill, Weapon weapon)
-{
-    const int slot = SkillCombatSlot(skill, weapon);
-    if (slot < 0) return L"비어 있음";
-    const auto& move = Techniques[slot];
-    std::wstring label = skill.art
-        ? std::wstring(skill.art->name) + L" · " + std::wstring(skill.move->name)
-        : L"공용 초식";
-    return label + L" [" + AffinityNames[static_cast<std::size_t>(move.affinity)] + L"·"
-        + FormNames[static_cast<std::size_t>(move.form)] + L"]";
 }
 }
 
@@ -44,32 +21,6 @@ combat::TrainingSkillset& ModulePrototype::FieldLoadout()
     if (!slots)
         slots = DefaultSkillset(fieldPlayer_.weapon, FindTrainingArt(TrainingSchools[0], fieldPlayer_.weapon));
     return *slots;
-}
-
-void ModulePrototype::RebuildSkillCatalog()
-{
-    fieldCandidate_ = 0;
-    fieldCatalog_.clear();
-    for (std::size_t i = 0; i < Techniques.size(); ++i)
-        if (const TrainingSkill skill{static_cast<int>(i)}; CanEquipSkill(skill, fieldPlayer_.weapon))
-            fieldCatalog_.push_back(skill);
-    for (const auto& school : TrainingSchools)
-        for (const auto& art : school.arts)
-        {
-            if (!HasCombatMoves(art, fieldPlayer_.weapon)) continue;
-            for (const auto& move : art.moves)
-                if (const auto skill = NamedSkill(art, move); CanEquipSkill(skill, fieldPlayer_.weapon))
-                    fieldCatalog_.push_back(skill);
-        }
-    FieldLoadout();
-}
-
-void ModulePrototype::ToggleSkillset()
-{
-    if (skillsetOpen_) { CloseSkillset(); return; }
-    if (!MovementDebugAvailable() || fieldPlayer_.action.slot >= 0) return;
-    RebuildSkillCatalog();
-    skillsetOpen_ = true;
 }
 
 void ModulePrototype::ToggleManuals()
@@ -82,7 +33,7 @@ void ModulePrototype::ToggleManuals()
 
 void ModulePrototype::BeginSeedEdit()
 {
-    if (!SchoolPanelOpen() && !skillsetOpen_ && !destinationsOpen_) editingSeed_ = true;
+    if (!SchoolPanelOpen() && !destinationsOpen_ && !inventoryOpen_) editingSeed_ = true;
 }
 
 bool ModulePrototype::CombatDirection(int x, int y)
@@ -91,44 +42,6 @@ bool ModulePrototype::CombatDirection(int x, int y)
     if (x) attackLockX_ = attackLockX_ == x ? 0 : x;
     if (y) attackLockY_ = attackLockY_ == y ? 0 : y;
     return true;
-}
-
-void ModulePrototype::BrowseSkillset(int slotStep, int moveStep)
-{
-    fieldSlot_ = Cycle(fieldSlot_, slotStep, Techniques.size());
-    if (!fieldCatalog_.empty()) fieldCandidate_ = Cycle(fieldCandidate_, moveStep, fieldCatalog_.size());
-}
-
-void ModulePrototype::SkillsetKey(unsigned char key)
-{
-    if (key == 'q' || key == 'Q' || key == 'e' || key == 'E')
-    {
-        const int step = key == 'q' || key == 'Q' ? -1 : 1;
-        fieldPlayer_.weapon = static_cast<Weapon>(Cycle(static_cast<std::size_t>(fieldPlayer_.weapon), step, WeaponNames.size()));
-        RebuildSkillCatalog();
-    }
-    else if ((key == '\r' || key == '\n') && !fieldCatalog_.empty())
-        FieldLoadout()[fieldSlot_] = fieldCatalog_[fieldCandidate_];
-    else if (key == 127 || key == '\b')
-        FieldLoadout()[fieldSlot_] = {};
-}
-
-DebugPanelData ModulePrototype::SkillsetDiagnostics() const
-{
-    DebugPanelData panel;
-    const auto weapon = fieldPlayer_.weapon;
-    panel.heading = std::wstring(L"전투 스킬셋 · ") + WeaponNames[static_cast<std::size_t>(weapon)]
-        + L" · " + RealmNames[static_cast<std::size_t>(fieldPlayer_.realm)];
-    const auto& slots = *fieldLoadouts_[static_cast<std::size_t>(weapon)];
-    for (std::size_t i = 0; i < slots.size(); ++i)
-        panel.rows.push_back(std::wstring(1, static_cast<wchar_t>(Techniques[i].key)) + L"  " + SkillLabel(slots[i], weapon));
-    panel.rows.push_back(fieldCatalog_.empty() ? L"등록할 초식이 없습니다."
-        : L"후보 " + std::to_wstring(fieldCandidate_ + 1) + L"/" + std::to_wstring(fieldCatalog_.size())
-            + L"  " + SkillLabel(fieldCatalog_[fieldCandidate_], weapon));
-    panel.selectedRow = fieldSlot_;
-    panel.controls = L"↑↓ 슬롯  ←→ 후보  PgUp/Dn 탐색  Q/E 무기";
-    panel.feedback = {L"Enter 등록  Backspace 비우기  Esc 닫기"};
-    return panel;
 }
 
 bool ModulePrototype::FieldReachable(Point from, Point to) const

@@ -50,13 +50,9 @@ public:
     void CancelDestinations() { destinationsOpen_ = false; }
     bool DestinationsOpen() const { return destinationsOpen_; }
     bool SchoolPanelOpen() const { return schoolPanel_.has_value() || manualsOpen_; }
-    bool SkillsetOpen() const { return skillsetOpen_; }
-    void CloseSkillset() { skillsetOpen_ = false; }
-    void ToggleSkillset();
     void ToggleManuals();
     void BeginSeedEdit();
     bool CombatDirection(int x, int y);
-    void BrowseSkillset(int slotStep, int moveStep);
     void CloseSchoolPanel() { schoolPanel_.reset(); manualsOpen_ = false; }
     void SelectManual(int step);
     void RenderResidents(Renderer& renderer, const world::CameraView& camera) const;
@@ -83,7 +79,7 @@ private:
     unsigned ContinuousRoads(std::size_t index) const;
     void RenderContinuousLocalAtlas(Renderer& renderer, const world::CameraView& camera) const;
     bool MovementDebugAvailable() const { return !editingSeed_ && !atlasMode_ && !destinationsOpen_
-        && !SchoolPanelOpen() && !skillsetOpen_ && !inventoryOpen_; }
+        && !SchoolPanelOpen() && !inventoryOpen_; }
     double MovementSpeedMultiplier() const;
     std::optional<std::size_t> PickTile(const world::CameraView& camera, int x, int y) const;
     void RenderAtlas(Renderer& renderer, const world::CameraView& camera) const;
@@ -94,10 +90,8 @@ private:
     void UpdateFieldCombat(double seconds, bool guard);
     void ResetFieldActions();
     void RenderFieldCombat(Renderer& renderer, const world::CameraView& camera) const;
-    DebugPanelData SkillsetDiagnostics() const;
     void RebuildSkillCatalog();
     combat::TrainingSkillset& FieldLoadout();
-    void SkillsetKey(unsigned char key);
     bool FieldReachable(Point from, Point to) const;
     void QueueNpcLabel(const world::CameraView& camera, Point position, double height,
         NpcHeadLabel label) const;
@@ -253,7 +247,6 @@ private:
     std::size_t inventoryGearSlot_ = 0;
     std::array<int, 2> inventoryMedicine_{2, 2};
     std::wstring inventoryFeedback_;
-    bool skillsetOpen_ = false;
     bool debug_ = false, editingSeed_ = false;
     int movementSpeedStep_ = 0;
     bool clickTravel_ = false;

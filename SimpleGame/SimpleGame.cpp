@@ -591,7 +591,7 @@ bool IsHeld(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 DebugPanelData CollectDiagnostics()
 {
     auto panel = gModulePrototype ? gModulePrototype->Diagnostics() : DebugPanelData{};
-    if (gModulePrototype && gModulePrototype->DestinationsOpen()) return panel;
+    if (gModulePrototype && (gModulePrototype->DestinationsOpen() || gModulePrototype->SchoolPanelOpen())) return panel;
     const auto add = [&](const auto&... values)
     {
         std::wostringstream line;
@@ -683,7 +683,7 @@ void RenderScene()
         VerifyRenderCacheFrame();
         VerifyTravelFrame();
         if (gDebugPanel && (gShowDebugPanel || (gModulePrototype
-            && (gModulePrototype->EditingSeed() || gModulePrototype->DestinationsOpen()))))
+            && (gModulePrototype->EditingSeed() || gModulePrototype->DestinationsOpen() || gModulePrototype->SchoolPanelOpen()))))
         {
             if (gDebugRefresh || now - gLastDebugSample >= std::chrono::milliseconds(200))
             {
@@ -747,19 +747,20 @@ void KeyInput(unsigned char key, int, int)
     {
         if (key == 27)
         {
-            if (gModulePrototype->DestinationsOpen()) gModulePrototype->CancelDestinations();
+            if (gModulePrototype->SchoolPanelOpen()) gModulePrototype->CloseSchoolPanel();
+            else if (gModulePrototype->DestinationsOpen()) gModulePrototype->CancelDestinations();
             else if (gModulePrototype->EditingSeed()) gModulePrototype->CancelSeedEdit();
             else if (!gModulePrototype->CloseAtlas()) glutLeaveMainLoop();
             return;
         }
         try
         {
-            if (!gModulePrototype->EditingSeed() && (key == '+' || key == '='))
+            if (!gModulePrototype->EditingSeed() && !gModulePrototype->SchoolPanelOpen() && (key == '+' || key == '='))
             {
                 if (!gModulePrototype->ZoomWorldAtlas(1))
                     gCamera.pixelsPerMeter = (std::min)(32.0f, gCamera.pixelsPerMeter * 1.35f);
             }
-            else if (!gModulePrototype->EditingSeed() && (key == '-' || key == '_'))
+            else if (!gModulePrototype->EditingSeed() && !gModulePrototype->SchoolPanelOpen() && (key == '-' || key == '_'))
             {
                 if (!gModulePrototype->ZoomWorldAtlas(-1))
                     gCamera.pixelsPerMeter = (std::max)(gModulePrototype->MinimumZoom(gCamera), gCamera.pixelsPerMeter / 1.35f);
@@ -837,6 +838,12 @@ void SpecialInput(int key, int, int)
     {
         try
         {
+            if (gModulePrototype->SchoolPanelOpen())
+            {
+                if (key == GLUT_KEY_UP) gModulePrototype->SelectManual(-1);
+                if (key == GLUT_KEY_DOWN) gModulePrototype->SelectManual(1);
+                return;
+            }
             if (key == GLUT_KEY_F7) { gModulePrototype->ToggleDestinations(); return; }
             if (gModulePrototype->DestinationsOpen())
             {

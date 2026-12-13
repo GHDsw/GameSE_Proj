@@ -1,6 +1,7 @@
 #include "../SimpleGame/World/BanditEncounters.h"
 #include "../SimpleGame/World/CityLayout.h"
 #include "../SimpleGame/World/ContinuousWorld.h"
+#include "../SimpleGame/World/MinorSchools.h"
 #include "../SimpleGame/World/SettlementPopulation.h"
 #include "../SimpleGame/World/VillageMap.h"
 
@@ -126,6 +127,25 @@ void CheckSettlementPopulation(const ContinuousWorld& world, ModuleMap& map, Vil
             owners[cell] = &city;
         }
     }
+
+    auto schools = PlaceCitySchools(map, cities, owners, 20261116);
+    Check(schools.size() == std::size(citySites), "a city lacks a minor school");
+    std::set<SchoolElement> elements;
+    std::set<Strike> forms;
+    std::set<SchoolRarity> rarities;
+    for (const auto& [tile, school] : schools)
+    {
+        const auto reproduced = GenerateMinorSchool(map.Modules()[tile], 20261116);
+        Check(school.art.name == reproduced.art.name && school.art.rarity == reproduced.art.rarity,
+            "minor school art changed for the same seed and location");
+        Check(!compounds.plots.count(tile) && map.Sample(map.Center(tile)), "city school is inaccessible");
+        elements.insert(school.art.element);
+        forms.insert(school.art.form);
+        rarities.insert(school.art.rarity);
+    }
+    Check(elements.size() == 5 && forms.size() == 3 && rarities.size() >= 3, "school art attributes lack variety");
+    for (const auto& village : villages.villages) AddVillageSchool(schools, map, village, 20261116);
+    Check(schools.size() > std::size(citySites), "no nearby village schools generated");
 
     const auto blocks = PopulateSettlements(map, cities, owners, compounds, sites, villages.affinity);
     const Resident* leader = nullptr;

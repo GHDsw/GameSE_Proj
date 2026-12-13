@@ -7,6 +7,7 @@
 #include "CompoundLayout.h"
 #include "ContinuousWorld.h"
 #include "MacroTerrain.h"
+#include "MinorSchools.h"
 #include "NationalRoads.h"
 #include "PlayerMovement.h"
 #include "SettlementPopulation.h"
@@ -46,6 +47,9 @@ public:
     void SelectDestination(int step);
     void CancelDestinations() { destinationsOpen_ = false; }
     bool DestinationsOpen() const { return destinationsOpen_; }
+    bool SchoolPanelOpen() const { return schoolPanel_.has_value() || manualsOpen_; }
+    void CloseSchoolPanel() { schoolPanel_.reset(); manualsOpen_ = false; }
+    void SelectManual(int step);
     void RenderResidents(Renderer& renderer, const world::CameraView& camera) const;
     bool EditingSeed() const { return editingSeed_; }
     void CancelSeedEdit();
@@ -62,14 +66,19 @@ private:
     bool HasNationalAtlas() const { return world_ == ModuleWorld::Jianghu || continuous_; }
     unsigned ContinuousRoads(std::size_t index) const;
     void RenderContinuousLocalAtlas(Renderer& renderer, const world::CameraView& camera) const;
-    bool MovementDebugAvailable() const { return !editingSeed_ && !atlasMode_ && !destinationsOpen_; }
+    bool MovementDebugAvailable() const { return !editingSeed_ && !atlasMode_ && !destinationsOpen_ && !SchoolPanelOpen(); }
     double MovementSpeedMultiplier() const;
     std::optional<std::size_t> PickTile(const world::CameraView& camera, int x, int y) const;
     void RenderAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void RenderNationalAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void RenderWorldAtlas(Renderer& renderer, const world::CameraView& camera) const;
     void RefreshWorldAtlas();
-    void Attack(Strike kind);
+    void Attack(Strike kind, const SchoolArt* art = nullptr);
+    bool UseSchool();
+    void SchoolAction(unsigned char key);
+    void LearnSchoolArt(std::size_t school);
+    void UpdateSchoolTrial(double seconds);
+    bool StrikeSchoolTrial(Strike kind, int damage);
     void MoveEnemy(double seconds);
     void UpdateBandits(double seconds);
     bool UseFerry(ContinuousWorld::Cell cell);
@@ -120,6 +129,24 @@ private:
     ModuleMap map_;
     VillageMap villageMap_;
     ResidentBlocks settlementResidents_;
+    MinorSchools minorSchools_;
+    std::vector<std::size_t> learnedSchools_;
+    std::optional<std::size_t> equippedSchool_, schoolPanel_;
+    std::size_t selectedManual_ = 0;
+    bool manualsOpen_ = false;
+    struct SchoolTrial
+    {
+        std::size_t school;
+        Point target;
+        int hits, stamina;
+        bool duel;
+        double nextAttack = 0;
+    };
+    struct SchoolOrder { std::size_t school, target; };
+    std::optional<SchoolTrial> schoolTrial_;
+    std::optional<SchoolOrder> schoolOrder_;
+    std::optional<SchoolElement> strikeElement_;
+    double manualCooldown_ = 0;
     std::size_t nextVillage_ = 0;
     std::size_t villageVisitLimit_ = 0;
     std::vector<std::wstring> residentFeedback_;

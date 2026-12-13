@@ -21,6 +21,7 @@ constexpr int previewModules = 5, renderBlockModules = 8;
 constexpr int continuousBlock = villageRegionSize;
 constexpr int continuousRadius = 2;
 constexpr double walkSpeed = 5.0, runSpeed = 9.0;
+constexpr ActorColor schoolColor{0.57f,0.86f,0.39f,1};
 constexpr double pi = 3.14159265358979323846;
 constexpr double halfModule = moduleSize * 0.5, rampStart = halfModule - rampDepth;
 constexpr std::array tileCuts{-halfModule, -rampStart, -portalHalfWidth, portalHalfWidth, rampStart, halfModule};
@@ -474,6 +475,13 @@ void ModulePrototype::GenerateContinuous(std::uint64_t seed)
         }
     }
     settlementResidents_ = PopulateSettlements(map_, city_, continuousCityPlots_, compounds_, activeSites_, villageMap_.affinity);
+    minorSchools_ = PlaceCitySchools(map_, city_, continuousCityPlots_, seed_);
+    learnedSchools_.clear();
+    equippedSchool_.reset();
+    CloseSchoolPanel();
+    schoolTrial_.reset();
+    schoolOrder_.reset();
+    manualCooldown_ = 0;
 
     geometry_ = {};
     expansionGeometry_.clear();
@@ -496,6 +504,7 @@ void ModulePrototype::MoveToContinuousCell(ContinuousWorld::Cell cell)
     if (!index) return;
     player_ = map_.Center(*index);
     ferryDestination_.reset();
+    schoolTrial_.reset();
     destinationsOpen_ = false;
     atlasMode_ = 0;
     strikeTimer_ = 0;
@@ -596,6 +605,11 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         if (roads)
             Plate({center.x - 2, center.y - 2, center.x + 2, center.y + 2}, level + 0.024,
                 internal ? compoundRoad : trail, draw);
+        if (minorSchools_.count(cell))
+        {
+            Plate({center.x-8, center.y-9, center.x+8, center.y-6}, level+0.07, Shade(schoolColor, 0.65f), draw);
+            Plate({center.x-2, center.y-7, center.x+2, center.y-5}, level+0.08, schoolColor, draw);
+        }
         constexpr RenderTint border{0.47f, 0.43f, 0.33f, 1}, rampColor{0.72f, 0.65f, 0.46f, 1};
         for (int d = 0; d < 4; ++d)
         {
@@ -900,9 +914,12 @@ void ModulePrototype::PrepareContinuous()
             if (expansionGeometry_.count(key)) continue;
             const auto x = key.first * continuousBlock, y = key.second * continuousBlock;
             map_.PrepareExpansionBlock(x, y, continuousBlock);
+            const auto previousVillageCount = villageMap_.villages.size();
             if (continuous_->HasRoadsInRegion(key))
                 PrepareExpandedVillage(villageMap_, map_, seed_, key.first, key.second,
                     [this](auto x, auto y) { return continuous_->RoadsAt({x, y}); });
+            for (auto i = previousVillageCount; i < villageMap_.villages.size(); ++i)
+                AddVillageSchool(minorSchools_, map_, villageMap_.villages[i], seed_);
             bandits_->Prepare(*continuous_, map_, villageMap_, seed_, key);
             expansionGeometry_.emplace(key, BuildGeometry(x, y, continuousBlock, continuousBlock, false));
         }
@@ -914,7 +931,7 @@ double ModulePrototype::PlayerHeight() const { return map_.Sample(player_)->elev
 void ModulePrototype::Tick(double seconds, world::MovementInput input)
 {
     seconds = std::clamp(seconds, 0.0, 0.05);
-    if (editingSeed_ || atlasMode_ || destinationsOpen_) return;
+    if (editingSeed_ || atlasMode_ || destinationsOpen_ || SchoolPanelOpen()) return;
     const float x = static_cast<float>(input.right) - input.left, y = static_cast<float>(input.forward) - input.backward;
     const auto length = std::hypot(x, y);
     if (length > 0)
@@ -927,6 +944,8 @@ void ModulePrototype::Tick(double seconds, world::MovementInput input)
         PrepareNearby();
     }
     strikeTimer_ = (std::max)(0.0, strikeTimer_ - seconds);
+    manualCooldown_ = (std::max)(0.0, manualCooldown_ - seconds);
+    if (schoolTrial_) UpdateSchoolTrial(seconds);
     MoveEnemy(seconds);
     if (bandits_) UpdateBandits(seconds);
     if (continuous_ && lastDrawBlock_)
@@ -969,10 +988,13 @@ void ModulePrototype::UpdateBandits(double seconds)
     residentFeedback_ = {L"습격에 쓰러져 개봉에서 회복했습니다."};
 }
 
-void ModulePrototype::Attack(Strike kind)
+void ModulePrototype::Attack(Strike kind, const SchoolArt* art)
 {
     strike_ = kind; strikeOrigin_ = player_; strikeFacing_ = facing_;
     strikeHeight_ = PlayerHeight(); strikeTimer_ = 0.45;
+    strikeElement_ = art ? std::optional<SchoolElement>(art->element) : std::nullopt;
+    const auto damage = art ? SchoolArtDamage(art->rarity) : 1;
+    if (StrikeSchoolTrial(kind, damage)) return;
     const auto enemyGround = enemyHealth_ > 0 ? map_.Sample(enemy_) : std::nullopt;
     if (enemyGround && std::abs(enemyGround->elevation - strikeHeight_) < 0.25
         && map_.Sample(player_)->module == enemyGround->module && StrikeContains(kind, player_, facing_, enemy_))
@@ -984,7 +1006,7 @@ void ModulePrototype::Attack(Strike kind)
     if (!playerGround) return;
     if (bandits_)
         if (auto* encounter = bandits_->At(map_, playerGround->module))
-            if (const auto* hit = HitBandit(*encounter, player_, facing_, kind))
+            if (const auto* hit = HitBandit(*encounter, player_, facing_, kind, damage))
             {
                 const auto remaining = encounter->Remaining();
                 const auto& cell = map_.Modules()[encounter->tile];
@@ -1024,7 +1046,7 @@ void ModulePrototype::ToggleDestinations()
 std::size_t ModulePrototype::DestinationCount() const
 {
     return siteCells_.size() + availableRoads_.size() + availableCities_.size() + villageMap_.villages.size()
-        + remoteSites_.size() + regionalState_.has_value();
+        + remoteSites_.size() + regionalState_.has_value() + minorSchools_.size();
 }
 
 void ModulePrototype::SelectDestination(int step)
@@ -1214,6 +1236,12 @@ void ModulePrototype::MoveToDestination()
                 const auto& center = map_.Modules()[villageMap_.villages[village].center];
                 MoveToContinuousCell({center.x, center.y});
             }
+            else
+            {
+                const auto school = std::next(minorSchools_.begin(), village - villageMap_.villages.size());
+                const auto& cell = map_.Modules()[school->first];
+                MoveToContinuousCell({cell.x, cell.y});
+            }
         }
         return;
     }
@@ -1315,9 +1343,148 @@ void ModulePrototype::InteractWithResident(bool help)
     residentFeedback_ = {title + L"  ·  " + response, feedback.str()};
 }
 
+bool ModulePrototype::UseSchool()
+{
+    const auto ground = map_.Sample(player_);
+    if (!ground || !minorSchools_.count(ground->module)) return false;
+    if (schoolTrial_)
+    {
+        schoolTrial_.reset();
+        residentFeedback_ = {L"도장 시험을 중단했습니다."};
+    }
+    schoolPanel_ = ground->module;
+    return true;
+}
+
+void ModulePrototype::SelectManual(int step)
+{
+    if (!manualsOpen_ || learnedSchools_.empty()) return;
+    selectedManual_ = static_cast<std::size_t>(std::clamp(static_cast<int>(selectedManual_) + step,
+        0, static_cast<int>(learnedSchools_.size()) - 1));
+}
+
+void ModulePrototype::LearnSchoolArt(std::size_t school)
+{
+    if (std::find(learnedSchools_.begin(), learnedSchools_.end(), school) == learnedSchools_.end())
+        learnedSchools_.push_back(school);
+    if (!equippedSchool_) equippedSchool_ = school;
+    if (schoolOrder_ && schoolOrder_->school == school) schoolOrder_.reset();
+    residentFeedback_ = {minorSchools_.at(school).art.name + L" 습득  ·  K 무공 목록"};
+}
+
+void ModulePrototype::SchoolAction(unsigned char key)
+{
+    const auto school = *schoolPanel_;
+    const auto& art = minorSchools_.at(school).art;
+    if (key < '1' || key > '3' || std::find(learnedSchools_.begin(), learnedSchools_.end(), school) != learnedSchools_.end()) return;
+    CloseSchoolPanel();
+    if (key == '3')
+    {
+        if (schoolOrder_)
+        {
+            const auto* target = bandits_->At(map_, schoolOrder_->target);
+            if (schoolOrder_->school == school && target && target->Remaining() == 0) LearnSchoolArt(school);
+            else residentFeedback_ = {L"진행 중인 토벌 의뢰가 있습니다.  ·  F9 목표 확인"};
+            return;
+        }
+        std::set<std::size_t> visited{school};
+        std::vector<std::pair<std::size_t, int>> frontier{{school, 0}};
+        for (std::size_t i = 0; i < frontier.size(); ++i)
+        {
+            const auto [tile, distance] = frontier[i];
+            const auto* encounter = bandits_->At(map_, tile);
+            if (encounter && encounter->Remaining()) { schoolOrder_ = SchoolOrder{school, tile}; break; }
+            if (distance == 28) continue;
+            for (int d = North; d <= West; ++d)
+                if (const auto neighbor = map_.Neighbor(tile, d); neighbor && map_.Seam(tile, d) != SeamKind::Closed
+                    && visited.insert(*neighbor).second) frontier.emplace_back(*neighbor, distance + 1);
+        }
+        residentFeedback_ = {schoolOrder_ ? L"F9의 노란 표식에서 도적을 격퇴한 뒤 도장으로 돌아오세요."
+            : L"주변에 맡길 토벌 의뢰가 없습니다."};
+        return;
+    }
+
+    const bool duel = key == '2';
+    const auto center = map_.Center(school);
+    const Point target{center.x + 2.65, center.y};
+    const auto ground = map_.Sample(target);
+    if (!ground || ground->module != school)
+    {
+        residentFeedback_ = {L"이 도장의 수련 공간을 사용할 수 없습니다."};
+        return;
+    }
+    player_ = center;
+    facing_ = {1, 0};
+    schoolTrial_ = SchoolTrial{school, target, duel ? 3 + static_cast<int>(art.rarity) : 3, 100, duel};
+    residentFeedback_ = {duel ? L"도장깨기 시작  ·  상대를 제압하세요."
+        : L"수련 시작  ·  도장이 가르치는 공격 타입으로 목인을 세 번 맞히세요."};
+}
+
+void ModulePrototype::UpdateSchoolTrial(double seconds)
+{
+    auto& trial = *schoolTrial_;
+    const auto ground = map_.Sample(player_);
+    if (!ground || ground->module != trial.school)
+    {
+        schoolTrial_.reset();
+        residentFeedback_ = {L"도장을 벗어나 시험이 끝났습니다."};
+        return;
+    }
+    if (!trial.duel) return;
+    trial.nextAttack = (std::max)(0.0, trial.nextAttack - seconds);
+    const Point delta{player_.x - trial.target.x, player_.y - trial.target.y};
+    const auto distance = std::hypot(delta.x, delta.y);
+    if (distance > 1.65)
+    {
+        const auto scale = (std::min)(seconds * 3.2, distance - 1.5) / distance;
+        trial.target = map_.Move(trial.target, {delta.x * scale, delta.y * scale});
+    }
+    else if (trial.nextAttack == 0)
+    {
+        trial.stamina -= 15;
+        trial.nextAttack = 1.15;
+        if (trial.stamina <= 0)
+        {
+            schoolTrial_.reset();
+            residentFeedback_ = {L"비무에서 패했습니다.  ·  E로 다시 도전할 수 있습니다."};
+        }
+    }
+}
+
+bool ModulePrototype::StrikeSchoolTrial(Strike kind, int damage)
+{
+    if (!schoolTrial_) return false;
+    auto& trial = *schoolTrial_;
+    if (!trial.duel && kind != minorSchools_.at(trial.school).art.form)
+    {
+        residentFeedback_ = {L"도장이 지정한 공격 타입을 사용하세요."};
+        return true;
+    }
+    if (!StrikeContains(kind, player_, facing_, trial.target)) return true;
+    trial.hits -= trial.duel ? damage : 1;
+    if (trial.hits <= 0)
+    {
+        LearnSchoolArt(trial.school);
+        schoolTrial_.reset();
+    }
+    return true;
+}
+
 void ModulePrototype::CancelSeedEdit() { editingSeed_ = false; seedInput_.clear(); }
 void ModulePrototype::Key(unsigned char key)
 {
+    if (schoolPanel_) { SchoolAction(key); return; }
+    if (manualsOpen_)
+    {
+        if ((key == '\r' || key == '\n') && !learnedSchools_.empty())
+        {
+            equippedSchool_ = learnedSchools_[selectedManual_];
+            CloseSchoolPanel();
+            residentFeedback_ = {minorSchools_.at(*equippedSchool_).art.name + L" 장착  ·  4 사용"};
+        }
+        else if (key == 'k' || key == 'K') CloseSchoolPanel();
+        return;
+    }
     if (destinationsOpen_)
     {
         if (key == '\r' || key == '\n') MoveToDestination();
@@ -1377,7 +1544,19 @@ void ModulePrototype::Key(unsigned char key)
     case '1': if (!atlasMode_) Attack(Strike::Slash); break;
     case '2': if (!atlasMode_) Attack(Strike::Pierce); break;
     case '3': if (!atlasMode_) Attack(Strike::Hit); break;
-    case 'e': case 'E': if (!atlasMode_ && !UseCityEntrance()) InteractWithResident(false); break;
+    case '4':
+        if (!atlasMode_ && equippedSchool_ && manualCooldown_ == 0)
+        {
+            const auto& art = minorSchools_.at(*equippedSchool_).art;
+            Attack(art.form, &art);
+            manualCooldown_ = 1.30 - 0.15 * static_cast<int>(art.rarity);
+        }
+        break;
+    case 'k': case 'K': if (continuous_ && !atlasMode_) { selectedManual_ = 0; manualsOpen_ = true; } break;
+    case 'x': case 'X':
+        if (schoolOrder_ && !atlasMode_) { schoolOrder_.reset(); residentFeedback_ = {L"토벌 의뢰를 포기했습니다."}; }
+        break;
+    case 'e': case 'E': if (!atlasMode_ && !UseCityEntrance() && !UseSchool()) InteractWithResident(false); break;
     case 'g': case 'G': if (!atlasMode_) InteractWithResident(true); break;
     case ' ': if (!atlasMode_) player_ = map_.Move(player_, {facing_.x * 3, facing_.y * 3}); break;
     case 'f': case 'F': if (!atlasMode_) player_ = map_.Move(player_, {facing_.x * 6, facing_.y * 6}); break;
@@ -1584,6 +1763,35 @@ void ModulePrototype::Follow(world::CameraView& camera) const
 DebugPanelData ModulePrototype::Diagnostics() const
 {
     DebugPanelData panel;
+    if (manualsOpen_)
+    {
+        panel.heading = L"습득한 무공";
+        for (const auto id : learnedSchools_)
+        {
+            const auto& art = minorSchools_.at(id).art;
+            panel.rows.push_back((equippedSchool_ == id ? L"[장착] " : L"") + art.name + L"  ·  " + DescribeSchoolArt(art));
+        }
+        if (learnedSchools_.empty()) panel.rows = {L"도장을 찾아 수련하거나 도전해 무공을 습득하세요."};
+        else panel.selectedRow = selectedManual_;
+        panel.controls = L"↑↓ 선택   Enter 장착   4 사용   Esc 닫기";
+        return panel;
+    }
+    if (schoolPanel_)
+    {
+        const auto& school = minorSchools_.at(*schoolPanel_);
+        panel.heading = school.name + L" 도장";
+        panel.rows = {school.art.name, DescribeSchoolArt(school.art)};
+        const bool learned = std::find(learnedSchools_.begin(), learnedSchools_.end(), *schoolPanel_) != learnedSchools_.end();
+        if (learned) panel.rows.push_back(L"이미 습득한 무공입니다.");
+        else
+        {
+            panel.rows.push_back(L"1  지정 공격으로 목인 수련");
+            panel.rows.push_back(L"2  도장깨기 비무");
+            panel.rows.push_back(L"3  주변 도적 토벌 의뢰 / 보상 받기");
+        }
+        panel.controls = L"Esc 닫기";
+        return panel;
+    }
     if (destinationsOpen_)
     {
         panel.heading = L"이동할 거점 선택";
@@ -1610,6 +1818,13 @@ DebugPanelData ModulePrototype::Diagnostics() const
                 const auto index = i - cityEnd;
                 name = VillageKindName(villageMap_.villages[index].kind);
                 name += L" " + std::to_wstring(index + 1);
+            }
+            else if (continuous_)
+            {
+                const auto school = std::next(minorSchools_.begin(), i - villageEnd);
+                const auto city = continuousCityPlots_.find(school->first);
+                name = (city == continuousCityPlots_.end() ? std::wstring(L"마을") : std::wstring(city->second->name))
+                    + L"  ·  " + school->second.name + L" 도장";
             }
             else if (i - villageEnd < remoteSites_.size()) site = remoteSites_[i - villageEnd];
             else name = L"중원 강호로 돌아가기";
@@ -1675,7 +1890,8 @@ DebugPanelData ModulePrototype::Diagnostics() const
         {
             panel.heading = L"주변 도로와 거점";
             panel.rows.clear();
-            panel.feedback = {L"금색 도로  ·  보라색 마을  ·  청록색 거점", L"청색 수로  ·  붉은색 도적 출몰지"};
+            panel.feedback = {L"금색 도로  ·  보라색 마을  ·  청록색 거점", L"청색 수로  ·  붉은색 도적 출몰지",
+                L"연두색 도장  ·  노란색 토벌 목표"};
             panel.controls = L"F9/Esc 닫기   F4 전국 지도";
             return panel;
         }
@@ -1765,6 +1981,29 @@ DebugPanelData ModulePrototype::Diagnostics() const
         if (continuous_)
         {
             const ContinuousWorld::Cell current{module.x, module.y};
+            if (const auto school = minorSchools_.find(ground->module); school != minorSchools_.end())
+            {
+                add(school->second.name, L" 도장");
+                panel.controls = L"E 도장   K 무공 목록   F9 주변 지도";
+            }
+            if (schoolTrial_)
+            {
+                const auto& trial = *schoolTrial_;
+                if (trial.duel) add(L"비무  ·  상대 체력 ", trial.hits, L"  ·  내 기력 ", trial.stamina);
+                else add(L"목인 수련  ·  남은 타격 ", trial.hits, L"  ·  ", DescribeSchoolArt(minorSchools_.at(trial.school).art));
+                panel.controls = L"1 참   2 관   3 타   E 중단";
+            }
+            else if (equippedSchool_) add(L"4 장착 무공  ", minorSchools_.at(*equippedSchool_).art.name);
+            if (schoolOrder_)
+            {
+                const auto* target = bandits_->At(map_, schoolOrder_->target);
+                add(target && target->Remaining() == 0 ? L"토벌 완료  ·  의뢰한 도장에 보고" : L"토벌 진행 중  ·  F9 목표   X 포기");
+                if (debug_)
+                {
+                    const auto& cell = map_.Modules()[schoolOrder_->target];
+                    add(L"토벌 목표 타일  ", cell.x, L", ", cell.y);
+                }
+            }
             if (const auto* encounter = bandits_->At(map_, ground->module))
             {
                 add(encounter->camp ? CampName(encounter->kind) : BanditName(encounter->kind),
@@ -1882,7 +2121,10 @@ void ModulePrototype::Render(Renderer& renderer, const world::FloatingOrigin&, c
     if (geometry_.surface) DrawGeometry(renderer, geometry_, camera, static_cast<float>(height));
     for (const auto& entry : expansionGeometry_) DrawGeometry(renderer, entry.second, camera, static_cast<float>(height));
     if (strikeTimer_ <= 0) return;
-    const RenderTint color = strike_ == Strike::Slash ? RenderTint{0.98f, 0.65f, 0.22f, 0.5f}
+    constexpr RenderTint elemental[]{{0.40f,0.9f,0.45f,0.65f}, {1,0.39f,0.20f,0.65f}, {0.86f,0.61f,0.28f,0.65f},
+        {0.89f,0.92f,1,0.65f}, {0.23f,0.68f,0.99f,0.65f}};
+    const RenderTint color = strikeElement_ ? elemental[static_cast<std::size_t>(*strikeElement_)]
+        : strike_ == Strike::Slash ? RenderTint{0.98f, 0.65f, 0.22f, 0.5f}
         : strike_ == Strike::Pierce ? RenderTint{0.42f, 0.84f, 1, 0.5f} : RenderTint{0.98f, 0.37f, 0.37f, 0.5f};
     const auto draw = [&](const Face& face, RenderTint tint) { DrawFace(renderer, face, tint, camera, height); };
     const auto p = strikeOrigin_;
@@ -1927,6 +2169,18 @@ void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraVie
 {
     if (atlasMode_) return;
     if (bandits_) RenderBandits(renderer, camera);
+    if (schoolTrial_)
+    {
+        const auto& trial = *schoolTrial_;
+        const auto position = trial.target;
+        if (const auto ground = map_.Sample(position))
+            DrawFigureMesh(renderer, camera, player_, PlayerHeight(), position, ground->elevation, true, [&](const auto& draw)
+            {
+                const auto h = ground->elevation;
+                const auto tint = trial.duel ? RenderTint{0.72f,0.35f,0.52f,1} : RenderTint{0.62f,0.46f,0.28f,1};
+                Box({position.x-0.42, position.y-0.42, position.x+0.42, position.y+0.42}, h, h+1.8, tint, draw);
+            });
+    }
     if (villageMap_.villages.empty() && settlementResidents_.empty()) return;
     const double height = PlayerHeight();
     constexpr std::array<RenderTint, static_cast<std::size_t>(NpcRole::Leader) + 1> coats{{
@@ -2141,6 +2395,11 @@ void ModulePrototype::RenderContinuousLocalAtlas(Renderer& renderer, const world
         const auto& module = map_.Modules()[village.center];
         mark(module.x, module.y, 3, {0.92f,0.49f,0.84f,1});
     }
+    for (const auto& [tile, school] : minorSchools_)
+    {
+        const auto& module = map_.Modules()[tile];
+        mark(module.x, module.y, 3, schoolColor);
+    }
     for (const auto& shore : ContinuousWorld::ferryShore) mark(shore.first, shore.second, 4, {0.29f,0.69f,0.87f,1});
     for (const auto& [key, mesh] : expansionGeometry_)
     {
@@ -2150,6 +2409,13 @@ void ModulePrototype::RenderContinuousLocalAtlas(Renderer& renderer, const world
         const auto& cell = map_.Modules()[encounter.tile];
         mark(cell.x, cell.y, encounter.camp ? 3.6f : 2.6f, encounter.Remaining() > 0
             ? RenderTint{0.94f,0.35f,0.28f,1} : RenderTint{0.55f,0.45f,0.44f,1});
+    }
+    if (schoolOrder_)
+    {
+        const auto* target = bandits_->At(map_, schoolOrder_->target);
+        const auto index = target && target->Remaining() > 0 ? schoolOrder_->target : schoolOrder_->school;
+        const auto& tile = map_.Modules()[index];
+        mark(tile.x, tile.y, 5, {1,0.85f,0.27f,1});
     }
     mark(current.x, current.y, 3, {1,1,1,1});
 }

@@ -43,5 +43,5 @@ private:
 const wchar_t* BanditName(BanditKind kind);
 const wchar_t* CampName(BanditKind kind);
 int AdvanceBandits(const ModuleMap& map, BanditEncounter& encounter, Point player, double seconds);
-Bandit* HitBandit(BanditEncounter& encounter, Point player, Point facing, Strike strike);
+Bandit* HitBandit(BanditEncounter& encounter, Point player, Point facing, Strike strike, int damage = 1);
 }

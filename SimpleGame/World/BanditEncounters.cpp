@@ -170,7 +170,7 @@ int AdvanceBandits(const ModuleMap& map, BanditEncounter& encounter, Point playe
     return damage;
 }
 
-Bandit* HitBandit(BanditEncounter& encounter, Point player, Point facing, Strike strike)
+Bandit* HitBandit(BanditEncounter& encounter, Point player, Point facing, Strike strike, int damage)
 {
     Bandit* target = nullptr;
     double distance = 8;
@@ -182,7 +182,7 @@ Bandit* HitBandit(BanditEncounter& encounter, Point player, Point facing, Strike
         distance = range;
         target = &bandit;
     }
-    if (target) --target->health;
+    if (target) target->health = (std::max)(0, target->health - damage);
     return target;
 }
 }

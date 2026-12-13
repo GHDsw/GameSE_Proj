@@ -175,7 +175,7 @@ struct GameHud::Impl
 {
     Canvas inventory, labels;
     HFONT title = Font(24, FW_BOLD, L"바탕"), sectionFont = Font(16, FW_BOLD), body = Font(14, FW_NORMAL),
-        captionFont = Font(12, FW_NORMAL), npcNameFont = Font(20, FW_BOLD);
+        captionFont = Font(12, FW_NORMAL);
     GLuint program = 0, vao = 0;
     GLint bounds = -1;
     InventorySection section = InventorySection::Techniques;
@@ -191,7 +191,7 @@ struct GameHud::Impl
     ~Impl()
     {
         if (wglGetCurrentContext()) { glDeleteVertexArrays(1, &vao); if (program) glDeleteProgram(program); }
-        for (const auto font : {title, sectionFont, body, captionFont, npcNameFont}) if (font) DeleteObject(font);
+        for (const auto font : {title, sectionFont, body, captionFont}) if (font) DeleteObject(font);
     }
 
     void Initialize()
@@ -423,7 +423,7 @@ void GameHud::DrawNpcLabels(const std::vector<NpcHeadLabel>& labels, int width, 
     struct Plate { const NpcHeadLabel* label; RECT bounds; };
     std::vector<Plate> visible;
     int left = width, top = height, right = 0, bottom = 0;
-    constexpr int dialogueHeight = 20, nameHeight = 24, affinityHeight = 15;
+    constexpr int dialogueHeight = 20, nameHeight = 16, affinityHeight = 15;
     constexpr int barWidth = 48, barHeight = 3, barGap = 2;
     constexpr int labelHeight = nameHeight + affinityHeight + 2 * barHeight + barGap + 2;
     for (const auto* label : sorted)
@@ -468,7 +468,7 @@ void GameHud::DrawNpcLabels(const std::vector<NpcHeadLabel>& labels, int width, 
             drawText(entry->dialogue, y, dialogueHeight, ui.body, gold);
             y += dialogueHeight;
         }
-        drawText(entry->role, y, nameHeight, ui.npcNameFont, text);
+        drawText(entry->role, y, nameHeight, ui.body, text);
         y += nameHeight;
         auto affinity = std::wstring(L"호감도 ");
         if (!entry->affinity) affinity += L"—";

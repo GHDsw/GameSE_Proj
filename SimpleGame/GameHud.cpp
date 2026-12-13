@@ -175,7 +175,7 @@ struct GameHud::Impl
 {
     Canvas inventory, labels;
     HFONT title = Font(24, FW_BOLD, L"바탕"), sectionFont = Font(16, FW_BOLD), body = Font(14, FW_NORMAL),
-        captionFont = Font(12, FW_NORMAL);
+        captionFont = Font(12, FW_NORMAL), npcNameFont = Font(20, FW_BOLD);
     GLuint program = 0, vao = 0;
     GLint bounds = -1;
     InventorySection section = InventorySection::Techniques;
@@ -191,7 +191,7 @@ struct GameHud::Impl
     ~Impl()
     {
         if (wglGetCurrentContext()) { glDeleteVertexArrays(1, &vao); if (program) glDeleteProgram(program); }
-        for (const auto font : {title, sectionFont, body, captionFont}) if (font) DeleteObject(font);
+        for (const auto font : {title, sectionFont, body, captionFont, npcNameFont}) if (font) DeleteObject(font);
     }
 
     void Initialize()
@@ -423,10 +423,13 @@ void GameHud::DrawNpcLabels(const std::vector<NpcHeadLabel>& labels, int width, 
     struct Plate { const NpcHeadLabel* label; RECT bounds; };
     std::vector<Plate> visible;
     int left = width, top = height, right = 0, bottom = 0;
+    constexpr int dialogueHeight = 20, nameHeight = 24, affinityHeight = 15;
+    constexpr int barWidth = 48, barHeight = 3, barGap = 2;
+    constexpr int labelHeight = nameHeight + affinityHeight + 2 * barHeight + barGap + 2;
     for (const auto* label : sorted)
     {
-        const int w = label->dialogue.empty() ? 124 : (std::min)(220, width - 4);
-        const int h = label->dialogue.empty() ? 59 : 81;
+        const int w = label->dialogue.empty() ? 114 : (std::min)(196, width - 4);
+        const int h = labelHeight + (label->dialogue.empty() ? 0 : dialogueHeight);
         if (label->x < 0 || label->x >= width || label->y <= h || label->y >= height) continue;
         const int x = std::clamp(label->x-w/2, 2, width-w-2);
         const RECT box{x, label->y-h, x+w, label->y};
@@ -447,37 +450,40 @@ void GameHud::DrawNpcLabels(const std::vector<NpcHeadLabel>& labels, int width, 
     out.Fill({0, 0, out.width, out.height}, RGB(0,0,0));
     for (const auto& [entry, bounds] : visible)
     {
-        RECT box{bounds.left-left,bounds.top-top,bounds.right-left,bounds.bottom-top};
-        out.Fill(box, ink);
-        out.Frame(box, edge);
-        int y = box.top+1;
+        const RECT box{bounds.left-left,bounds.top-top,bounds.right-left,bounds.bottom-top};
+        const auto drawText = [&](const std::wstring& label, int y, int lineHeight, HFONT font, COLORREF color)
+        {
+            const RECT line{box.left+2, y, box.right-2, y+lineHeight};
+            for (const int offset : {-1, 1})
+            {
+                RECT shadow = line;
+                OffsetRect(&shadow, offset, 1);
+                out.Label(label, shadow, font, RGB(19,24,24), DT_CENTER);
+            }
+            out.Label(label, line, font, color, DT_CENTER);
+        };
+        int y = box.top;
         if (!entry->dialogue.empty())
         {
-            out.Label(entry->dialogue, {box.left+5,y,box.right-5,y+22}, ui.body, gold, DT_CENTER);
-            y += 22;
+            drawText(entry->dialogue, y, dialogueHeight, ui.body, gold);
+            y += dialogueHeight;
         }
-        out.Label(entry->role, {box.left+3,y,box.right-3,y+16}, ui.body, text, DT_CENTER);
-        y += 16;
+        drawText(entry->role, y, nameHeight, ui.npcNameFont, text);
+        y += nameHeight;
         auto affinity = std::wstring(L"호감도 ");
         if (!entry->affinity) affinity += L"—";
         else affinity += (*entry->affinity > 0 ? L"+" : L"") + std::to_wstring(*entry->affinity);
-        out.Label(affinity, {box.left+3,y,box.right-3,y+14}, ui.captionFont, jade, DT_CENTER);
-        y += 14;
-        const auto meter = [&](const wchar_t* caption, int value, int maximum, int top, COLORREF color)
+        drawText(affinity, y, affinityHeight, ui.captionFont, jade);
+        y += affinityHeight + 2;
+        const int start = (box.left + box.right - barWidth) / 2;
+        const auto meter = [&](int value, int maximum, int y, COLORREF color)
         {
-            const int end = box.right-5;
-            const int start = box.left+37;
+            out.Fill({start, y, start+barWidth, y+barHeight}, RGB(46,53,54));
             if (maximum > 0)
-            {
-                out.Fill({start,top+3,end,top+12}, RGB(46,53,54));
-                out.Fill({start,top+3,start+(end-start)*std::clamp(value,0,maximum)/maximum,top+12}, color);
-            }
-            out.Label(caption, {box.left+5,top, start,top+13}, ui.captionFont, muted);
-            out.Label(std::to_wstring(value)+(maximum > 0 ? L"/"+std::to_wstring(maximum) : L""),
-                {start,top,end,top+13}, ui.captionFont, text, DT_CENTER);
+                out.Fill({start, y, start+barWidth*std::clamp(value,0,maximum)/maximum, y+barHeight}, color);
         };
-        meter(L"체력", entry->health, entry->maxHealth, y, RGB(144,68,60));
-        meter(L"내공", entry->innerPower, entry->maxInnerPower, y+13, RGB(58,101,140));
+        meter(entry->health, entry->maxHealth, y, RGB(216,91,79));
+        meter(entry->innerPower, entry->maxInnerPower, y+barHeight+barGap, RGB(79,151,203));
     }
     ui.Blit(out, left, top, width, height);
 }

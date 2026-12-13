@@ -8,6 +8,13 @@ namespace wuxia
 {
 enum class VillageKind { Unspecified, Farming, RoadMarket, PassStop };
 const wchar_t* VillageKindName(VillageKind kind);
+struct ResidentRoute
+{
+    std::vector<Point> waypoints;
+    std::size_t target = 1;
+    bool returning = false;
+    double wait = 0;
+};
 struct Resident
 {
     NpcIdentity npc;
@@ -16,6 +23,7 @@ struct Resident
     int health = 3;
     bool helped = false;
     const wchar_t* settlement = nullptr;
+    ResidentRoute route;
 };
 struct Village
 {

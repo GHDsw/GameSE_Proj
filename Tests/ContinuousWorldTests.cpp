@@ -14,6 +14,23 @@ using Cell = ContinuousWorld::Cell;
 void Check(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
 Cell Neighbor(Cell cell, int d) { return {cell.first + directionX[d], cell.second + directionY[d]}; }
 
+void CheckRoundTrip(const ModuleMap& map, Resident resident)
+{
+    bool reachedDestination = false;
+    for (int frame = 0; frame < 4800; ++frame)
+    {
+        const auto previous = resident.position;
+        AdvanceResident(map, resident, 0.2);
+        const auto ground = map.Sample(resident.position);
+        Check(ground && ground->elevation == resident.elevation, "walking NPC left the ground or entered a footprint");
+        Check(std::hypot(previous.x - resident.position.x, previous.y - resident.position.y) <= 0.621,
+            "NPC skipped part of its walking route");
+        reachedDestination |= resident.route.returning;
+        if (reachedDestination && !resident.route.returning) return;
+    }
+    Check(false, "NPC failed to reach its destination and walk back");
+}
+
 void CheckSettlementPopulation(const ContinuousWorld& world, ModuleMap& map, VillageMap& villages)
 {
     std::vector<GeographicSite> sites(std::begin(factionSites), std::end(factionSites));
@@ -50,6 +67,10 @@ void CheckSettlementPopulation(const ContinuousWorld& world, ModuleMap& map, Vil
     const auto blocks = PopulateSettlements(map, cities, owners, compounds, sites, villages.affinity);
     const Resident* leader = nullptr;
     const Resident* branchMember = nullptr;
+    const Resident* guard = nullptr;
+    const Resident* townsfolk = nullptr;
+    const Resident* disciple = nullptr;
+    const Resident* acrossBlock = nullptr;
     std::set<std::wstring_view> locations;
     std::set<NpcId> ids;
     for (const auto& [block, residents] : blocks) for (const auto& resident : residents)
@@ -63,10 +84,43 @@ void CheckSettlementPopulation(const ContinuousWorld& world, ModuleMap& map, Vil
         locations.insert(location);
         if (location == L"개방" && resident.npc.role == NpcRole::Leader) leader = &resident;
         if (location == branch.name) branchMember = &resident;
+        const auto& route = resident.route.waypoints;
+        if (resident.npc.role == NpcRole::CityGuard)
+        {
+            Check(cities.plots.at(ground->module).use == CityUse::SouthGate && !route.empty(), "gate guard lacks a patrol");
+            if (location == citySites[0].name && route.size() > 3) guard = &resident;
+        }
+        bool visitsMarket = false, visitsAlley = false, visitsCourt = false, visitsHall = false;
+        for (const auto point : route)
+        {
+            const auto stop = map.Sample(point);
+            Check(stop.has_value(), "blocked NPC waypoint");
+            const auto& tile = map.Modules()[stop->module];
+            const Cell stopBlock{VillageRegionAt(tile.x), VillageRegionAt(tile.y)};
+            Check(std::abs(stopBlock.first - block.first) <= residentRouteBlockReach
+                && std::abs(stopBlock.second - block.second) <= residentRouteBlockReach, "NPC left its simulation range");
+            if (stopBlock != block && resident.npc.role == NpcRole::Townsperson) acrossBlock = &resident;
+            if (const auto plot = cities.plots.find(stop->module); plot != cities.plots.end())
+            {
+                visitsMarket |= plot->second.use == CityUse::Market;
+                visitsAlley |= plot->second.use == CityUse::Housing || plot->second.use == CityUse::Shops;
+            }
+            if (const auto plot = compounds.plots.find(stop->module); plot != compounds.plots.end())
+            {
+                visitsCourt |= IsCompoundCourt(plot->second.use);
+                visitsHall |= plot->second.use == CompoundUse::Hall || plot->second.use == CompoundUse::Annex;
+            }
+        }
+        if (location == citySites[0].name && resident.npc.role == NpcRole::Townsperson && visitsMarket && visitsAlley)
+            townsfolk = &resident;
+        if (location == L"소림파" && resident.npc.role == NpcRole::Disciple && visitsCourt && visitsHall) disciple = &resident;
     }
     for (const auto& city : citySites) Check(locations.count(city.name) != 0, "city is missing residents");
     for (const auto& site : sites) Check(locations.count(site.name) != 0, "compound is missing residents");
     Check(leader && branchMember, "missing leader or branch member");
+    Check(guard && townsfolk && disciple && acrossBlock, "missing role routine or inter-block route");
+    for (const auto* npc : {guard, townsfolk, disciple, acrossBlock}) CheckRoundTrip(map, *npc);
+    std::cout << "Gate patrol, alley and market travel, courtyard and hall travel, and inter-block travel passed\n";
     villages.affinity.AdjustPersonal(leader->npc.id, 45);
     Check(villages.affinity.Evaluate(branchMember->npc.id).faction == 45, "branch affinity is not shared");
     Check(villages.affinity.Evaluate(villages.villages.front().residents.front().npc.id).personal == 0,

@@ -19,10 +19,22 @@ namespace
 constexpr float depthRange = 16384;
 constexpr int previewModules = 5, renderBlockModules = 8;
 constexpr int continuousBlock = villageRegionSize;
+constexpr int continuousRadius = 2;
 constexpr double walkSpeed = 5.0, runSpeed = 9.0;
 constexpr double pi = 3.14159265358979323846;
 constexpr double halfModule = moduleSize * 0.5, rampStart = halfModule - rampDepth;
 constexpr std::array tileCuts{-halfModule, -rampStart, -portalHalfWidth, portalHalfWidth, rampStart, halfModule};
+
+template<class Blocks, class Visit>
+void VisitResidentBlocks(Blocks& blocks, ContinuousWorld::Cell center, int radius, Visit visit)
+{
+    for (int dy = -radius; dy <= radius; ++dy) for (int dx = -radius; dx <= radius; ++dx)
+    {
+        const auto block = blocks.find({center.first + dx, center.second + dy});
+        if (block != blocks.end()) for (auto& resident : block->second) visit(resident);
+    }
+}
+
 struct Vertex { Point point; double height; };
 using Face = std::array<Vertex, 4>;
 using RenderTint = ActorColor;
@@ -820,19 +832,18 @@ void ModulePrototype::PrepareNearby()
 
 void ModulePrototype::PrepareContinuous()
 {
-    constexpr int radius = 2;
     constexpr double blockMeters = continuousBlock * moduleSize;
     const BlockKey current{static_cast<std::int64_t>(std::floor(player_.x / blockMeters)),
         static_cast<std::int64_t>(std::floor(player_.y / blockMeters))};
     if (lastDrawBlock_ == current) return;
     for (auto it = expansionGeometry_.begin(); it != expansionGeometry_.end();)
     {
-        if (std::abs(it->first.first - current.first) > radius || std::abs(it->first.second - current.second) > radius)
+        if (std::abs(it->first.first - current.first) > continuousRadius || std::abs(it->first.second - current.second) > continuousRadius)
             it = expansionGeometry_.erase(it);
         else ++it;
     }
-    for (int dy = -radius; dy <= radius; ++dy)
-        for (int dx = -radius; dx <= radius; ++dx)
+    for (int dy = -continuousRadius; dy <= continuousRadius; ++dy)
+        for (int dx = -continuousRadius; dx <= continuousRadius; ++dx)
         {
             const BlockKey key{current.first + dx, current.second + dy};
             if (expansionGeometry_.count(key)) continue;
@@ -865,6 +876,9 @@ void ModulePrototype::Tick(double seconds, world::MovementInput input)
     }
     strikeTimer_ = (std::max)(0.0, strikeTimer_ - seconds);
     MoveEnemy(seconds);
+    if (continuous_ && lastDrawBlock_)
+        VisitResidentBlocks(settlementResidents_, *lastDrawBlock_, continuousRadius + residentRouteBlockReach,
+            [&](Resident& resident) { AdvanceResident(map_, resident, seconds); });
 }
 
 void ModulePrototype::MoveEnemy(double seconds)
@@ -1159,8 +1173,9 @@ Resident* ModulePrototype::FindResident(const Ground& ground, double range, std:
         nearby = &resident;
     };
     const auto& cell = map_.Modules()[ground.module];
-    const auto block = settlementResidents_.find({VillageRegionAt(cell.x), VillageRegionAt(cell.y)});
-    if (block != settlementResidents_.end()) for (auto& resident : block->second) consider(resident);
+    if (continuous_)
+        VisitResidentBlocks(settlementResidents_, {VillageRegionAt(cell.x), VillageRegionAt(cell.y)},
+            residentRouteBlockReach, consider);
     for (auto& village : villageMap_.villages) for (auto& resident : village.residents) consider(resident);
     return nearby;
 }
@@ -1180,6 +1195,7 @@ void ModulePrototype::InteractWithResident(bool help)
         villageMap_.affinity.AdjustPersonal(nearby->npc.id, 45);
         nearby->helped = true;
     }
+    nearby->route.wait = (std::max)(nearby->route.wait, 2.0);
     const auto affinity = villageMap_.affinity.Evaluate(nearby->npc.id);
     const auto disposition = *affinity.disposition;
     const wchar_t* response = disposition >= 35 ? L"어서 오시오."
@@ -1828,12 +1844,8 @@ void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraVie
                     h+1.68, h+1.68, h+1.98, h+1.98, Shade(tint, 0.62f), draw);
         });
     };
-    if (continuous_)
-        for (const auto& [block, mesh] : expansionGeometry_)
-        {
-            const auto residents = settlementResidents_.find(block);
-            if (residents != settlementResidents_.end()) for (const auto& resident : residents->second) drawResident(resident);
-        }
+    if (continuous_ && lastDrawBlock_)
+        VisitResidentBlocks(settlementResidents_, *lastDrawBlock_, continuousRadius + residentRouteBlockReach, drawResident);
     for (const auto& village : villageMap_.villages)
         for (const auto& resident : village.residents) drawResident(resident);
 }

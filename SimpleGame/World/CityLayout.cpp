@@ -105,6 +105,19 @@ CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout&
     std::int64_t centerX, std::int64_t centerY)
 {
     CityLayout city{map.IndexAt(centerX, centerY - site.halfDepth).value(), map.IndexAt(centerX, centerY).value(), {}};
+    if (compounds.plots.count(city.market))
+    {
+        int nearest = site.halfWidth + site.halfDepth + 1;
+        for (int y = -site.halfDepth; y <= site.halfDepth; ++y)
+            for (int x = -site.halfWidth; x <= site.halfWidth; ++x)
+            {
+                const int distance = std::abs(x) + std::abs(y);
+                const auto tile = map.IndexAt(centerX + x, centerY + y);
+                if (distance >= nearest || !tile || *tile == city.gate || compounds.plots.count(*tile)) continue;
+                nearest = distance;
+                city.market = *tile;
+            }
+    }
     const auto avenueX = [&](int x)
     {
         return x == 0 || std::abs(x) == (site.id == CityId::xiangyang ? 4 : 3);

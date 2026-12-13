@@ -22,6 +22,7 @@ struct GeographicSite
     const char* id = "";
     const wchar_t* location = L"";
     LocationBasis basis = LocationBasis::HistoricalSite;
+    const char* parentFaction = nullptr;
 };
 
 inline constexpr std::array<std::size_t, 3> rankedPlotCounts{5, 9, 13};

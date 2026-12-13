@@ -39,8 +39,8 @@ void CheckExpandedVillages()
         Require(world.villages.size() == 2, "both distant regions have accessible plots");
         const auto& west = world.villages[0];
         const auto& east = world.villages[1];
-        world.affinity.RecordPlayerKill(west.residents[3].villager.id);
-        Require(world.affinity.Evaluate(east.residents[3].villager.id).surroundings == (cliff ? 0 : -45),
+        world.affinity.RecordPlayerKill(west.residents[3].npc.id);
+        Require(world.affinity.Evaluate(east.residents[3].npc.id).surroundings == (cliff ? 0 : -45),
             "trade ties require a real walking route even when two villages are nearby");
 
         auto reversedMap = makeMap(cliff);
@@ -64,15 +64,15 @@ void CheckExpandedVillages()
         const auto count = map.Modules().size();
         PrepareExpandedVillage(world, map, 17, -8, -8);
         Require(world.villages.size() == 2 && map.Modules().size() == count
-            && world.affinity.Evaluate(west.residents[3].villager.id).personal == AffinitySystem::killedByPlayer,
+            && world.affinity.Evaluate(west.residents[3].npc.id).personal == AffinitySystem::killedByPlayer,
             "revisiting a region does not reset residents or duplicate village plots");
     }
     auto borderMap = makeMap(false);
     auto borderVillages = GenerateVillages(borderMap, 17, {0});
     PrepareExpandedVillage(borderVillages, borderMap, 17, -1, 0);
     Require(borderVillages.villages.size() == 2, "expansion adds a village beside the starting terrain");
-    borderVillages.affinity.RecordPlayerKill(borderVillages.villages.front().residents[3].villager.id);
-    Require(borderVillages.affinity.Evaluate(borderVillages.villages.back().residents[3].villager.id).surroundings == -45,
+    borderVillages.affinity.RecordPlayerKill(borderVillages.villages.front().residents[3].npc.id);
+    Require(borderVillages.affinity.Evaluate(borderVillages.villages.back().residents[3].npc.id).surroundings == -45,
         "trade links work across the initial DEM border");
     std::cout << "Expanded villages: signed regions, discovery-order terrain, border trade, cliff blocks and revisits passed.\n";
 }

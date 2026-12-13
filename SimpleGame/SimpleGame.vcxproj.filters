@@ -33,6 +33,7 @@
     <ClInclude Include="DebugPanel.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\VillagePopulation.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\VillageMap.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClInclude Include="World\SettlementPopulation.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\MacroTerrain.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\WudangSites.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\CityLayout.h"><Filter>헤더 파일</Filter></ClInclude>
@@ -55,6 +56,7 @@
     <ClCompile Include="DebugPanel.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\VillagePopulation.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\VillageMap.cpp"><Filter>소스 파일</Filter></ClCompile>
+    <ClCompile Include="World\SettlementPopulation.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\MacroTerrain.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\ModulePrototype.cpp"><Filter>소스 파일</Filter></ClCompile>
   </ItemGroup>

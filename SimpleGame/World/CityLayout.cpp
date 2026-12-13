@@ -36,6 +36,7 @@ std::vector<GeographicSite> CityFactions(const CitySite& city)
     if (city.id == CityId::xiangyang)
     {
         beggars.id = "beggars_xiangyang";
+        beggars.parentFaction = "beggars";
         beggars.name = L"개방 양양 분타";
         beggars.latitude = city.latitude;
         beggars.longitude = city.longitude;
@@ -46,6 +47,7 @@ std::vector<GeographicSite> CityFactions(const CitySite& city)
     {
         auto manor = FindFactionSite("nangong");
         manor.id = "nangong_hefei";
+        manor.parentFaction = "nangong";
         manor.name = L"남궁세가 합비 별원";
         manor.latitude = city.latitude;
         manor.longitude = city.longitude;
@@ -57,6 +59,7 @@ std::vector<GeographicSite> CityFactions(const CitySite& city)
     beggars.name = L"개방 개봉 분타";
     auto hao = FindFactionSite("hao");
     hao.id = "hao_kaifeng";
+    hao.parentFaction = "hao";
     hao.name = L"하오문 개봉 연락소";
     hao.latitude = beggars.latitude;
     hao.longitude = beggars.longitude;

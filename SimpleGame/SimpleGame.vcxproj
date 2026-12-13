@@ -173,6 +173,7 @@
     <ClInclude Include="DebugPanel.h" />
     <ClInclude Include="World\VillagePopulation.h" />
     <ClInclude Include="World\VillageMap.h" />
+    <ClInclude Include="World\SettlementPopulation.h" />
     <ClInclude Include="World\MacroTerrain.h" />
     <ClInclude Include="World\WudangSites.h" />
     <ClInclude Include="World\CityLayout.h" />
@@ -231,6 +232,7 @@
     <ClCompile Include="World\Affinity.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillagePopulation.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillageMap.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="World\SettlementPopulation.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\MacroTerrain.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\ModulePrototype.cpp" />
     <ClCompile Include="Renderer.cpp" />

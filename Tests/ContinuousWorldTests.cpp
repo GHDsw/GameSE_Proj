@@ -1,5 +1,6 @@
 #include "../SimpleGame/World/CityLayout.h"
 #include "../SimpleGame/World/ContinuousWorld.h"
+#include "../SimpleGame/World/SettlementPopulation.h"
 #include "../SimpleGame/World/VillageMap.h"
 
 #include <cmath>
@@ -12,6 +13,66 @@ using namespace wuxia;
 using Cell = ContinuousWorld::Cell;
 void Check(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
 Cell Neighbor(Cell cell, int d) { return {cell.first + directionX[d], cell.second + directionY[d]}; }
+
+void CheckSettlementPopulation(const ContinuousWorld& world, ModuleMap& map, VillageMap& villages)
+{
+    std::vector<GeographicSite> sites(std::begin(factionSites), std::end(factionSites));
+    auto branch = CityFactions(citySites[1]).front();
+    sites.push_back(branch);
+    std::vector<std::size_t> anchors;
+    for (const auto& site : sites)
+    {
+        const auto [x, y] = ContinuousWorld::At(site.latitude, site.longitude);
+        map.PrepareExpansionBlock(x - 6, y - 6, 13);
+        anchors.push_back(map.IndexAt(x, y).value());
+    }
+    const auto compounds = PlaceCompounds(map, {}, anchors, CompoundProfiles(sites), [&](std::size_t index)
+    {
+        const auto& cell = map.Modules()[index];
+        return world.RoadsAt({cell.x, cell.y});
+    });
+
+    CityLayout cities;
+    std::map<std::size_t, const CitySite*> owners;
+    for (const auto& city : citySites)
+    {
+        const auto [x, y] = ContinuousWorld::At(city.latitude, city.longitude);
+        const auto radius = (std::max)(city.halfWidth, city.halfDepth);
+        map.PrepareExpansionBlock(x - radius, y - radius, 2 * radius + 1);
+        const auto layout = PlaceCity(city, map, compounds, x, y);
+        for (const auto& [cell, plot] : layout.plots)
+        {
+            cities.plots.insert_or_assign(cell, plot);
+            owners[cell] = &city;
+        }
+    }
+
+    const auto blocks = PopulateSettlements(map, cities, owners, compounds, sites, villages.affinity);
+    const Resident* leader = nullptr;
+    const Resident* branchMember = nullptr;
+    std::set<std::wstring_view> locations;
+    std::set<NpcId> ids;
+    for (const auto& [block, residents] : blocks) for (const auto& resident : residents)
+    {
+        Check(ids.insert(resident.npc.id).second, "duplicate resident ID");
+        const auto ground = map.Sample(resident.position, 0.75);
+        Check(ground && ground->ramp == -1 && ground->elevation == resident.elevation, "blocked resident position");
+        const auto& cell = map.Modules()[ground->module];
+        Check(block == Cell{VillageRegionAt(cell.x), VillageRegionAt(cell.y)}, "resident in wrong chunk");
+        const std::wstring_view location = resident.settlement;
+        locations.insert(location);
+        if (location == L"개방" && resident.npc.role == NpcRole::Leader) leader = &resident;
+        if (location == branch.name) branchMember = &resident;
+    }
+    for (const auto& city : citySites) Check(locations.count(city.name) != 0, "city is missing residents");
+    for (const auto& site : sites) Check(locations.count(site.name) != 0, "compound is missing residents");
+    Check(leader && branchMember, "missing leader or branch member");
+    villages.affinity.AdjustPersonal(leader->npc.id, 45);
+    Check(villages.affinity.Evaluate(branchMember->npc.id).faction == 45, "branch affinity is not shared");
+    Check(villages.affinity.Evaluate(villages.villages.front().residents.front().npc.id).personal == 0,
+        "fixed residents changed village affinity");
+    std::cout << ids.size() << " residents in " << locations.size() << " cities and compounds\n";
+}
 }
 
 int main()
@@ -75,6 +136,7 @@ int main()
             Check(villages.approach.count(village.center) != 0, "village has no entry road");
             Check(map.Sample(map.Center(village.center)).has_value(), "village center is not walkable");
         }
+        CheckSettlementPopulation(world, map, villages);
         std::cout << reached.size() << " linked road tiles, " << std::size(citySites) << " cities, "
             << std::size(factionSites) << " factions, " << walkedEdges << " actual boundary crossings ("
             << ramps << " ramps), " << villages.villages.size() << " local roadside villages\n";

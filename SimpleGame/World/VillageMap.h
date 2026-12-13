@@ -8,19 +8,20 @@ namespace wuxia
 {
 enum class VillageKind { Unspecified, Farming, RoadMarket, PassStop };
 const wchar_t* VillageKindName(VillageKind kind);
-struct VillageResident
+struct Resident
 {
-    Villager villager;
+    NpcIdentity npc;
     Point position;
     double elevation;
     int health = 3;
     bool helped = false;
+    const wchar_t* settlement = nullptr;
 };
 struct Village
 {
     std::size_t center;
     std::vector<std::size_t> plots;
-    std::array<VillageResident, villagePopulation> residents;
+    std::array<Resident, villagePopulation> residents;
     VillageKind kind = VillageKind::Unspecified;
 };
 struct VillageMap

@@ -4,8 +4,8 @@ namespace wuxia
 {
 VillageRoster PopulateVillage(AffinitySystem& affinity, FactionId faction, NpcId firstNpc, std::uint64_t seed)
 {
-    constexpr std::array roles{VillageRole::Head, VillageRole::Guard, VillageRole::Healer,
-        VillageRole::Merchant, VillageRole::Artisan, VillageRole::Farmer, VillageRole::Farmer, VillageRole::Farmer};
+    constexpr std::array roles{NpcRole::Head, NpcRole::Guard, NpcRole::Healer,
+        NpcRole::Merchant, NpcRole::Artisan, NpcRole::Farmer, NpcRole::Farmer, NpcRole::Farmer};
     VillageRoster villagers{};
     for (std::size_t i = 0; i < roles.size(); ++i)
     {
@@ -43,16 +43,23 @@ void ConnectVillageMerchants(AffinitySystem& affinity, NpcId first, NpcId second
     affinity.SetRelationship(second, first, 45);
 }
 
-const wchar_t* VillageRoleName(VillageRole role)
+const wchar_t* NpcRoleName(NpcRole role)
 {
     switch (role)
     {
-    case VillageRole::Head: return L"촌장";
-    case VillageRole::Guard: return L"호위";
-    case VillageRole::Healer: return L"의원";
-    case VillageRole::Merchant: return L"상인";
-    case VillageRole::Artisan: return L"장인";
-    case VillageRole::Farmer: return L"농부";
+    case NpcRole::Head: return L"촌장";
+    case NpcRole::Guard: return L"호위";
+    case NpcRole::Healer: return L"의원";
+    case NpcRole::Merchant: return L"상인";
+    case NpcRole::Artisan: return L"장인";
+    case NpcRole::Farmer: return L"농부";
+    case NpcRole::Townsperson: return L"주민";
+    case NpcRole::CityGuard: return L"수문군";
+    case NpcRole::Official: return L"관원";
+    case NpcRole::Gatekeeper: return L"문지기";
+    case NpcRole::Disciple: return L"제자";
+    case NpcRole::Elder: return L"장로";
+    case NpcRole::Leader: return L"대표";
     }
     return L"주민";
 }

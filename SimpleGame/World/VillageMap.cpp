@@ -64,7 +64,7 @@ Village PlaceResidents(const ModuleMap& map, std::size_t center, std::vector<std
 NpcId Merchant(const Village& village)
 {
     return std::find_if(village.residents.begin(), village.residents.end(), [](const auto& resident)
-    { return resident.villager.role == VillageRole::Merchant; })->villager.id;
+    { return resident.npc.role == NpcRole::Merchant; })->npc.id;
 }
 
 void ConnectNearbyVillages(VillageMap& villages, const ModuleMap& map, VillageSurvey& survey)

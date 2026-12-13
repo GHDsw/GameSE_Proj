@@ -375,7 +375,7 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     }
     nextVillage_ = 0;
     villageVisitLimit_ = 0;
-    villageFeedback_.clear();
+    residentFeedback_.clear();
     const auto center = map_.Center(map_.Start());
     player_ = {center.x - 6, center.y};
     enemy_ = {center.x + 6, center.y};
@@ -448,6 +448,7 @@ void ModulePrototype::GenerateContinuous(std::uint64_t seed)
             city_.plots.insert_or_assign(index, plot);
         }
     }
+    settlementResidents_ = PopulateSettlements(map_, city_, continuousCityPlots_, compounds_, activeSites_, villageMap_.affinity);
 
     geometry_ = {};
     expansionGeometry_.clear();
@@ -472,7 +473,7 @@ void ModulePrototype::MoveToContinuousCell(ContinuousWorld::Cell cell)
     destinationsOpen_ = false;
     atlasMode_ = 0;
     strikeTimer_ = 0;
-    villageFeedback_.clear();
+    residentFeedback_.clear();
     PrepareNearby();
 }
 
@@ -895,24 +896,12 @@ void ModulePrototype::Attack(Strike kind)
     }
     const auto playerGround = map_.Sample(player_);
     if (!playerGround) return;
-    VillageResident* hit = nullptr;
-    double closest = 8;
-    for (auto& village : villageMap_.villages) for (auto& resident : village.residents)
-    {
-        if (resident.health <= 0) continue;
-        const auto distance = std::hypot(resident.position.x - player_.x, resident.position.y - player_.y);
-        if (distance >= closest || !StrikeContains(kind, player_, facing_, resident.position)) continue;
-        const auto ground = map_.Sample(resident.position);
-        if (!ground || ground->module != playerGround->module || std::abs(ground->elevation - strikeHeight_) >= 0.25)
-            continue;
-        closest = distance;
-        hit = &resident;
-    }
+    auto* hit = FindResident(*playerGround, 8, kind);
     if (!hit) return;
     --hit->health;
-    villageMap_.affinity.AdjustPersonal(hit->villager.id, -40);
-    if (hit->health == 0) villageMap_.affinity.RecordPlayerKill(hit->villager.id);
-    villageFeedback_ = {std::wstring(VillageRoleName(hit->villager.role)) + L"  체력 "
+    villageMap_.affinity.AdjustPersonal(hit->npc.id, -40);
+    if (hit->health == 0) villageMap_.affinity.RecordPlayerKill(hit->npc.id);
+    residentFeedback_ = {std::wstring(NpcRoleName(hit->npc.role)) + L"  체력 "
         + std::to_wstring(hit->health) + L"/3"};
 }
 
@@ -922,7 +911,7 @@ void ModulePrototype::VisitNextVillage()
     // New villages may be discovered while jumping. Finish this cycle before adding them.
     if (nextVillage_ == 0) villageVisitLimit_ = villageMap_.villages.size();
     player_ = map_.Center(villageMap_.villages[nextVillage_].center);
-    villageFeedback_ = {L"마을 " + std::to_wstring(nextVillage_ + 1) + L"  ·  E 대화  ·  G 도움"};
+    residentFeedback_ = {L"마을 " + std::to_wstring(nextVillage_ + 1) + L"  ·  E 대화  ·  G 도움"};
     nextVillage_ = (nextVillage_ + 1) % villageVisitLimit_;
     strikeTimer_ = 0;
     PrepareNearby();
@@ -1152,37 +1141,46 @@ void ModulePrototype::MoveToDestination()
     destinationError_.clear();
     atlasMode_ = 0;
     strikeTimer_ = 0;
-    villageFeedback_.clear();
+    residentFeedback_.clear();
     PrepareNearby();
+}
+
+Resident* ModulePrototype::FindResident(const Ground& ground, double range, std::optional<Strike> strike)
+{
+    Resident* nearby = nullptr;
+    const auto consider = [&](Resident& resident)
+    {
+        if (resident.health <= 0 || std::abs(resident.elevation - ground.elevation) >= 0.25) return;
+        const auto distance = std::hypot(resident.position.x - player_.x, resident.position.y - player_.y);
+        if (distance >= range || (strike && !StrikeContains(*strike, player_, facing_, resident.position))) return;
+        const auto sample = map_.Sample(resident.position);
+        if (!sample || sample->module != ground.module) return;
+        range = distance;
+        nearby = &resident;
+    };
+    const auto& cell = map_.Modules()[ground.module];
+    const auto block = settlementResidents_.find({VillageRegionAt(cell.x), VillageRegionAt(cell.y)});
+    if (block != settlementResidents_.end()) for (auto& resident : block->second) consider(resident);
+    for (auto& village : villageMap_.villages) for (auto& resident : village.residents) consider(resident);
+    return nearby;
 }
 
 void ModulePrototype::InteractWithResident(bool help)
 {
     const auto playerGround = map_.Sample(player_);
     if (!playerGround) return;
-    VillageResident* nearby = nullptr;
-    double closest = 5;
-    for (auto& village : villageMap_.villages) for (auto& resident : village.residents)
-    {
-        if (resident.health <= 0 || std::abs(resident.elevation - playerGround->elevation) >= 0.25) continue;
-        const auto distance = std::hypot(resident.position.x - player_.x, resident.position.y - player_.y);
-        if (distance >= closest) continue;
-        const auto ground = map_.Sample(resident.position);
-        if (!ground || ground->module != playerGround->module) continue;
-        closest = distance;
-        nearby = &resident;
-    }
+    auto* nearby = FindResident(*playerGround, 5);
     if (!nearby)
     {
-        villageFeedback_ = {L"대화할 주민 가까이로 이동하세요."};
+        residentFeedback_ = {L"대화할 주민 가까이로 이동하세요."};
         return;
     }
     if (help && !nearby->helped)
     {
-        villageMap_.affinity.AdjustPersonal(nearby->villager.id, 45);
+        villageMap_.affinity.AdjustPersonal(nearby->npc.id, 45);
         nearby->helped = true;
     }
-    const auto affinity = villageMap_.affinity.Evaluate(nearby->villager.id);
+    const auto affinity = villageMap_.affinity.Evaluate(nearby->npc.id);
     const auto disposition = *affinity.disposition;
     const wchar_t* response = disposition >= 35 ? L"어서 오시오."
         : disposition <= -35 ? L"볼일 없으니 돌아가시오." : L"무슨 일이오?";
@@ -1190,8 +1188,10 @@ void ModulePrototype::InteractWithResident(bool help)
     feedback << L"개인 " << affinity.personal << L"  ·  인연 " << affinity.surroundings;
     if (affinity.faction) feedback << L" | 소속 " << *affinity.faction;
     feedback << L" | 태도 " << disposition;
-    villageFeedback_ = {std::wstring(VillageRoleName(nearby->villager.role)) + L" #"
-        + std::to_wstring(nearby->villager.id) + L"  ·  " + response, feedback.str()};
+    const auto role = std::wstring(NpcRoleName(nearby->npc.role));
+    const auto title = nearby->settlement ? std::wstring(nearby->settlement) + L" " + role
+        : role + L" #" + std::to_wstring(nearby->npc.id);
+    residentFeedback_ = {title + L"  ·  " + response, feedback.str()};
 }
 
 void ModulePrototype::CancelSeedEdit() { editingSeed_ = false; seedInput_.clear(); }
@@ -1342,7 +1342,7 @@ bool ModulePrototype::JumpToClickedTile(const world::CameraView& camera, int x, 
     }
     player_ = landing;
     strikeTimer_ = 0;
-    villageFeedback_.clear();
+    residentFeedback_.clear();
     PrepareNearby();
     return true;
 }
@@ -1614,8 +1614,8 @@ DebugPanelData ModulePrototype::Diagnostics() const
             }
             add(GetCompoundPlotPlan(site.profile.style, plot->second.use).name);
         }
-        panel.feedback = villageFeedback_;
-        panel.controls = L"F2 패널   F4 지도   F6 마을   F7 이동";
+        panel.feedback = residentFeedback_;
+        panel.controls = continuous_ ? L"E 대화   G 도움   F4 지도   F7 이동" : L"F2 패널   F4 지도   F6 마을   F7 이동";
         if (const auto city = city_.plots.find(ground->module); city != city_.plots.end())
         {
             if (continuous_) add(continuousCityPlots_.at(ground->module)->name);
@@ -1798,20 +1798,22 @@ void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& 
 
 void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraView& camera) const
 {
-    if (atlasMode_ || villageMap_.villages.empty()) return;
+    if (atlasMode_ || (villageMap_.villages.empty() && settlementResidents_.empty())) return;
     const double height = PlayerHeight();
-    constexpr std::array<RenderTint, 6> coats{{{0.67f,0.38f,0.31f,1}, {0.29f,0.39f,0.49f,1},
-        {0.57f,0.68f,0.55f,1}, {0.75f,0.58f,0.29f,1}, {0.54f,0.31f,0.32f,1}, {0.41f,0.46f,0.31f,1}}};
-    for (const auto& village : villageMap_.villages) for (const auto& resident : village.residents)
+    constexpr std::array<RenderTint, static_cast<std::size_t>(NpcRole::Leader) + 1> coats{{
+        {0.67f,0.38f,0.31f,1}, {0.29f,0.39f,0.49f,1}, {0.57f,0.68f,0.55f,1}, {0.75f,0.58f,0.29f,1},
+        {0.54f,0.31f,0.32f,1}, {0.41f,0.46f,0.31f,1}, {0.60f,0.47f,0.39f,1}, {0.29f,0.35f,0.57f,1},
+        {0.68f,0.29f,0.25f,1}, {0.36f,0.43f,0.27f,1}, {0.34f,0.60f,0.57f,1}, {0.61f,0.59f,0.72f,1}, {0.75f,0.67f,0.82f,1}}};
+    const auto drawResident = [&](const Resident& resident)
     {
-        if (resident.health <= 0) continue;
+        if (resident.health <= 0) return;
         const auto p = resident.position;
         const float x = static_cast<float>(p.x - camera.position.x - camera.offset.x);
         const float y = static_cast<float>(p.y - camera.position.z - camera.offset.z);
         const auto screen = world::ProjectElevated(x, y, static_cast<float>(resident.elevation - height), camera.pixelsPerMeter);
-        if (std::abs(screen.x) > camera.width * 0.5f + 80 || std::abs(screen.y) > camera.height * 0.5f + 80) continue;
+        if (std::abs(screen.x) > camera.width * 0.5f + 80 || std::abs(screen.y) > camera.height * 0.5f + 80) return;
         const auto h = resident.elevation;
-        const auto tint = coats[static_cast<std::size_t>(resident.villager.role)];
+        const auto tint = coats[static_cast<std::size_t>(resident.npc.role)];
         // Draw a flat upright figure with a fixed width along the camera plane.
         const Point left{p.x - 0.40, p.y + 0.40}, right{p.x + 0.40, p.y - 0.40};
         DrawFigureMesh(renderer, camera, player_, height, p, h, true, [&](const auto& draw)
@@ -1819,8 +1821,21 @@ void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraVie
             Wall(left, right, h, h, h + 1.35, h + 1.35, tint, draw);
             Wall({p.x-0.24,p.y+0.24}, {p.x+0.24,p.y-0.24},
                 h+1.35, h+1.35, h+1.85, h+1.85, {0.77f,0.62f,0.48f,1}, draw);
+            const auto role = resident.npc.role;
+            if (role == NpcRole::CityGuard || role == NpcRole::Official || role == NpcRole::Gatekeeper
+                || role == NpcRole::Elder || role == NpcRole::Leader)
+                Wall({p.x-0.33,p.y+0.33}, {p.x+0.33,p.y-0.33},
+                    h+1.68, h+1.68, h+1.98, h+1.98, Shade(tint, 0.62f), draw);
         });
-    }
+    };
+    if (continuous_)
+        for (const auto& [block, mesh] : expansionGeometry_)
+        {
+            const auto residents = settlementResidents_.find(block);
+            if (residents != settlementResidents_.end()) for (const auto& resident : residents->second) drawResident(resident);
+        }
+    for (const auto& village : villageMap_.villages)
+        for (const auto& resident : village.residents) drawResident(resident);
 }
 
 void ModulePrototype::RenderWorldAtlas(Renderer& renderer, const world::CameraView& camera) const

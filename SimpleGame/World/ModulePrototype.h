@@ -8,6 +8,7 @@
 #include "MacroTerrain.h"
 #include "NationalRoads.h"
 #include "PlayerMovement.h"
+#include "SettlementPopulation.h"
 #include "VillageMap.h"
 #include "WudangSites.h"
 #include <filesystem>
@@ -70,6 +71,7 @@ private:
     void Attack(Strike kind);
     void MoveEnemy(double seconds);
     void InteractWithResident(bool help);
+    Resident* FindResident(const Ground& ground, double range, std::optional<Strike> strike = {});
     std::size_t DestinationCount() const;
     void MoveToDestination();
     bool OpenFactionRegion(const GeographicSite& site);
@@ -113,9 +115,10 @@ private:
 
     ModuleMap map_;
     VillageMap villageMap_;
+    ResidentBlocks settlementResidents_;
     std::size_t nextVillage_ = 0;
     std::size_t villageVisitLimit_ = 0;
-    std::vector<std::wstring> villageFeedback_;
+    std::vector<std::wstring> residentFeedback_;
     std::optional<MacroTerrain> macro_;
     std::unique_ptr<ContinuousWorld> continuous_;
     std::map<std::size_t, const CitySite*> continuousCityPlots_;
@@ -180,10 +183,10 @@ private:
     bool enemy_;
 };
 
-class VillageResidentsActor final : public Actor
+class ResidentsActor final : public Actor
 {
 public:
-    explicit VillageResidentsActor(const ModulePrototype& prototype) : Actor({}, 0, {}), prototype_(prototype) {}
+    explicit ResidentsActor(const ModulePrototype& prototype) : Actor({}, 0, {}), prototype_(prototype) {}
     void Render(Renderer& renderer, const world::FloatingOrigin&, const world::CameraView& camera) const override
     { prototype_.RenderResidents(renderer, camera); }
 private:

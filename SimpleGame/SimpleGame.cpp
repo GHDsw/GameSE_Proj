@@ -1042,7 +1042,7 @@ int main(int argc, char** argv)
             gScene.AddRootActor(std::move(prototype));
             gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, true));
             gScene.AddRootActor(std::make_unique<wuxia::ModuleFigure>(*gModulePrototype, false));
-            gScene.AddRootActor(std::make_unique<wuxia::VillageResidentsActor>(*gModulePrototype));
+            gScene.AddRootActor(std::make_unique<wuxia::ResidentsActor>(*gModulePrototype));
             gCamera.pixelsPerMeter = 8;
             gModulePrototype->Follow(gCamera);
             gOrigin.Rebase(gCamera.position);

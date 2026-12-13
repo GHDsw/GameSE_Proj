@@ -186,6 +186,7 @@
     <ClInclude Include="World\NationalRoads.h" />
     <ClInclude Include="World\ContinuousWorld.h" />
     <ClInclude Include="World\BanditEncounters.h" />
+    <ClInclude Include="World\MinorSchools.h" />
     <ClInclude Include="World\CompoundLayout.h" />
     <ClInclude Include="World\ModulePrototype.h" />
     <ClInclude Include="World\Hydrology.h" />
@@ -231,6 +232,7 @@
     <ClCompile Include="World\NationalRoads.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\ContinuousWorld.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\BanditEncounters.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="World\MinorSchools.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\Affinity.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillagePopulation.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillageMap.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

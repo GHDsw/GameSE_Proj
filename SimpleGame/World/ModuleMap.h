@@ -60,10 +60,12 @@ struct ExpansionTerrain
     TerrainKind terrain = TerrainKind::Plain;
 };
 using ExpansionSource = std::function<ExpansionTerrain(std::int64_t, std::int64_t)>;
+using StreamTerrainSource = std::function<std::optional<TerrainPlacement>(std::int64_t, std::int64_t)>;
 class ModuleMap
 {
 public:
     static ModuleMap Generate(MapSettings settings, std::uint64_t seed);
+    static ModuleMap Stream(std::uint64_t seed, StreamTerrainSource source);
     static ModuleMap FromTerrain(MapSettings settings, const std::vector<TerrainPlacement>& cells,
         std::size_t start, std::uint64_t seed);
     static const ModuleTemplate& Template(unsigned id);
@@ -105,6 +107,7 @@ private:
     bool terrainDriven_ = false;
     std::optional<std::uint64_t> expansionSeed_;
     ExpansionSource expansionSource_;
+    StreamTerrainSource streamSource_;
     double expansionBlend_ = 256;
     std::vector<BoundarySample> expansionBoundary_;
     std::map<std::pair<std::int64_t, std::int64_t>, std::size_t> extension_;

@@ -40,6 +40,16 @@ bool NearRect(Point point, Rect rectangle, double radius)
 }
 
 const ModuleTemplate& ModuleMap::Template(unsigned id) { return templates.at(id); }
+
+ModuleMap ModuleMap::Stream(std::uint64_t seed, StreamTerrainSource source)
+{
+    ModuleMap map;
+    map.settings_.width = map.settings_.depth = 0;
+    map.terrainDriven_ = true;
+    map.expansionSeed_ = seed;
+    map.streamSource_ = std::move(source);
+    return map;
+}
 unsigned ModuleMap::RotatePorts(unsigned ports, unsigned turns)
 {
     turns %= 4;
@@ -116,15 +126,24 @@ std::optional<ModuleInstance> ModuleMap::PreviewCell(std::int64_t x, std::int64_
     if (x <= -limit || y <= -limit || x >= limit || y >= limit) return {};
     if (const auto index=IndexAt(x,y)) return modules_[*index];
     if (!expansionSeed_) return {};
-    const auto anchorX = std::clamp(x, std::int64_t{0}, static_cast<std::int64_t>(settings_.width - 1));
-    const auto anchorY = std::clamp(y, std::int64_t{0}, static_cast<std::int64_t>(settings_.depth - 1));
-    const auto anchor = modules_[*IndexAt(anchorX, anchorY)];
     const auto hash = [&](std::int64_t ix, std::int64_t iy)
     {
         auto state = *expansionSeed_ ^ (static_cast<std::uint64_t>(ix) * 0x9e3779b97f4a7c15ULL)
             ^ (static_cast<std::uint64_t>(iy) * 0xc2b2ae3d27d4eb4fULL);
         return Random(state);
     };
+    if (streamSource_)
+    {
+        const auto terrain = streamSource_(x, y);
+        if (!terrain) return {};
+        const auto decoration = hash(x, y);
+        const bool grove = terrain->terrain == TerrainKind::Plain || terrain->terrain == TerrainKind::Hill;
+        return ModuleInstance{x, y, terrain->level, grove ? 10u : 5u,
+            static_cast<unsigned>(decoration % 4), terrain->ramps, decoration, terrain->terrain};
+    }
+    const auto anchorX = std::clamp(x, std::int64_t{0}, static_cast<std::int64_t>(settings_.width - 1));
+    const auto anchorY = std::clamp(y, std::int64_t{0}, static_cast<std::int64_t>(settings_.depth - 1));
+    const auto anchor = modules_[*IndexAt(anchorX, anchorY)];
     const double distance = std::hypot(static_cast<double>(x - anchorX), static_cast<double>(y - anchorY));
     const double t = std::clamp((distance - 1) / expansionBlend_, 0.0, 1.0);
     const double blend = t * t * (3 - 2 * t);
@@ -445,7 +464,7 @@ Point ModuleMap::Move(Point from, Point displacement) const
 {
     const double distance = Length(displacement);
     if (!std::isfinite(distance) || distance == 0
-        || distance > std::hypot(settings_.width * moduleSize, settings_.depth * moduleSize)) return from;
+        || distance > (streamSource_ ? moduleSize * 2 : std::hypot(settings_.width * moduleSize, settings_.depth * moduleSize))) return from;
     const auto steps = static_cast<std::size_t>(std::ceil(distance / sweepStep));
     const Point delta{displacement.x / steps, displacement.y / steps};
     for (std::size_t i = 0; i < steps; ++i)

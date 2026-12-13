@@ -180,6 +180,8 @@
     <None Include="World\FactionSites.inc" />
     <None Include="World\CitySites.inc" />
     <None Include="World\CityRoads.inc" />
+    <None Include="World\NationalOutline.inc" />
+    <ClInclude Include="World\NationalAtlas.h" />
     <ClInclude Include="World\NationalRoads.h" />
     <ClInclude Include="World\CompoundLayout.h" />
     <ClInclude Include="World\ModulePrototype.h" />

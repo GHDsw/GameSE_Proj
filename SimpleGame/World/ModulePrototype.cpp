@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "ModulePrototype.h"
+#include "NationalAtlas.h"
 #include "TerrainOcclusion.h"
 #include "TerrainPresentation.h"
 #include "WuyiMap.h"
@@ -854,7 +855,8 @@ void ModulePrototype::SwitchRegion(MacroTerrain terrain, const GeographicSite* f
     std::optional<std::size_t> road)
 {
     SaveRoadVillages();
-    if (!regionalState_) regionalState_ = RegionalState{std::move(*macro_), std::move(villageMap_), player_, seed_};
+    if (!regionalState_) regionalState_ = RegionalState{
+        std::move(*macro_), std::move(villageMap_), player_, seed_, fullMap_, regionX_, regionY_};
     macro_ = std::move(terrain);
     localFaction_ = faction;
     localCity_ = city;
@@ -898,11 +900,14 @@ void ModulePrototype::ReturnToRegion()
     localCity_ = nullptr;
     localRoad_.reset();
     macro_ = std::move(regional.terrain);
+    fullMap_ = regional.fullMap;
+    regionX_ = regional.regionX;
+    regionY_ = regional.regionY;
     atlasMode_ = 0;
     Regenerate(regional.seed);
     villageMap_ = std::move(regional.villages);
     player_ = regional.player;
-    if (fromCity && HasJianghuEntrance(*fromCity))
+    if (fullMap_ && fromCity && HasJianghuEntrance(*fromCity))
         player_ = map_.Center(JianghuCityCell(*fromCity, map_.Settings().width, map_.Settings().depth));
 }
 
@@ -1101,8 +1106,12 @@ void ModulePrototype::ToggleDebug() { debug_ = !debug_; }
 void ModulePrototype::CycleAtlas()
 {
     if (!macro_) return;
-    const bool extraMode = (fullMap_ && world_ == ModuleWorld::Expanded) ||
-        (fullMap_ && world_ == ModuleWorld::Jianghu && !assetDirectory_.empty());
+    if (world_ == ModuleWorld::Jianghu)
+    {
+        ToggleNationalAtlas();
+        return;
+    }
+    const bool extraMode = fullMap_ && world_ == ModuleWorld::Expanded;
     atlasMode_ = (atlasMode_ + 1) % (extraMode ? 7 : 6);
     if (atlasMode_ == 6 && world_ == ModuleWorld::Expanded)
     {
@@ -1115,8 +1124,20 @@ void ModulePrototype::CycleAtlas()
 
 void ModulePrototype::ToggleNationalAtlas()
 {
-    if (fullMap_ && world_ == ModuleWorld::Jianghu && !assetDirectory_.empty() && !editingSeed_ && !destinationsOpen_)
+    if (world_ == ModuleWorld::Jianghu && !assetDirectory_.empty() && !editingSeed_ && !destinationsOpen_)
         atlasMode_ = atlasMode_ == 6 ? 0 : 6;
+}
+
+void ModulePrototype::ToggleLocalAtlas()
+{
+    if (macro_ && !editingSeed_ && !destinationsOpen_) atlasMode_ = atlasMode_ == 5 ? 0 : 5;
+}
+
+bool ModulePrototype::CloseAtlas()
+{
+    if (!atlasMode_) return false;
+    atlasMode_ = 0;
+    return true;
 }
 
 void ModulePrototype::RefreshWorldAtlas()
@@ -1140,7 +1161,7 @@ int ModulePrototype::PreviewWidth() const { return (std::min)(previewModules, ma
 int ModulePrototype::PreviewDepth() const { return (std::min)(previewModules, macro_->settings.depth); }
 void ModulePrototype::TogglePreviewSize()
 {
-    if (InLocalRegion()) return;
+    if (InLocalRegion() || (world_ == ModuleWorld::Jianghu && atlasMode_ == 6)) return;
     if (!macro_ || editingSeed_) return;
     fullMap_ = !fullMap_;
     if (!fullMap_ && atlasMode_ == 6) atlasMode_=5;
@@ -1274,9 +1295,9 @@ DebugPanelData ModulePrototype::Diagnostics() const
             const auto& city = GetCity(nationalCity_);
             add(city.name);
             add(L"위도 ", city.latitude, L"°  경도 ", city.longitude, L"°");
-            add(L"직접 연결 ", CityConnections(city.id).size(), L"개");
-            panel.feedback = {L"황색 육로  ·  청색 나루 연결"};
-            panel.controls = L"방향키 도시 선택   Enter 입장   F8 닫기";
+            add(L"도시 ", std::size(citySites), L"곳  ·  연결 ", std::size(cityRoads), L"개");
+            panel.feedback = {L"황색 육로  ·  청색 나루  ·  청록색 선택 도시"};
+            panel.controls = L"방향키 선택   Enter 입장   F4/Esc 닫기";
             return panel;
         }
         if (atlasMode_ == 6)
@@ -1586,11 +1607,15 @@ void ModulePrototype::RenderWorldAtlas(Renderer& renderer, const world::CameraVi
 
 void ModulePrototype::RenderNationalAtlas(Renderer& renderer, const world::CameraView& camera) const
 {
-    const float scale = (std::min)(camera.width / 55.0f, camera.height / 35.0f);
-    const auto project = [&](const CitySite& city)
+    const auto view = FitNationalAtlas(static_cast<float>(camera.width), static_cast<float>(camera.height));
+    const auto project = [&](const CitySite& city) { return view.Project({city.longitude, city.latitude}); };
+    const auto stroke = [&](world::ScreenPoint a, world::ScreenPoint b, float halfWidth, RenderTint color)
     {
-        return world::ScreenPoint{static_cast<float>((city.longitude - 102.5) * 0.82 * scale),
-            static_cast<float>((city.latitude - 32.0) * scale - camera.height * 0.05f)};
+        const float length = std::hypot(b.x - a.x, b.y - a.y);
+        if (length < 0.01f) return;
+        const float dx = (a.y - b.y) * halfWidth / length, dy = (b.x - a.x) * halfWidth / length;
+        const world::ScreenPoint corners[]{{a.x-dx,a.y-dy},{b.x-dx,b.y-dy},{b.x+dx,b.y+dy},{a.x+dx,a.y+dy}};
+        renderer.DrawSolidQuad(corners, color.red, color.green, color.blue, color.alpha);
     };
     const auto mark = [&](world::ScreenPoint p, float radius, RenderTint color)
     {
@@ -1598,19 +1623,26 @@ void ModulePrototype::RenderNationalAtlas(Renderer& renderer, const world::Camer
             {p.x+radius,p.y+radius},{p.x-radius,p.y+radius}};
         renderer.DrawSolidQuad(corners, color.red, color.green, color.blue, color.alpha);
     };
+    const auto outline = [&](const auto& points)
+    {
+        auto previous = view.Project(points[0]);
+        for (const auto& point : points)
+        {
+            const auto current = view.Project(point);
+            stroke(previous, current, 0.7f, {0.32f,0.48f,0.46f,1});
+            previous = current;
+        }
+    };
+    outline(mainlandOutline);
+    outline(hainanOutline);
     for (const auto& road : cityRoads)
     {
-        const auto a = project(GetCity(road.first)), b = project(GetCity(road.second));
         const bool selected = road.first == nationalCity_ || road.second == nationalCity_;
-        const float length = std::hypot(b.x - a.x, b.y - a.y);
-        const float halfWidth = selected ? 1.7f : 1.0f;
-        const float dx = (a.y - b.y) * halfWidth / length, dy = (b.x - a.x) * halfWidth / length;
-        const world::ScreenPoint corners[]{{a.x-dx,a.y-dy},{b.x-dx,b.y-dy},{b.x+dx,b.y+dy},{a.x+dx,a.y+dy}};
         const auto color = road.kind == CityRoadKind::Ferry ? RenderTint{0.29f,0.69f,0.87f,1}
             : selected ? RenderTint{1,0.84f,0.48f,1} : RenderTint{0.66f,0.49f,0.24f,1};
-        renderer.DrawSolidQuad(corners, color.red, color.green, color.blue, color.alpha);
+        stroke(project(GetCity(road.first)), project(GetCity(road.second)), selected ? 1.5f : 0.85f, color);
     }
-    for (const auto& city : citySites) mark(project(city), 2.5f, {0.66f,0.78f,0.69f,1});
+    for (const auto& city : citySites) mark(project(city), city.halfWidth >= 8 ? 3.0f : 2.0f, {0.72f,0.83f,0.75f,1});
     mark(project(GetCity(nationalCity_)), 5, {0.26f,0.88f,0.81f,1});
 }
 
@@ -1637,29 +1669,25 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
         if (atlasMode_ == 2) return cell.targetHeight;
         return cell.terrace * heightStep;
     };
-    const auto bounds = std::minmax_element(terrain.cells.begin(), terrain.cells.end(),
-        [&](const auto& a, const auto& b) { return number(a) < number(b); });
-    const double low = number(*bounds.first), span = (std::max)(1.0, number(*bounds.second) - low);
-    for (int y = 0; y < depth; ++y)
-        for (int x = 0; x < width; ++x)
-        {
-            const auto& cell = terrain.cells[static_cast<std::size_t>(y) * width + x];
-            const auto value = static_cast<float>((number(cell) - low) / span);
-            const auto tint = atlasMode_ == 4 ? TerrainTint(cell.kind)
-                : RenderTint{0.12f + 0.78f * value, 0.20f + 0.62f * value, 0.32f + 0.33f * value, 1};
-            rectangle(left + x * size, bottom + y * size, size, size, tint);
-        }
+    if (atlasMode_ != 5)
+    {
+        const auto bounds = std::minmax_element(terrain.cells.begin(), terrain.cells.end(),
+            [&](const auto& a, const auto& b) { return number(a) < number(b); });
+        const double low = number(*bounds.first), span = (std::max)(1.0, number(*bounds.second) - low);
+        for (int y = 0; y < depth; ++y)
+            for (int x = 0; x < width; ++x)
+            {
+                const auto& cell = terrain.cells[static_cast<std::size_t>(y) * width + x];
+                const auto value = static_cast<float>((number(cell) - low) / span);
+                const auto tint = atlasMode_ == 4 ? TerrainTint(cell.kind)
+                    : RenderTint{0.12f + 0.78f * value, 0.20f + 0.62f * value, 0.32f + 0.33f * value, 1};
+                rectangle(left + x * size, bottom + y * size, size, size, tint);
+            }
+    }
     const float x0 = left + (fullMap_ ? 0 : regionX_) * size, y0 = bottom + (fullMap_ ? 0 : regionY_) * size;
     if (atlasMode_ == 5)
     {
-        for (std::size_t i = 0; i < map_.InitialCount(); ++i)
-        {
-            const auto& cell = map_.Modules()[i];
-            const float x = x0 + cell.x * size, y = y0 + cell.y * size;
-            const auto level = map_.Level(i);
-            const auto tint = Shade(TerrainTint(cell.terrain), static_cast<float>(0.78 + 0.5 * level / (level + 6)));
-            rectangle(x, y, size, size, tint);
-        }
+        rectangle(x0, y0, map_.Settings().width * size, map_.Settings().depth * size, {0.12f,0.16f,0.17f,1});
         for (const auto& [index, plot] : city_.plots)
         {
             const auto& cell = map_.Modules()[index];
@@ -1673,23 +1701,6 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
             const auto& palette = compoundPalettes[static_cast<std::size_t>(activeSites_[plot.site].profile.style)];
             rectangle(x0 + (cell.x + 0.08f) * size, y0 + (cell.y + 0.08f) * size,
                 size * 0.84f, size * 0.84f, IsCompoundCourt(plot.use) ? palette.stone : palette.roof);
-        }
-        for (std::size_t i = 0; i < map_.InitialCount(); ++i)
-        {
-            const auto& cell = map_.Modules()[i];
-            const float x = x0 + cell.x * size, y = y0 + cell.y * size;
-            for (int d : {North, East})
-            {
-                const auto neighbor = map_.Neighbor(i, d);
-                if (!neighbor || *neighbor >= map_.InitialCount()) continue;
-                const auto seam = map_.Seam(i, d);
-                if (seam == SeamKind::Flat) continue;
-                const bool ramp = seam == SeamKind::Ramp;
-                const RenderTint color = ramp ? RenderTint{0.99f,0.74f,0.42f,1} : RenderTint{0.12f,0.08f,0.09f,1};
-                const float start = ramp ? size * 0.33f : 0, length = ramp ? size * 0.34f : size;
-                if (d == North) rectangle(x + start, y + size - 1, length, 2, color);
-                else rectangle(x + size - 1, y + start, 2, length, color);
-            }
         }
         if (!approach_.empty())
         {

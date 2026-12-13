@@ -29,6 +29,8 @@ public:
     void ToggleDebug();
     void CycleAtlas();
     void ToggleNationalAtlas();
+    void ToggleLocalAtlas();
+    bool CloseAtlas();
     void TogglePreviewSize();
     void SelectRegion(int dx, int dy);
     bool ZoomWorldAtlas(int direction);
@@ -119,6 +121,8 @@ private:
         VillageMap villages;
         Point player;
         std::uint64_t seed;
+        bool fullMap;
+        int regionX, regionY;
     };
     std::optional<RegionalState> regionalState_;
     std::filesystem::path assetDirectory_;

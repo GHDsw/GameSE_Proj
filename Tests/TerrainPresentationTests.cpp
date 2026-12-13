@@ -3,6 +3,7 @@
 #include <limits>
 #include "../SimpleGame/World/TerrainPresentation.h"
 #include "../SimpleGame/World/TerrainOcclusion.h"
+#include "../SimpleGame/World/NationalAtlas.h"
 #include "../SimpleGame/World/ViewProjection.h"
 int main()
 {
@@ -49,6 +50,22 @@ int main()
         "shared edges and planes do not trigger fading");
     check(world::CoversFooting(farSlope, slope) && !world::CoversFooting(nearSlope, slope),
         "footing visibility compares depth along a ramp");
+    for (const auto& [width, height] : {std::pair{800.0f, 800.0f}, std::pair{1400.0f, 540.0f}, std::pair{480.0f, 900.0f}})
+    {
+        const auto fit = wuxia::FitNationalAtlas(width, height);
+        const float marker = 6.0f;
+        const auto visible = [&](wuxia::AtlasGeoPoint location)
+        {
+            const auto point = fit.Project(location);
+            return std::abs(point.x) + marker < width * 0.5f &&
+                point.y - marker > -height * 0.5f && point.y + marker < height * 0.5f;
+        };
+        for (const auto& city : wuxia::citySites)
+            check(visible({city.longitude, city.latitude}), "the entire city marker is within the atlas viewport");
+        check(std::all_of(std::begin(wuxia::mainlandOutline), std::end(wuxia::mainlandOutline), visible) &&
+            std::all_of(std::begin(wuxia::hainanOutline), std::end(wuxia::hainanOutline), visible),
+            "the complete mainland and Hainan outlines are inside the atlas frame");
+    }
     if (failures == 0) std::cout << "Terrain presentation tests passed.\n";
     return failures != 0;
 }

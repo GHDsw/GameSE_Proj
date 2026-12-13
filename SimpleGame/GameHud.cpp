@@ -470,10 +470,10 @@ void GameHud::DrawNpcLabels(const std::vector<NpcHeadLabel>& labels, int width, 
         }
         drawText(entry->role, y, nameHeight, ui.body, text);
         y += nameHeight;
-        auto affinity = std::wstring(L"호감도 ");
+        auto affinity = std::wstring(L"♥ ");
         if (!entry->affinity) affinity += L"—";
         else affinity += (*entry->affinity > 0 ? L"+" : L"") + std::to_wstring(*entry->affinity);
-        drawText(affinity, y, affinityHeight, ui.captionFont, jade);
+        drawText(affinity, y, affinityHeight, ui.captionFont, RGB(246, 156, 162));
         y += affinityHeight + 2;
         const int start = (box.left + box.right - barWidth) / 2;
         const auto meter = [&](int value, int maximum, int y, COLORREF color)

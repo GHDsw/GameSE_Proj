@@ -185,6 +185,7 @@
     <ClInclude Include="World\NationalAtlas.h" />
     <ClInclude Include="World\NationalRoads.h" />
     <ClInclude Include="World\ContinuousWorld.h" />
+    <ClInclude Include="World\BanditEncounters.h" />
     <ClInclude Include="World\CompoundLayout.h" />
     <ClInclude Include="World\ModulePrototype.h" />
     <ClInclude Include="World\Hydrology.h" />
@@ -229,6 +230,7 @@
     <ClCompile Include="World\CityLayout.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\NationalRoads.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\ContinuousWorld.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="World\BanditEncounters.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\Affinity.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillagePopulation.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\VillageMap.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
@@ -266,6 +268,7 @@
       <FactionAssets Include="$(ProjectDir)Assets\FactionTerrain\*.bin;$(ProjectDir)Assets\FactionTerrain\*.txt" />
       <RuntimeAssets Include="$(ProjectDir)Assets\NationalRoadElevation.bin" />
       <RuntimeAssets Include="$(ProjectDir)Assets\ContinuousWorld.bin" />
+      <RuntimeAssets Include="$(ProjectDir)Assets\WaterwayCells.bin" />
     </ItemGroup>
     <Copy SourceFiles="@(RuntimeShaders)" DestinationFolder="$(OutDir)Shaders" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(RuntimeAssets)" DestinationFolder="$(OutDir)Assets" SkipUnchangedFiles="true" />

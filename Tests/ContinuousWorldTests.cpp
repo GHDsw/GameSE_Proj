@@ -1,3 +1,4 @@
+#include "../SimpleGame/World/BanditEncounters.h"
 #include "../SimpleGame/World/CityLayout.h"
 #include "../SimpleGame/World/ContinuousWorld.h"
 #include "../SimpleGame/World/SettlementPopulation.h"
@@ -13,6 +14,68 @@ using namespace wuxia;
 using Cell = ContinuousWorld::Cell;
 void Check(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
 Cell Neighbor(Cell cell, int d) { return {cell.first + directionX[d], cell.second + directionY[d]}; }
+
+void CheckBanditEncounters(const ContinuousWorld& world, const std::vector<Cell>& roads)
+{
+    constexpr auto seed = 20261116;
+    BanditEncounters encounters("SimpleGame/Assets/WaterwayCells.bin");
+    auto map = ModuleMap::Stream(seed, [&](auto x, auto y) -> std::optional<TerrainPlacement>
+    {
+        if (Cell{x, y} == BanditEncounters::ferryDeck) return TerrainPlacement{};
+        return world.TerrainAt(x, y);
+    });
+    const auto regionAt = [](Cell cell) { return Cell{VillageRegionAt(cell.first), VillageRegionAt(cell.second)}; };
+    const auto prepare = [&](Cell region)
+    {
+        map.PrepareExpansionBlock(region.first * villageRegionSize, region.second * villageRegionSize, villageRegionSize);
+        encounters.Prepare(world, map, {}, seed, region);
+    };
+    std::set<Cell> tested;
+    int roadBands = 0, mountainCamps = 0, riverCamps = 0;
+    const auto deckRegion = regionAt(BanditEncounters::ferryDeck);
+    for (const auto road : roads)
+    {
+        const auto region = regionAt(road);
+        if (region == deckRegion || !tested.insert(region).second) continue;
+        prepare(region);
+        const auto& encounter = encounters.All().at(region);
+        if (!encounter) continue;
+        const auto& tile = map.Modules()[encounter->tile];
+        for (const auto& bandit : encounter->bandits)
+        {
+            const auto ground = map.Sample(bandit.position);
+            Check(ground && ground->module == encounter->tile, "bandit placed inside an obstacle or off its tile");
+        }
+        if (encounter->camp)
+        {
+            Check(!world.RoadsAt({tile.x, tile.y}) && map.CompoundFootprints(encounter->tile), "camp overlaps a road or has no buildings");
+            bool connected = false;
+            for (int d = North; d <= West; ++d)
+                connected |= map.Seam(encounter->tile, d) == SeamKind::Flat && world.RoadsAt(Neighbor({tile.x, tile.y}, d));
+            Check(connected, "camp is not walkable from the road");
+            if (encounter->kind == BanditKind::River) ++riverCamps;
+            else if (encounter->kind == BanditKind::Mountain) ++mountainCamps;
+        }
+        else if (encounter->kind == BanditKind::Road) ++roadBands;
+        if (roadBands >= 3 && mountainCamps >= 3 && riverCamps >= 3) break;
+    }
+    Check(roadBands >= 3 && mountainCamps >= 3 && riverCamps >= 3, "bandit encounter distribution missing");
+
+    prepare(deckRegion);
+    const auto& deck = BanditEncounters::ferryDeck;
+    const auto tile = map.IndexAt(deck.first, deck.second).value();
+    auto* ambush = encounters.At(map, tile);
+    Check(ambush && ambush->kind == BanditKind::River && ambush->Remaining() == 2, "missing river boarding encounter");
+    const auto player = map.Center(tile);
+    int damage = 0;
+    for (int frame = 0; frame < 50; ++frame) damage += AdvanceBandits(map, *ambush, player, 0.05);
+    Check(damage > 0, "river bandits did not reach the player");
+    for (int hit = 0; hit < 6; ++hit) Check(HitBandit(*ambush, player, {1, 0}, Strike::Hit), "river bandit cannot be struck");
+    prepare(deckRegion);
+    Check(encounters.At(map, tile)->Remaining() == 0, "cleared encounter respawned on a revisit");
+    std::cout << "Bandit regions: " << roadBands << " roadside encounters, " << mountainCamps << " mountain camps, "
+        << riverCamps << " river camps; boarding combat and revisit passed\n";
+}
 
 void CheckRoundTrip(const ModuleMap& map, Resident resident)
 {
@@ -185,6 +248,7 @@ int main()
                 [&](auto x, auto y) { return world.RoadsAt({x, y}); });
         }
         Check(!villages.villages.empty(), "no roadside villages generated around Kaifeng");
+        CheckBanditEncounters(world, queue);
         for (const auto& village : villages.villages)
         {
             Check(villages.approach.count(village.center) != 0, "village has no entry road");

@@ -45,6 +45,7 @@
     <ClInclude Include="World\NationalAtlas.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\NationalRoads.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\ContinuousWorld.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClInclude Include="World\BanditEncounters.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\CompoundLayout.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\ModulePrototype.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClCompile Include="World\ModuleMap.cpp"><Filter>소스 파일</Filter></ClCompile>
@@ -52,6 +53,7 @@
     <ClCompile Include="World\CityLayout.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\NationalRoads.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\ContinuousWorld.cpp"><Filter>소스 파일</Filter></ClCompile>
+    <ClCompile Include="World\BanditEncounters.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\Affinity.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="DebugPanel.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\VillagePopulation.cpp"><Filter>소스 파일</Filter></ClCompile>

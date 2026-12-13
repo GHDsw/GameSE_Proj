@@ -2,6 +2,7 @@
 
 #include "../Scene/Actor.h"
 #include "../DebugPanel.h"
+#include "BanditEncounters.h"
 #include "CityLayout.h"
 #include "CompoundLayout.h"
 #include "ContinuousWorld.h"
@@ -70,6 +71,9 @@ private:
     void RefreshWorldAtlas();
     void Attack(Strike kind);
     void MoveEnemy(double seconds);
+    void UpdateBandits(double seconds);
+    bool UseFerry(ContinuousWorld::Cell cell);
+    void RenderBandits(Renderer& renderer, const world::CameraView& camera) const;
     void InteractWithResident(bool help);
     Resident* FindResident(const Ground& ground, double range, std::optional<Strike> strike = {});
     std::size_t DestinationCount() const;
@@ -121,6 +125,11 @@ private:
     std::vector<std::wstring> residentFeedback_;
     std::optional<MacroTerrain> macro_;
     std::unique_ptr<ContinuousWorld> continuous_;
+    std::unique_ptr<BanditEncounters> bandits_;
+    std::optional<ContinuousWorld::Cell> ferryDestination_;
+    int travelHealth_ = 100;
+    bool ferryCleared_ = false;
+    unsigned ferryTrips_ = 0;
     std::map<std::size_t, const CitySite*> continuousCityPlots_;
     std::vector<MacroTerrain> expansionTemplates_;
     std::vector<std::vector<std::size_t>> routes_;

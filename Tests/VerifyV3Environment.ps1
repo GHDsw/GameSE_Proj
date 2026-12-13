@@ -28,7 +28,7 @@ try {
             $v3Sources += @('SimpleGame/World/Affinity.cpp','SimpleGame/World/VillagePopulation.cpp','SimpleGame/World/VillageMap.cpp','SimpleGame/World/CompoundLayout.cpp','SimpleGame/World/CityLayout.cpp','SimpleGame/World/NationalRoads.cpp')
         }
         if ($v3Test -eq 'ContinuousWorldTests') {
-            $v3Sources += @('SimpleGame/World/ContinuousWorld.cpp','SimpleGame/World/Affinity.cpp','SimpleGame/World/VillagePopulation.cpp','SimpleGame/World/VillageMap.cpp','SimpleGame/World/SettlementPopulation.cpp','SimpleGame/World/CityLayout.cpp','SimpleGame/World/CompoundLayout.cpp')
+            $v3Sources += @('SimpleGame/World/ContinuousWorld.cpp','SimpleGame/World/BanditEncounters.cpp','SimpleGame/World/Affinity.cpp','SimpleGame/World/VillagePopulation.cpp','SimpleGame/World/VillageMap.cpp','SimpleGame/World/SettlementPopulation.cpp','SimpleGame/World/CityLayout.cpp','SimpleGame/World/CompoundLayout.cpp')
         }
         if ($v3Test -in @('ModuleMapTests','MacroTerrainTests','FarDemTests','ContinuousWorldTests')) { $v3Sources += 'SimpleGame/World/ModuleMap.cpp' }
         if ($v3Test -in @('MacroTerrainTests','FarDemTests')) { $v3Sources += 'SimpleGame/World/MacroTerrain.cpp' }

@@ -108,6 +108,8 @@ void Box(Rect rect, double low, double high, RenderTint color, Draw draw)
 }
 
 struct CompoundPalette { RenderTint stone, wall, roof; };
+CompoundBuilding CampBuilding(BanditKind kind)
+{ return {{}, kind == BanditKind::River ? 2.3 : 3.4, 1.2}; }
 constexpr std::array<CompoundPalette, 6> compoundPalettes{{
     {{0.61f,0.67f,0.65f,1}, {0.63f,0.28f,0.19f,1}, {0.20f,0.34f,0.34f,1}},
     {{0.70f,0.61f,0.48f,1}, {0.68f,0.34f,0.19f,1}, {0.50f,0.30f,0.16f,1}},
@@ -414,7 +416,18 @@ unsigned ModulePrototype::ContinuousRoads(std::size_t index) const
 void ModulePrototype::GenerateContinuous(std::uint64_t seed)
 {
     if (!continuous_) continuous_ = std::make_unique<ContinuousWorld>(assetDirectory_ / "ContinuousWorld.bin");
-    map_ = ModuleMap::Stream(seed, [this](auto x, auto y) { return continuous_->TerrainAt(x, y); });
+    if (!bandits_) bandits_ = std::make_unique<BanditEncounters>(assetDirectory_ / "WaterwayCells.bin");
+    bandits_->Reset();
+    ferryCleared_ = false;
+    ferryTrips_ = 0;
+    travelHealth_ = 100;
+    map_ = ModuleMap::Stream(seed, [this](auto x, auto y) -> std::optional<TerrainPlacement>
+    {
+        const auto& deck = BanditEncounters::ferryDeck;
+        if (ContinuousWorld::Cell{x, y} == deck) return TerrainPlacement{};
+        if (std::abs(x - deck.first) <= 1 && std::abs(y - deck.second) <= 1) return {};
+        return continuous_->TerrainAt(x, y);
+    });
     seed_ = seed;
     villageMap_ = {};
     city_ = {};
@@ -482,6 +495,7 @@ void ModulePrototype::MoveToContinuousCell(ContinuousWorld::Cell cell)
     const auto index = map_.IndexAt(cell.first, cell.second);
     if (!index) return;
     player_ = map_.Center(*index);
+    ferryDestination_.reset();
     destinationsOpen_ = false;
     atlasMode_ = 0;
     strikeTimer_ = 0;
@@ -533,6 +547,19 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         const auto& model = ModuleMap::Template(instance.templateId);
         const auto center = map_.Center(cell);
         const auto level = map_.Level(cell);
+        const auto* encounter = bandits_ ? bandits_->At(map_, cell) : nullptr;
+        if (encounter && ContinuousWorld::Cell{instance.x, instance.y} == BanditEncounters::ferryDeck)
+        {
+            Plate({center.x - 48, center.y - 48, center.x + 48, center.y + 48}, level - 0.8,
+                {0.18f,0.39f,0.47f,1}, draw);
+            Box({center.x - 16, center.y - 16, center.x + 16, center.y + 16}, level - 0.6, level,
+                {0.43f,0.29f,0.19f,1}, draw);
+            for (int x = -14; x <= 14; x += 4)
+                Plate({center.x + x, center.y - 16, center.x + x + 0.12, center.y + 16}, level + 0.02,
+                    {0.59f,0.43f,0.28f,1}, draw);
+            recordOccluder(groundStart, cell, true);
+            return;
+        }
         const bool villagePlot = cell < villageMap_.occupiedPlots.size() && villageMap_.occupiedPlots[cell];
         const auto colorHeight = (std::max)(0.0, level);
         const auto warmth = static_cast<float>(colorHeight / (colorHeight + 6));
@@ -676,6 +703,23 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             }
             return;
         }
+        if (encounter && encounter->camp)
+        {
+            const bool river = encounter->kind == BanditKind::River;
+            const auto walls = river ? RenderTint{0.38f,0.37f,0.27f,1} : RenderTint{0.46f,0.29f,0.20f,1};
+            const auto roof = river ? RenderTint{0.18f,0.35f,0.40f,1} : RenderTint{0.37f,0.21f,0.16f,1};
+            Plate({center.x - 11, center.y - 10, center.x + 11, center.y + 10}, level + 0.01,
+                Shade(walls, 1.32f), draw);
+            recordOccluder(groundStart, cell, true);
+            for (const auto footprint : *map_.CompoundFootprints(cell))
+            {
+                const auto objectStart = count();
+                DrawCompoundBuilding(footprint, level, CampBuilding(encounter->kind),
+                    {Shade(walls, 0.68f), walls, roof}, draw);
+                recordOccluder(objectStart, cell, false);
+            }
+            return;
+        }
         recordOccluder(groundStart, cell, true);
         for (const auto obstacle : model.obstacles)
         {
@@ -718,12 +762,19 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         Plate({floor.right - 0.15, floor.bottom, floor.right, floor.top}, level + 0.03, line, draw);
         if (const auto* footprints = map_.CompoundFootprints(cell))
         {
-            const auto plot = compounds_.plots.find(cell);
-            const auto& plan = plot == compounds_.plots.end() ? GetCityPlotPlan(city_.plots.at(cell).use)
-                : GetCompoundPlotPlan(activeSites_[plot->second.site].profile.style, plot->second.use);
-            for (std::size_t i = 0; i < footprints->size(); ++i)
-                Plate((*footprints)[i], level + plan.buildings[i].wallHeight + plan.buildings[i].roofHeight + 0.25,
-                    {1, 0.42f, 0.31f, 0.40f}, draw);
+            const CompoundPlotPlan* plan = nullptr;
+            if (const auto plot = compounds_.plots.find(cell); plot != compounds_.plots.end())
+                plan = &GetCompoundPlotPlan(activeSites_[plot->second.site].profile.style, plot->second.use);
+            else if (const auto city = city_.plots.find(cell); city != city_.plots.end())
+                plan = &GetCityPlotPlan(city->second.use);
+            const auto* camp = bandits_ ? bandits_->At(map_, cell) : nullptr;
+            if (plan || (camp && camp->camp))
+                for (std::size_t i = 0; i < footprints->size(); ++i)
+                {
+                    const auto building = plan ? plan->buildings[i] : CampBuilding(camp->kind);
+                    Plate((*footprints)[i], level + building.wallHeight + building.roofHeight + 0.25,
+                        {1, 0.42f, 0.31f, 0.40f}, draw);
+                }
         }
         else
         {
@@ -852,6 +903,7 @@ void ModulePrototype::PrepareContinuous()
             if (continuous_->HasRoadsInRegion(key))
                 PrepareExpandedVillage(villageMap_, map_, seed_, key.first, key.second,
                     [this](auto x, auto y) { return continuous_->RoadsAt({x, y}); });
+            bandits_->Prepare(*continuous_, map_, villageMap_, seed_, key);
             expansionGeometry_.emplace(key, BuildGeometry(x, y, continuousBlock, continuousBlock, false));
         }
     lastDrawBlock_ = current;
@@ -876,6 +928,7 @@ void ModulePrototype::Tick(double seconds, world::MovementInput input)
     }
     strikeTimer_ = (std::max)(0.0, strikeTimer_ - seconds);
     MoveEnemy(seconds);
+    if (bandits_) UpdateBandits(seconds);
     if (continuous_ && lastDrawBlock_)
         VisitResidentBlocks(settlementResidents_, *lastDrawBlock_, continuousRadius + residentRouteBlockReach,
             [&](Resident& resident) { AdvanceResident(map_, resident, seconds); });
@@ -897,6 +950,25 @@ void ModulePrototype::MoveEnemy(double seconds)
     enemy_ = map_.Move(enemy_, {delta.x * step, delta.y * step});
 }
 
+void ModulePrototype::UpdateBandits(double seconds)
+{
+    const auto ground = map_.Sample(player_);
+    auto* encounter = ground ? bandits_->At(map_, ground->module) : nullptr;
+    if (!encounter) return;
+    const auto damage = AdvanceBandits(map_, *encounter, player_, seconds);
+    if (!damage) return;
+    travelHealth_ -= damage;
+    if (travelHealth_ > 0)
+    {
+        residentFeedback_ = {std::wstring(BanditName(encounter->kind)) + L"의 공격  ·  피해 " + std::to_wstring(damage)};
+        return;
+    }
+    const auto& city = GetCity(CityId::kaifeng);
+    MoveToContinuousCell(ContinuousWorld::At(city.latitude, city.longitude));
+    travelHealth_ = 100;
+    residentFeedback_ = {L"습격에 쓰러져 개봉에서 회복했습니다."};
+}
+
 void ModulePrototype::Attack(Strike kind)
 {
     strike_ = kind; strikeOrigin_ = player_; strikeFacing_ = facing_;
@@ -910,6 +982,18 @@ void ModulePrototype::Attack(Strike kind)
     }
     const auto playerGround = map_.Sample(player_);
     if (!playerGround) return;
+    if (bandits_)
+        if (auto* encounter = bandits_->At(map_, playerGround->module))
+            if (const auto* hit = HitBandit(*encounter, player_, facing_, kind))
+            {
+                const auto remaining = encounter->Remaining();
+                const auto& cell = map_.Modules()[encounter->tile];
+                if (remaining == 0 && ContinuousWorld::Cell{cell.x, cell.y} == BanditEncounters::ferryDeck)
+                    ferryCleared_ = true;
+                residentFeedback_ = {std::wstring(BanditName(encounter->kind)) +
+                    (hit->health ? L" 명중  ·  체력 " + std::to_wstring(hit->health) : L" 격퇴")};
+                return;
+            }
     auto* hit = FindResident(*playerGround, 8, kind);
     if (!hit) return;
     --hit->health;
@@ -1041,6 +1125,31 @@ void ModulePrototype::ReturnToRegion()
         player_ = map_.Center(JianghuCityCell(*fromCity, map_.Settings().width, map_.Settings().depth));
 }
 
+bool ModulePrototype::UseFerry(ContinuousWorld::Cell cell)
+{
+    const auto& shores = ContinuousWorld::ferryShore;
+    if (cell == BanditEncounters::ferryDeck)
+    {
+        if (!ferryCleared_)
+        {
+            residentFeedback_ = {L"수적을 격퇴하면 항해를 계속할 수 있습니다."};
+            return true;
+        }
+        MoveToContinuousCell(ferryDestination_.value_or(shores[0]));
+        return true;
+    }
+    if (cell != shores[0] && cell != shores[1]) return false;
+    const auto destination = cell == shores[0] ? shores[1] : shores[0];
+    if (ferryCleared_ || (seed_ + ++ferryTrips_) % 3 != 2) MoveToContinuousCell(destination);
+    else
+    {
+        MoveToContinuousCell(BanditEncounters::ferryDeck);
+        ferryDestination_ = destination;
+        residentFeedback_ = {L"수적이 배에 올라탔습니다."};
+    }
+    return true;
+}
+
 bool ModulePrototype::UseCityEntrance()
 {
     const auto ground = map_.Sample(player_);
@@ -1048,11 +1157,7 @@ bool ModulePrototype::UseCityEntrance()
     if (continuous_)
     {
         const auto& module = map_.Modules()[ground->module];
-        const ContinuousWorld::Cell position{module.x, module.y};
-        const auto& shores = ContinuousWorld::ferryShore;
-        if (position != shores[0] && position != shores[1]) return false;
-        MoveToContinuousCell(position == shores[0] ? shores[1] : shores[0]);
-        return true;
+        return UseFerry({module.x, module.y});
     }
     if (localRoad_)
     {
@@ -1570,7 +1675,7 @@ DebugPanelData ModulePrototype::Diagnostics() const
         {
             panel.heading = L"주변 도로와 거점";
             panel.rows.clear();
-            panel.feedback = {L"금색 도로  ·  보라색 마을  ·  청록색 거점"};
+            panel.feedback = {L"금색 도로  ·  보라색 마을  ·  청록색 거점", L"청색 수로  ·  붉은색 도적 출몰지"};
             panel.controls = L"F9/Esc 닫기   F4 전국 지도";
             return panel;
         }
@@ -1660,8 +1765,15 @@ DebugPanelData ModulePrototype::Diagnostics() const
         if (continuous_)
         {
             const ContinuousWorld::Cell current{module.x, module.y};
+            if (const auto* encounter = bandits_->At(map_, ground->module))
+            {
+                add(encounter->camp ? CampName(encounter->kind) : BanditName(encounter->kind),
+                    L"  ·  남은 적 ", encounter->Remaining(), L"  ·  내 체력 ", travelHealth_, L"/100");
+                if (encounter->Remaining()) panel.controls = L"1 참  2 관  3 타   WASD 이동";
+            }
             if (current == ContinuousWorld::ferryShore[0] || current == ContinuousWorld::ferryShore[1])
                 panel.controls = L"E 해협 나루 건너기   F4 지도";
+            if (current == BanditEncounters::ferryDeck && ferryCleared_) panel.controls = L"E 항해 계속하기";
         }
     }
     return panel;
@@ -1813,7 +1925,9 @@ void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& 
 
 void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraView& camera) const
 {
-    if (atlasMode_ || (villageMap_.villages.empty() && settlementResidents_.empty())) return;
+    if (atlasMode_) return;
+    if (bandits_) RenderBandits(renderer, camera);
+    if (villageMap_.villages.empty() && settlementResidents_.empty()) return;
     const double height = PlayerHeight();
     constexpr std::array<RenderTint, static_cast<std::size_t>(NpcRole::Leader) + 1> coats{{
         {0.67f,0.38f,0.31f,1}, {0.29f,0.39f,0.49f,1}, {0.57f,0.68f,0.55f,1}, {0.75f,0.58f,0.29f,1},
@@ -1847,6 +1961,35 @@ void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraVie
         VisitResidentBlocks(settlementResidents_, *lastDrawBlock_, continuousRadius + residentRouteBlockReach, drawResident);
     for (const auto& village : villageMap_.villages)
         for (const auto& resident : village.residents) drawResident(resident);
+}
+
+void ModulePrototype::RenderBandits(Renderer& renderer, const world::CameraView& camera) const
+{
+    const auto height = PlayerHeight();
+    constexpr RenderTint coats[]{{0.67f,0.23f,0.22f,1}, {0.76f,0.34f,0.16f,1}, {0.25f,0.47f,0.72f,1}};
+    for (const auto& [key, mesh] : expansionGeometry_)
+    {
+        const auto found = bandits_->All().find(key);
+        if (found == bandits_->All().end() || !found->second) continue;
+        const auto& encounter = *found->second;
+        for (const auto& bandit : encounter.bandits)
+        {
+            if (bandit.health <= 0) continue;
+            const auto ground = map_.Sample(bandit.position);
+            if (!ground) continue;
+            const auto p = bandit.position;
+            const auto screen = world::ProjectElevated(static_cast<float>(p.x - player_.x),
+                static_cast<float>(p.y - player_.y), static_cast<float>(ground->elevation - height), camera.pixelsPerMeter);
+            if (std::abs(screen.x) > camera.width * 0.5f + 30 || std::abs(screen.y) > camera.height * 0.5f + 30) continue;
+            const auto tint = coats[static_cast<std::size_t>(encounter.kind)];
+            DrawFigureMesh(renderer, camera, player_, height, p, ground->elevation, true, [&](const auto& draw)
+            {
+                const auto h = ground->elevation;
+                Wall({p.x-0.44,p.y+0.44}, {p.x+0.44,p.y-0.44}, h, h, h+1.4, h+1.4, tint, draw);
+                Wall({p.x-0.30,p.y+0.30}, {p.x+0.30,p.y-0.30}, h+1.4, h+1.4, h+1.97, h+1.97, Shade(tint, 0.60f), draw);
+            });
+        }
+    }
 }
 
 void ModulePrototype::RenderWorldAtlas(Renderer& renderer, const world::CameraView& camera) const
@@ -1972,6 +2115,8 @@ void ModulePrototype::RenderContinuousLocalAtlas(Renderer& renderer, const world
     {
         const auto worldX = current.x + dx, worldY = current.y + dy;
         const float x = dx * size, y = dy * size;
+        if (bandits_->RiverAt({worldX, worldY}))
+            rectangle(x - line, y - line, 2 * line, 2 * line, {0.28f,0.62f,0.76f,1});
         auto links = continuous_->RoadsAt({worldX, worldY});
         if (const auto index = map_.IndexAt(worldX, worldY))
         {
@@ -1997,6 +2142,15 @@ void ModulePrototype::RenderContinuousLocalAtlas(Renderer& renderer, const world
         mark(module.x, module.y, 3, {0.92f,0.49f,0.84f,1});
     }
     for (const auto& shore : ContinuousWorld::ferryShore) mark(shore.first, shore.second, 4, {0.29f,0.69f,0.87f,1});
+    for (const auto& [key, mesh] : expansionGeometry_)
+    {
+        const auto found = bandits_->All().find(key);
+        if (found == bandits_->All().end() || !found->second) continue;
+        const auto& encounter = *found->second;
+        const auto& cell = map_.Modules()[encounter.tile];
+        mark(cell.x, cell.y, encounter.camp ? 3.6f : 2.6f, encounter.Remaining() > 0
+            ? RenderTint{0.94f,0.35f,0.28f,1} : RenderTint{0.55f,0.45f,0.44f,1});
+    }
     mark(current.x, current.y, 3, {1,1,1,1});
 }
 

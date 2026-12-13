@@ -121,15 +121,11 @@ CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout&
             else if ((site.id == CityId::xiangyang && y > 0) || std::abs(y) <= 2 || std::abs(x) <= 2)
                 use = CityUse::Shops;
 
-            auto& plot = city.plots.emplace(cell, CityPlot{use}).first->second;
-            for (int d = North; d <= West; ++d)
-            {
-                const auto nx = x + directionX[d], ny = y + directionY[d];
-                if (std::abs(nx) > site.halfWidth || std::abs(ny) > site.halfDepth
-                    || map.Seam(cell, d) == SeamKind::Closed) continue;
-                const bool arterial = nx == x ? avenueX(x) : avenueY(y);
-                if (arterial && !compounds.plots.count(*map.Neighbor(cell, d))) plot.streets |= Port(d);
-            }
+            const auto terrain = map.Modules()[cell].terrain;
+            const bool edge = std::abs(x) >= site.halfWidth - 1 || std::abs(y) >= site.halfDepth - 1;
+            if (edge && (use == CityUse::Housing || use == CityUse::Shops)
+                && (terrain == TerrainKind::Cliff || terrain == TerrainKind::Gorge)) continue;
+            city.plots.emplace(cell, CityPlot{use});
             std::vector<Rect> footprints;
             const auto turns = use == CityUse::Housing || use == CityUse::Shops
                 ? static_cast<unsigned>((x + 2 * y + 32) % 4) : 0u;
@@ -137,6 +133,19 @@ CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout&
                 footprints.push_back(ModuleMap::Rotate(building.footprint, turns));
             map.SetCompoundFootprints(cell, std::move(footprints));
         }
+    for (auto& [cell, plot] : city.plots)
+    {
+        const auto& module = map.Modules()[cell];
+        const auto x = static_cast<int>(module.x) - settings.width / 2;
+        const auto y = static_cast<int>(module.y) - settings.depth / 2;
+        for (int d = North; d <= West; ++d)
+        {
+            const auto next = map.Neighbor(cell, d);
+            const bool arterial = directionX[d] == 0 ? avenueX(x) : avenueY(y);
+            if (arterial && next && city.plots.count(*next) && map.Seam(cell, d) != SeamKind::Closed)
+                plot.streets |= Port(d);
+        }
+    }
     return city;
 }
 

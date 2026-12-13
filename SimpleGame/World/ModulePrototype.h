@@ -59,6 +59,7 @@ private:
     bool OpenFactionRegion(const GeographicSite& site);
     bool OpenRegion(const char* asset, const GeographicSite* faction, const CitySite* city);
     bool OpenRoad(std::size_t road);
+    void SaveRoadVillages();
     void SwitchRegion(MacroTerrain terrain, const GeographicSite* faction, const CitySite* city,
         std::optional<std::size_t> road = {});
     bool InLocalRegion() const { return localFaction_ || localCity_ || localRoad_; }
@@ -109,6 +110,7 @@ private:
     std::vector<std::size_t> availableRoads_;
     const CitySite* localCity_ = nullptr;
     std::optional<std::size_t> localRoad_;
+    std::map<std::pair<std::size_t, std::uint64_t>, VillageMap> visitedRoadVillages_;
     CityId nationalCity_ = CityId::kaifeng;
     const GeographicSite* localFaction_ = nullptr;
     struct RegionalState

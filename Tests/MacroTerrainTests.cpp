@@ -585,7 +585,8 @@ int main()
             const std::vector<std::size_t> anchors(cityPoints.end() - factions.size(), cityPoints.end());
             const auto cityCompounds = CheckCompounds(cityPreview, anchors, CompoundProfiles(factions));
             const auto city = PlaceCity(site, cityPreview.map, cityCompounds);
-            Require(city.plots.size() >= 81 && cityCompounds.sites.size() == factions.size(),
+            const auto plannedArea = static_cast<std::size_t>((2 * site.halfWidth + 1) * (2 * site.halfDepth + 1));
+            Require(city.plots.size() >= plannedArea / 2 && cityCompounds.sites.size() == factions.size(),
                 "city layouts have wards and their authored number of faction compounds");
             Require(city.plots.at(city.gate).use == CityUse::SouthGate && city.plots.at(city.market).use == CityUse::Market
                 && cityPreview.map.Sample(cityPreview.map.Edge(city.gate, South, 5.5)), "gate spawn and market are inside the city");
@@ -610,7 +611,7 @@ int main()
                 if (reachableCities.insert(next).second) cityQueue.push_back(next);
             }
         Require(reachableCities.size() == std::size(citySites), "all cities are reachable from Kaifeng");
-        std::size_t ferries = 0;
+        std::size_t ferries = 0, roadVillages = 0, inhabitedCorridors = 0;
         for (std::size_t i = 0; i < std::size(cityRoads); ++i)
         {
             const auto& road = cityRoads[i];
@@ -622,8 +623,32 @@ int main()
             Require(corridor.front() == ends.front() && corridor.back() == ends.back() &&
                 preview.map.Sample(preview.map.Center(ends.front())) && preview.map.Sample(preview.map.Center(ends.back())),
                 "each road DEM generates a walkable corridor with matching endpoints");
+            const auto settlementsOnRoad =
+                GenerateVillages(preview.map, RoadVillageSeed(road, 20261116), {}, {}, corridor, ends);
+            roadVillages += settlementsOnRoad.villages.size();
+            inhabitedCorridors += !settlementsOnRoad.villages.empty();
+            const auto corridorRoads = BuildSettlementRoads(preview.map, corridor, settlementsOnRoad);
+            std::vector<bool> connected(corridorRoads.size());
+            std::vector<std::size_t> walk{ends.front()};
+            connected[ends.front()] = true;
+            for (std::size_t step = 0; step < walk.size(); ++step)
+                for (int d = North; d <= West; ++d)
+                    if (corridorRoads[walk[step]] & Port(d))
+                    {
+                        const auto to = preview.map.Neighbor(walk[step], d);
+                        Require(to && preview.map.Seam(walk[step], d) != SeamKind::Closed
+                            && (corridorRoads[*to] & Port(Opposite(d))), "road and branch masks respect the terrain");
+                        if (!connected[*to]) { connected[*to] = true; walk.push_back(*to); }
+                    }
+            Require(connected[ends.back()], "the visible road reaches the opposite city");
+            for (const auto& village : settlementsOnRoad.villages)
+                Require(connected[village.center] && village.kind != VillageKind::Unspecified &&
+                    village.center != ends.front() && village.center != ends.back(), "villages are linked from the road");
         }
         Require(ferries == 1, "one mainland-to-Hainan ferry connection");
+        Require(inhabitedCorridors > reachableCities.size() / 2, "road village generation applies broadly across China");
+        std::cout << "National roads: " << reachableCities.size() << " cities, " << std::size(cityRoads)
+            << " links, " << roadVillages << " villages across " << inhabitedCorridors << " corridors.\n";
         std::set<std::string_view> factionIds;
         for (const auto& site : factionSites)
         {

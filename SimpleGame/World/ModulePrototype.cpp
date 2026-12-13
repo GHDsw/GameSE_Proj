@@ -326,7 +326,13 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     }
     if (localCity_) city_ = PlaceCity(*localCity_, map_, compounds_);
     const bool regionalRoad = macro_ && world_ == ModuleWorld::Jianghu && fullMap_ && !InLocalRegion();
-    if (regionalRoad)
+    if (localRoad_)
+    {
+        const auto& settings = map_.Settings();
+        villageMap_ = GenerateVillages(map_, RoadVillageSeed(cityRoads[*localRoad_], seed), {}, {},
+            routes_.front(), RoadWaypoints(settings.width, settings.depth));
+    }
+    else if (regionalRoad)
     {
         const auto& settings = map_.Settings();
         for (const auto& site : citySites)
@@ -847,6 +853,7 @@ bool ModulePrototype::OpenRegion(const char* asset, const GeographicSite* factio
 void ModulePrototype::SwitchRegion(MacroTerrain terrain, const GeographicSite* faction, const CitySite* city,
     std::optional<std::size_t> road)
 {
+    SaveRoadVillages();
     if (!regionalState_) regionalState_ = RegionalState{std::move(*macro_), std::move(villageMap_), player_, seed_};
     macro_ = std::move(terrain);
     localFaction_ = faction;
@@ -856,6 +863,11 @@ void ModulePrototype::SwitchRegion(MacroTerrain terrain, const GeographicSite* f
     if (city) nationalCity_ = city->id;
     atlasMode_ = 0;
     Regenerate(seed_);
+}
+
+void ModulePrototype::SaveRoadVillages()
+{
+    if (localRoad_) visitedRoadVillages_.insert_or_assign(std::make_pair(*localRoad_, seed_), std::move(villageMap_));
 }
 
 bool ModulePrototype::OpenRoad(std::size_t road)
@@ -870,6 +882,8 @@ bool ModulePrototype::OpenRoad(std::size_t road)
         return false;
     }
     SwitchRegion(std::move(terrain), nullptr, nullptr, road);
+    if (auto saved = visitedRoadVillages_.extract(std::make_pair(road, seed_)); !saved.empty())
+        villageMap_ = std::move(saved.mapped());
     player_ = map_.Center(departure == cityRoads[road].first ? routes_.front().front() : routes_.front().back());
     return true;
 }
@@ -877,6 +891,7 @@ bool ModulePrototype::OpenRoad(std::size_t road)
 void ModulePrototype::ReturnToRegion()
 {
     const auto* fromCity = localCity_;
+    SaveRoadVillages();
     auto regional = std::move(*regionalState_);
     regionalState_.reset();
     localFaction_ = nullptr;

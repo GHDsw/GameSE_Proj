@@ -35,6 +35,8 @@ inline constexpr CitySite citySites[]{
 #undef CITY
 };
 std::vector<GeographicSite> CityFactions(const CitySite& city);
+inline bool HasJianghuEntrance(const CitySite& city)
+{ return city.id == CityId::kaifeng || city.id == CityId::xiangyang || city.id == CityId::hefei; }
 std::vector<std::size_t> CityWaypoints(const CitySite& city, int width, int depth);
 std::size_t JianghuCityCell(const CitySite& city, int width, int depth);
 std::vector<std::size_t> JianghuRoadWaypoints(int width, int depth);

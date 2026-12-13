@@ -31,6 +31,7 @@ const std::array<CompoundPlotPlan, 6> plans{{
 
 std::vector<GeographicSite> CityFactions(const CitySite& city)
 {
+    if (!HasJianghuEntrance(city)) return {};
     auto beggars = FindFactionSite("beggars");
     if (city.id == CityId::xiangyang)
     {
@@ -69,7 +70,7 @@ std::vector<std::size_t> CityWaypoints(const CitySite& city, int width, int dept
     auto points = std::vector<std::size_t>{at(0, -city.halfDepth - 4), at(0, -city.halfDepth), at(0, 0)};
     if (city.id == CityId::kaifeng) { points.push_back(at(-5, 2)); points.push_back(at(5, 3)); }
     else if (city.id == CityId::xiangyang) points.push_back(at(5, 2));
-    else points.push_back(at(-4, 2));
+    else if (city.id == CityId::hefei) points.push_back(at(-4, 2));
     return points;
 }
 

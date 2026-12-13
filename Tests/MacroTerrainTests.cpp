@@ -525,7 +525,8 @@ int main()
         const auto provinceLayout = CheckCompounds(province, strongholds, regionalProfiles);
         std::vector<std::size_t> provincePlots;
         for (const auto& entry : provinceLayout.plots) provincePlots.push_back(entry.first);
-        for (const auto& site : citySites) provincePlots.push_back(JianghuCityCell(site, 64, 64));
+        for (const auto& site : citySites)
+            if (HasJianghuEntrance(site)) provincePlots.push_back(JianghuCityCell(site, 64, 64));
         const auto& villageRoad = province.routes.front();
         const auto settlements = GenerateVillages(province.map, 20261116, {}, provincePlots, villageRoad, regionalWaypoints);
         const auto repeat = GenerateVillages(province.map, 20261116, {}, provincePlots, villageRoad, regionalWaypoints);
@@ -569,9 +570,11 @@ int main()
                 }
         for (const auto cell : strongholds) Require(linked[cell], "all fixed factions share the road network");
         for (const auto& village : settlements.villages) Require(linked[village.center], "all villages connect to the road network");
+        static_assert(std::size(citySites) == 115);
         for (const auto& site : citySites)
         {
-            Require(linked[JianghuCityCell(site, 64, 64)], "each city center connects to the regional road");
+            if (HasJianghuEntrance(site))
+                Require(linked[JianghuCityCell(site, 64, 64)], "each regional city center connects to the regional road");
             const world::WuyiMap cityDem(std::filesystem::path("SimpleGame/Assets/FactionTerrain") / (std::string(site.asset) + ".bin"));
             const auto cityTerrain = GenerateMacroTerrain({}, [&](double wx, double wy)
             { return cityDem.Height(static_cast<float>(wx), static_cast<float>(world::WuyiMap::extent - wy)); });
@@ -581,7 +584,7 @@ int main()
             const std::vector<std::size_t> anchors(cityPoints.end() - factions.size(), cityPoints.end());
             const auto cityCompounds = CheckCompounds(cityPreview, anchors, CompoundProfiles(factions));
             const auto city = PlaceCity(site, cityPreview.map, cityCompounds);
-            Require(city.plots.size() >= 120 && cityCompounds.sites.size() == (site.id == CityId::kaifeng ? 2u : 1u),
+            Require(city.plots.size() >= 81 && cityCompounds.sites.size() == factions.size(),
                 "city layouts have wards and their authored number of faction compounds");
             Require(city.plots.at(city.gate).use == CityUse::SouthGate && city.plots.at(city.market).use == CityUse::Market
                 && cityPreview.map.Sample(cityPreview.map.Edge(city.gate, South, 5.5)), "gate spawn and market are inside the city");

@@ -320,19 +320,20 @@ void ModulePrototype::Regenerate(std::uint64_t seed)
     {
         compounds_ = PlaceCompounds(map_, routes_.front(), siteCells_, CompoundProfiles(activeSites_));
         for (const auto& entry : compounds_.plots) reservedPlots.push_back(entry.first);
-        if (localCity_) city_ = PlaceCity(*localCity_, map_, compounds_);
     }
+    if (localCity_) city_ = PlaceCity(*localCity_, map_, compounds_);
     const bool regionalRoad = macro_ && world_ == ModuleWorld::Jianghu && fullMap_ && !InLocalRegion();
     if (regionalRoad)
     {
         const auto& settings = map_.Settings();
-        for (const auto& site : citySites) reservedPlots.push_back(JianghuCityCell(site, settings.width, settings.depth));
+        for (const auto& site : citySites)
+            if (HasJianghuEntrance(site)) reservedPlots.push_back(JianghuCityCell(site, settings.width, settings.depth));
         villageMap_ = GenerateVillages(map_, seed, {}, reservedPlots, routes_.front(),
             JianghuRoadWaypoints(settings.width, settings.depth));
     }
     else
         villageMap_ = macro_ && fullMap_ && !InLocalRegion() ? GenerateVillages(map_, seed, {}, reservedPlots) : VillageMap{};
-    if (!siteCells_.empty()) approach_ = BuildSettlementRoads(map_, routes_.front(), villageMap_);
+    if (!siteCells_.empty() || localCity_) approach_ = BuildSettlementRoads(map_, routes_.front(), villageMap_);
     for (const auto& [cell, plot] : city_.plots) approach_[cell] |= plot.streets;
     if (fullMap_ && world_ == ModuleWorld::Jianghu && !assetDirectory_.empty())
     {
@@ -847,7 +848,8 @@ void ModulePrototype::ReturnToRegion()
     Regenerate(regional.seed);
     villageMap_ = std::move(regional.villages);
     player_ = regional.player;
-    if (fromCity) player_ = map_.Center(JianghuCityCell(*fromCity, map_.Settings().width, map_.Settings().depth));
+    if (fromCity && HasJianghuEntrance(*fromCity))
+        player_ = map_.Center(JianghuCityCell(*fromCity, map_.Settings().width, map_.Settings().depth));
 }
 
 bool ModulePrototype::UseCityEntrance()
@@ -861,7 +863,7 @@ bool ModulePrototype::UseCityEntrance()
     }
     if (world_ != ModuleWorld::Jianghu || !fullMap_ || InLocalRegion() || assetDirectory_.empty()) return false;
     for (const auto& city : citySites)
-        if (ground->module == JianghuCityCell(city, map_.Settings().width, map_.Settings().depth))
+        if (HasJianghuEntrance(city) && ground->module == JianghuCityCell(city, map_.Settings().width, map_.Settings().depth))
         {
             OpenRegion(city.asset, nullptr, &city);
             return true;
@@ -1218,7 +1220,7 @@ DebugPanelData ModulePrototype::Diagnostics() const
             panel.controls = L"E 개봉 입장   F4 지도   F7 이동";
         if (!InLocalRegion() && world_ == ModuleWorld::Jianghu && fullMap_)
             for (const auto& citySite : citySites)
-                if (ground->module == JianghuCityCell(citySite, map_.Settings().width, map_.Settings().depth))
+                if (HasJianghuEntrance(citySite) && ground->module == JianghuCityCell(citySite, map_.Settings().width, map_.Settings().depth))
                     panel.controls = std::wstring(L"E ") + citySite.name + L" 입장   F4 지도   F7 이동";
         if (!destinationError_.empty()) panel.feedback = {destinationError_};
     }
@@ -1549,6 +1551,7 @@ void ModulePrototype::RenderAtlas(Renderer& renderer, const world::CameraView& c
         if (world_ == ModuleWorld::Jianghu && fullMap_ && !InLocalRegion())
             for (const auto& site : citySites)
             {
+                if (!HasJianghuEntrance(site)) continue;
                 const auto& cell = map_.Modules()[JianghuCityCell(site, width, depth)];
                 rectangle(x0 + (cell.x + 0.15f) * size, y0 + (cell.y + 0.15f) * size,
                     size * 0.7f, size * 0.7f, {0.28f,0.82f,0.79f,1});

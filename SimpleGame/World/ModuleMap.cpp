@@ -137,8 +137,8 @@ std::optional<ModuleInstance> ModuleMap::PreviewCell(std::int64_t x, std::int64_
         const auto terrain = streamSource_(x, y);
         if (!terrain) return {};
         const auto decoration = hash(x, y);
-        const bool grove = terrain->terrain == TerrainKind::Plain || terrain->terrain == TerrainKind::Hill;
-        return ModuleInstance{x, y, terrain->level, grove ? 10u : 5u,
+        const bool groveStyle = terrain->terrain == TerrainKind::Plain || terrain->terrain == TerrainKind::Hill;
+        return ModuleInstance{x, y, terrain->level, groveStyle ? 10u : 5u,
             static_cast<unsigned>(decoration % 4), terrain->ramps, decoration, terrain->terrain};
     }
     const auto anchorX = std::clamp(x, std::int64_t{0}, static_cast<std::int64_t>(settings_.width - 1));
@@ -228,7 +228,8 @@ double ModuleMap::Level(std::size_t index) const
 
 void ModuleMap::SetCompoundFootprints(std::size_t index, std::vector<Rect> footprints)
 {
-    if (index >= InitialCount()) throw std::out_of_range("compound cell outside initial map");
+    if (index >= (streamSource_ ? modules_.size() : InitialCount()))
+        throw std::out_of_range("compound cell outside prepared terrain");
     const auto center = Center(index);
     constexpr double clearance = portalHalfWidth + characterRadius;
     constexpr double limit = half - boundaryWallThickness - characterRadius;

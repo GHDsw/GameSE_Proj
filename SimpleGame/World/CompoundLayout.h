@@ -45,5 +45,6 @@ struct CompoundLayout
 inline bool IsCompoundCourt(CompoundUse use) { return use == CompoundUse::Court || use == CompoundUse::SideCourt; }
 const CompoundPlotPlan& GetCompoundPlotPlan(CompoundStyle style, CompoundUse use);
 CompoundLayout PlaceCompounds(ModuleMap& map, const std::vector<std::size_t>& route,
-    const std::vector<std::size_t>& anchors, const std::vector<CompoundProfile>& profiles);
+    const std::vector<std::size_t>& anchors, const std::vector<CompoundProfile>& profiles,
+    const std::function<unsigned(std::size_t)>& roadLinks = {});
 }

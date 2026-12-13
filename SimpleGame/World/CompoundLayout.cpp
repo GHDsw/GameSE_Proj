@@ -126,17 +126,26 @@ const CompoundPlotPlan& GetCompoundPlotPlan(CompoundStyle style, CompoundUse use
 }
 
 CompoundLayout PlaceCompounds(ModuleMap& map, const std::vector<std::size_t>& route,
-    const std::vector<std::size_t>& anchors, const std::vector<CompoundProfile>& profiles)
+    const std::vector<std::size_t>& anchors, const std::vector<CompoundProfile>& profiles,
+    const std::function<unsigned(std::size_t)>& roadLinks)
 {
     CompoundLayout layout;
     constexpr auto noCell = static_cast<std::size_t>(-1);
-    const auto count = map.InitialCount();
+    const auto count = roadLinks ? map.Modules().size() : map.InitialCount();
     std::vector<bool> onRoute(count);
     for (const auto cell : route) onRoute[cell] = true;
+    const auto entranceTowardRoad = [&](std::size_t cell, std::size_t excluded)
+    {
+        if (!roadLinks) return RouteEntrance(map, route, cell, excluded);
+        const auto links = roadLinks(cell);
+        for (int d = North; d <= West; ++d)
+            if ((links & Port(d)) && map.Neighbor(cell, d) != excluded) return d;
+        return -1;
+    };
     for (std::size_t i = 0; i < anchors.size(); ++i)
     {
         const auto anchor = anchors[i];
-        const int entrance = RouteEntrance(map, route, anchor, noCell);
+        const int entrance = entranceTowardRoad(anchor, noCell);
         layout.plots.emplace(anchor, CompoundPlot{i, Use::Court, entrance < 0 ? South : entrance});
     }
     // Reserve every road-facing gate before looking for any optional plots.
@@ -151,7 +160,7 @@ CompoundLayout PlaceCompounds(ModuleMap& map, const std::vector<std::size_t>& ro
             layout.plots.at(anchor).use = Use::Gate;
             continue;
         }
-        const int approach = RouteEntrance(map, route, *gate, anchor);
+        const int approach = entranceTowardRoad(*gate, anchor);
         const int entrance = approach < 0 ? towardGate : approach;
         layout.sites.push_back({*gate, entrance});
         layout.plots.emplace(*gate, CompoundPlot{i, Use::Gate, entrance});
@@ -193,7 +202,8 @@ CompoundLayout PlaceCompounds(ModuleMap& map, const std::vector<std::size_t>& ro
                     const int courtPenalty = levelCourt && (from != preferred || seam != SeamKind::Flat) ? 24 : 0;
                     const int score = courtPenalty + (from == preferred ? 0 : 10)
                         + (plot.use == Use::Gate ? 10 : 0) + (d == heading ? 0 : 3)
-                        + grade + (rough ? 5 : 0) + (onRoute[*next] ? 8 : 0) + static_cast<int>(distance);
+                        + grade + (rough ? 5 : 0) + ((onRoute[*next] || (roadLinks && roadLinks(*next))) ? 8 : 0)
+                        + static_cast<int>(distance);
                     if (!best || score < bestScore)
                     {
                         best = Choice{from, *next, d};

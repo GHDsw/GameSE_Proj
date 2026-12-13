@@ -762,7 +762,7 @@ void KeyInput(unsigned char key, int, int)
             else if (!gModulePrototype->EditingSeed() && (key == '-' || key == '_'))
             {
                 if (!gModulePrototype->ZoomWorldAtlas(-1))
-                    gCamera.pixelsPerMeter = (std::max)(0.18f, gCamera.pixelsPerMeter / 1.35f);
+                    gCamera.pixelsPerMeter = (std::max)(gModulePrototype->MinimumZoom(gCamera), gCamera.pixelsPerMeter / 1.35f);
             }
             else gModulePrototype->Key(key);
             gModulePrototype->Follow(gCamera);
@@ -908,6 +908,8 @@ void MouseInput(int button, int state, int x, int y)
 void Resize(int width, int height)
 {
     gCamera.width = (std::max)(1, width); gCamera.height = (std::max)(1, height);
+    if (gModulePrototype)
+        gCamera.pixelsPerMeter = (std::max)(gCamera.pixelsPerMeter, gModulePrototype->MinimumZoom(gCamera));
     if (gRenderer) gRenderer->Resize(gCamera.width, gCamera.height);
     glutPostRedisplay();
 }
@@ -974,7 +976,7 @@ int main(int argc, char** argv)
         std::cerr << "Select one terrain verification mode.\n";
         return 1;
     }
-    if (selectedDemModes == 0 && !otherMode) jianghuDem = true;
+    const bool continuousWorld = selectedDemModes == 0 && !otherMode;
     SetConsoleOutputCP(CP_UTF8);
     std::cout << std::unitbuf;
     glutInit(&argc, argv);
@@ -1003,7 +1005,7 @@ int main(int argc, char** argv)
                 { return dem.Height(static_cast<float>(x), static_cast<float>(world::WuyiMap::extent - y)); });
                 std::cout << (jianghuDem ? "중원 강호" : "무당산") << " | 사전 변환한 실지형 사용\n";
             }
-            else if (!moduleOnly)
+            else if (!moduleOnly && !continuousWorld)
             {
                 const auto asset = WuyiElevationPath();
                 if (!syntheticDem && std::filesystem::exists(asset))
@@ -1032,7 +1034,8 @@ int main(int argc, char** argv)
                 }
             }
             auto prototype = std::make_unique<wuxia::ModulePrototype>(20261116, std::move(macro),
-                std::move(expansionTemplates), jianghuDem ? wuxia::ModuleWorld::Jianghu
+                std::move(expansionTemplates), continuousWorld ? wuxia::ModuleWorld::Continuous
+                    : jianghuDem ? wuxia::ModuleWorld::Jianghu
                     : wudangDem ? wuxia::ModuleWorld::Wudang : wuxia::ModuleWorld::Expanded,
                 WuyiElevationPath().parent_path());
             gModulePrototype = prototype.get();
@@ -1073,7 +1076,8 @@ int main(int argc, char** argv)
         MoveTo(gVerificationStart);
     }
     gLastUpdate = gLastDiagnostics = Clock::now();
-    if (gWindow) SetWindowTextW(gWindow, jianghuDem ? L"중원 강호 · 무협 프로토타입"
+    if (gWindow) SetWindowTextW(gWindow, continuousWorld ? L"연속 강호 · 무협 프로토타입"
+        : jianghuDem ? L"중원 강호 · 무협 프로토타입"
         : wudangDem ? L"무당산 · 무협 프로토타입" : L"무협 프로토타입");
     if (!gVerifyRenderCache && !gVerifyTravel)
     {

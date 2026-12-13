@@ -95,8 +95,13 @@ const CompoundPlotPlan& GetCityPlotPlan(CityUse use)
 CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout& compounds)
 {
     const auto& settings = map.Settings();
-    const auto points = CityWaypoints(site, settings.width, settings.depth);
-    CityLayout city{points[1], points[2], {}};
+    return PlaceCity(site, map, compounds, settings.width / 2, settings.depth / 2);
+}
+
+CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout& compounds,
+    std::int64_t centerX, std::int64_t centerY)
+{
+    CityLayout city{map.IndexAt(centerX, centerY - site.halfDepth).value(), map.IndexAt(centerX, centerY).value(), {}};
     const auto avenueX = [&](int x)
     {
         return x == 0 || std::abs(x) == (site.id == CityId::xiangyang ? 4 : 3);
@@ -109,8 +114,9 @@ CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout&
     for (int y = -site.halfDepth; y <= site.halfDepth; ++y)
         for (int x = -site.halfWidth; x <= site.halfWidth; ++x)
         {
-            const auto cell = CityCell(settings.width, settings.depth, x, y);
-            if (compounds.plots.count(cell)) continue;
+            const auto index = map.IndexAt(centerX + x, centerY + y);
+            if (!index || compounds.plots.count(*index)) continue;
+            const auto cell = *index;
             const bool street = avenueX(x) || avenueY(y);
             auto use = CityUse::Housing;
             if (cell == city.gate) use = CityUse::SouthGate;
@@ -136,8 +142,8 @@ CityLayout PlaceCity(const CitySite& site, ModuleMap& map, const CompoundLayout&
     for (auto& [cell, plot] : city.plots)
     {
         const auto& module = map.Modules()[cell];
-        const auto x = static_cast<int>(module.x) - settings.width / 2;
-        const auto y = static_cast<int>(module.y) - settings.depth / 2;
+        const auto x = static_cast<int>(module.x - centerX);
+        const auto y = static_cast<int>(module.y - centerY);
         for (int d = North; d <= West; ++d)
         {
             const auto next = map.Neighbor(cell, d);

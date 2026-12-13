@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
-    [ValidateSet('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests','ModuleMapTests','MacroTerrainTests','FarDemTests','AffinityTests')]
-    [string[]]$Tests = @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests','ModuleMapTests','MacroTerrainTests','FarDemTests','AffinityTests')
+    [ValidateSet('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests','ModuleMapTests','MacroTerrainTests','FarDemTests','AffinityTests','ContinuousWorldTests')]
+    [string[]]$Tests = @('WorldCoreTests','V3FoundationTests','EnvironmentTests','TerrainPresentationTests','TerrainCacheTests','HydrologyTests','ContinentTests','WaterBalanceTests','WatershedTests','ModuleMapTests','MacroTerrainTests','FarDemTests','AffinityTests','ContinuousWorldTests')
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -27,7 +27,10 @@ try {
         if ($v3Test -eq 'MacroTerrainTests') {
             $v3Sources += @('SimpleGame/World/Affinity.cpp','SimpleGame/World/VillagePopulation.cpp','SimpleGame/World/VillageMap.cpp','SimpleGame/World/CompoundLayout.cpp','SimpleGame/World/CityLayout.cpp','SimpleGame/World/NationalRoads.cpp')
         }
-        if ($v3Test -in @('ModuleMapTests','MacroTerrainTests','FarDemTests')) { $v3Sources += 'SimpleGame/World/ModuleMap.cpp' }
+        if ($v3Test -eq 'ContinuousWorldTests') {
+            $v3Sources += @('SimpleGame/World/ContinuousWorld.cpp','SimpleGame/World/Affinity.cpp','SimpleGame/World/VillagePopulation.cpp','SimpleGame/World/VillageMap.cpp')
+        }
+        if ($v3Test -in @('ModuleMapTests','MacroTerrainTests','FarDemTests','ContinuousWorldTests')) { $v3Sources += 'SimpleGame/World/ModuleMap.cpp' }
         if ($v3Test -in @('MacroTerrainTests','FarDemTests')) { $v3Sources += 'SimpleGame/World/MacroTerrain.cpp' }
         if ($v3Test -in @('EnvironmentTests','TerrainPresentationTests','TerrainCacheTests')) { $v3Sources += 'SimpleGame/World/Environment.cpp' }
         if ($v3Test -in @('EnvironmentTests','WatershedTests')) { $v3Sources += 'SimpleGame/World/CitySiteSurvey.cpp' }

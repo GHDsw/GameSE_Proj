@@ -310,7 +310,8 @@ std::vector<unsigned> BuildSettlementRoads(const ModuleMap& map,
 }
 
 void PrepareExpandedVillage(VillageMap& villages, ModuleMap& map, std::uint64_t seed,
-    std::int64_t regionX, std::int64_t regionY)
+    std::int64_t regionX, std::int64_t regionY,
+    const std::function<unsigned(std::int64_t, std::int64_t)>& road)
 {
     constexpr auto limit = (std::int64_t{1} << 44) / villageRegionSize - 1;
     if (regionX <= -limit || regionX >= limit || regionY <= -limit || regionY >= limit) return;
@@ -322,6 +323,37 @@ void PrepareExpandedVillage(VillageMap& villages, ModuleMap& map, std::uint64_t 
     VillageSurvey survey(map);
     const auto inside = [&](Cell cell)
     { return cell.first >= left && cell.first < right && cell.second >= bottom && cell.second < top; };
+    const auto onRoad = [&](Cell cell) { return road && road(cell.first, cell.second) != 0; };
+    const auto reserved = [&](Cell cell)
+    {
+        const auto index = map.IndexAt(cell.first, cell.second);
+        return index && map.CompoundFootprints(*index) != nullptr;
+    };
+    struct RoadAccess { int steps, direction; };
+    std::map<Cell, RoadAccess> access;
+    if (road)
+    {
+        std::vector<Cell> queue;
+        for (auto y = bottom; y < top; ++y) for (auto x = left; x < right; ++x)
+            if (onRoad({x, y}))
+            {
+                access.emplace(Cell{x, y}, RoadAccess{0, -1});
+                queue.emplace_back(x, y);
+            }
+        for (std::size_t i = 0; i < queue.size(); ++i)
+        {
+            const auto cell = queue[i];
+            const int steps = access.at(cell).steps;
+            if (steps == 6) continue;
+            for (int d = North; d <= West; ++d)
+            {
+                const auto next = Adjacent(cell, d);
+                if (!inside(next) || access.count(next) || reserved(next) || survey.Seam(cell, d) == SeamKind::Closed) continue;
+                access.emplace(next, RoadAccess{steps + 1, Opposite(d)});
+                queue.push_back(next);
+            }
+        }
+    }
     const auto regionSeed = seed ^ (static_cast<std::uint64_t>(regionX) * 0x9e3779b97f4a7c15ULL)
         ^ (static_cast<std::uint64_t>(regionY) * 0xc2b2ae3d27d4eb4fULL);
     std::set<Cell> visited;
@@ -348,16 +380,21 @@ void PrepareExpandedVillage(VillageMap& villages, ModuleMap& map, std::uint64_t 
             constexpr int margin = 3;
             if (cell.first < left + margin || cell.first >= right - margin
                 || cell.second < bottom + margin || cell.second >= top - margin) continue;
+            if (road && (!access.count(cell) || onRoad(cell) || reserved(cell))) continue;
             const auto& terrain = *survey.At(cell);
             if (terrain.terrain == TerrainKind::Cliff || terrain.terrain == TerrainKind::Gorge) continue;
             std::vector<Cell> plots{cell};
             for (int d = North; d <= West; ++d)
-                if (survey.Seam(cell, d) == SeamKind::Flat) plots.push_back(Adjacent(cell, d));
+            {
+                const auto adjacent = Adjacent(cell, d);
+                if (survey.Seam(cell, d) == SeamKind::Flat && !onRoad(adjacent) && !reserved(adjacent)) plots.push_back(adjacent);
+            }
             if (plots.size() < 2) continue;
             const auto centerDistance = std::abs(cell.first - left - villageRegionSize / 2)
                 + std::abs(cell.second - bottom - villageRegionSize / 2);
             const int mountain = terrain.terrain == TerrainKind::Mountain ? 2 : 0;
-            const auto rank = std::make_tuple(mountain + 2 * (5 - static_cast<int>(plots.size())),
+            const auto rank = std::make_tuple(mountain + 2 * (5 - static_cast<int>(plots.size()))
+                    + (road ? access.at(cell).steps : 0),
                 static_cast<int>(centerDistance), terrain.decorationSeed ^ regionSeed);
             if (best.empty() || rank < bestRank) { best = std::move(plots); bestRank = rank; }
         }
@@ -372,6 +409,19 @@ void PrepareExpandedVillage(VillageMap& villages, ModuleMap& map, std::uint64_t 
     const auto roster = PopulateVillage(villages.affinity, index + 1, index * villagePopulation + 1, regionSeed);
     const auto centerIndex = plots.front();
     auto village = PlaceResidents(map, centerIndex, std::move(plots), roster);
+    if (road)
+    {
+        village.kind = VillageKind::RoadMarket;
+        auto cell = center;
+        while (access.at(cell).direction >= 0)
+        {
+            const auto direction = access.at(cell).direction;
+            const auto next = Adjacent(cell, direction);
+            villages.approach[*map.IndexAt(cell.first, cell.second)] |= Port(direction);
+            villages.approach[*map.IndexAt(next.first, next.second)] |= Port(Opposite(direction));
+            cell = next;
+        }
+    }
     villages.occupiedPlots.resize(map.Modules().size());
     for (const auto plot : village.plots) villages.occupiedPlots[plot] = true;
     villages.villages.push_back(std::move(village));

@@ -29,12 +29,14 @@ struct VillageMap
     AffinitySystem affinity;
     std::vector<bool> occupiedPlots;
     std::set<std::pair<std::int64_t, std::int64_t>> surveyedRegions;
+    std::map<std::size_t, unsigned> approach;
 };
 
 inline constexpr int villageRegionSize = 16;
 std::int64_t VillageRegionAt(std::int64_t module);
 void PrepareExpandedVillage(VillageMap& villages, ModuleMap& map, std::uint64_t seed,
-    std::int64_t regionX, std::int64_t regionY);
+    std::int64_t regionX, std::int64_t regionY,
+    const std::function<unsigned(std::int64_t, std::int64_t)>& road = {});
 VillageMap GenerateVillages(const ModuleMap& map, std::uint64_t seed,
     const std::vector<std::size_t>& fixedSites = {}, const std::vector<std::size_t>& reservedPlots = {},
     const std::vector<std::size_t>& settlementRoad = {}, const std::vector<std::size_t>& roadStops = {});

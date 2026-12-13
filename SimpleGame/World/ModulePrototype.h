@@ -4,6 +4,7 @@
 #include "../DebugPanel.h"
 #include "CityLayout.h"
 #include "CompoundLayout.h"
+#include "ContinuousWorld.h"
 #include "MacroTerrain.h"
 #include "NationalRoads.h"
 #include "PlayerMovement.h"
@@ -15,7 +16,7 @@
 
 namespace wuxia
 {
-enum class ModuleWorld { Expanded, Wudang, Jianghu };
+enum class ModuleWorld { Expanded, Wudang, Jianghu, Continuous };
 
 class ModulePrototype final : public Actor
 {
@@ -37,6 +38,7 @@ public:
     void TogglePreviewSize();
     void SelectRegion(int dx, int dy);
     bool ZoomWorldAtlas(int direction);
+    float MinimumZoom(const world::CameraView& camera) const;
     void VisitNextVillage();
     void ToggleDestinations();
     void SelectDestination(int step);
@@ -52,6 +54,12 @@ public:
 
 private:
     void PrepareNearby();
+    void GenerateContinuous(std::uint64_t seed);
+    void PrepareContinuous();
+    void MoveToContinuousCell(ContinuousWorld::Cell cell);
+    bool HasNationalAtlas() const { return world_ == ModuleWorld::Jianghu || continuous_; }
+    unsigned ContinuousRoads(std::size_t index) const;
+    void RenderContinuousLocalAtlas(Renderer& renderer, const world::CameraView& camera) const;
     bool MovementDebugAvailable() const { return !editingSeed_ && !atlasMode_ && !destinationsOpen_; }
     double MovementSpeedMultiplier() const;
     std::optional<std::size_t> PickTile(const world::CameraView& camera, int x, int y) const;
@@ -109,6 +117,8 @@ private:
     std::size_t villageVisitLimit_ = 0;
     std::vector<std::wstring> villageFeedback_;
     std::optional<MacroTerrain> macro_;
+    std::unique_ptr<ContinuousWorld> continuous_;
+    std::map<std::size_t, const CitySite*> continuousCityPlots_;
     std::vector<MacroTerrain> expansionTemplates_;
     std::vector<std::vector<std::size_t>> routes_;
     std::vector<std::size_t> siteCells_;

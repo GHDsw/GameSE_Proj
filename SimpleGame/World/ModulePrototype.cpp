@@ -1657,6 +1657,8 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
     const auto view = world::MakeTerrainViewTransform(geometry.anchor, camera, height, depthRange);
     const auto probes = PlayerProbes(player_, height, geometry.anchor);
     const auto ground = *map_.Sample(player_);
+    const auto& modules = map_.Modules();
+    const auto footingLevel = modules[ground.module].heightLevel;
     const auto footing = TileFooting(map_, ground.module, geometry.anchor);
     auto footingBounds = footing.front().bounds;
     for (const auto& face : footing)
@@ -1674,7 +1676,8 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
     };
     const auto covers = [&](const Occluder& object)
     {
-        if (object.terrain && object.cell == ground.module) return false;
+        if (object.terrain && (object.cell == ground.module
+            || std::abs(modules[object.cell].heightLevel - footingLevel) == 1)) return false;
         for (const auto& probe : probes)
         {
             if (!inside(probe, object)) continue;

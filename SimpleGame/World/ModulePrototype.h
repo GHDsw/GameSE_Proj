@@ -8,6 +8,7 @@
 #include "CityLayout.h"
 #include "CompoundLayout.h"
 #include "ContinuousWorld.h"
+#include "EnvironmentModels.h"
 #include "MacroTerrain.h"
 #include "MinorSchools.h"
 #include "NationalRoads.h"
@@ -203,6 +204,7 @@ private:
     };
     std::optional<RegionalState> regionalState_;
     std::filesystem::path assetDirectory_;
+    EnvironmentModels environmentModels_;
     std::wstring destinationError_;
     CompoundLayout compounds_;
     CityLayout city_;

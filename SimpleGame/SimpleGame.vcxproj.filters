@@ -52,6 +52,7 @@
     <ClInclude Include="GameHud.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\CompoundLayout.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="World\ModulePrototype.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClInclude Include="World\EnvironmentModels.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClCompile Include="World\ModuleMap.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\CompoundLayout.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\CityLayout.cpp"><Filter>소스 파일</Filter></ClCompile>
@@ -59,6 +60,7 @@
     <ClCompile Include="World\ContinuousWorld.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\BanditEncounters.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\FieldCombat.cpp"><Filter>소스 파일</Filter></ClCompile>
+    <ClCompile Include="World\EnvironmentModels.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="Combat\Combat.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\MinorSchools.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="World\PlayerInventory.cpp"><Filter>소스 파일</Filter></ClCompile>

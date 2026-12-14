@@ -271,7 +271,7 @@ void DrawFigureMesh(Renderer& renderer, const world::CameraView& camera, Point p
 ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain> macro,
     std::vector<MacroTerrain> expansionTemplates, ModuleWorld world, std::filesystem::path assetDirectory)
     : Actor({}, 0, {}), macro_(std::move(macro)), expansionTemplates_(std::move(expansionTemplates)),
-      assetDirectory_(std::move(assetDirectory)), world_(world)
+      assetDirectory_(std::move(assetDirectory)), environmentModels_(assetDirectory_), world_(world)
 {
     if (macro_)
     {
@@ -602,6 +602,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         const unsigned roads = approach | internal;
         constexpr RenderTint trail{0.80f, 0.62f, 0.39f, 1};
         const auto compoundRoad = Shade(palette.stone, 1.18f);
+        std::array<double, 4> roadLengths{};
         ForEachFlatTileRect(map_, cell, [&](Rect rect)
         {
             const Point mid{(rect.left + rect.right) / 2, (rect.bottom + rect.top) / 2};
@@ -636,6 +637,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             if (roads & Port(d))
             {
                 const auto end = map_.Edge(cell, d, seamKind == SeamKind::Ramp ? rampDepth : 0);
+                roadLengths[d] = halfModule - (seamKind == SeamKind::Ramp ? rampDepth : 0);
                 const double x = std::abs(directionY[d]) * 2, y = std::abs(directionX[d]) * 2;
                 Plate({(std::min)(center.x, end.x) - x, (std::min)(center.y, end.y) - y,
                     (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.02, roadColor, draw);
@@ -682,6 +684,22 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     Shade(rampColor, 0.76f));
             }
         }
+        environmentModels_.AppendRoad(surface, geometry.anchor, center, level + 0.034, roadLengths, roads, inCompound || inCity);
+        const auto drawGate = [&](std::string_view name, double modelOpening, const CompoundPlotPlan& plan,
+            const std::vector<Rect>& footprints, unsigned turns)
+        {
+            if (footprints.size() != 2) return false;
+            const auto [left, right] = std::pair{footprints[0], footprints[1]};
+            const Rect bounds{(std::min)(left.left, right.left), (std::min)(left.bottom, right.bottom),
+                (std::max)(left.right, right.right), (std::max)(left.top, right.top)};
+            const auto& building = plan.buildings.front();
+            const double opening = plan.buildings[1].footprint.left - building.footprint.right;
+            const auto first = count();
+            if (!environmentModels_.AppendBuilding(surface, geometry.anchor, name, bounds, level,
+                building.wallHeight + building.roofHeight + 0.22, turns, opening, modelOpening)) return false;
+            recordOccluder(first, cell, false);
+            return true;
+        };
         if (inCompound)
         {
             const auto& plan = GetCompoundPlotPlan(style, plot->second.use);
@@ -696,10 +714,19 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             }
             recordOccluder(groundStart, cell, true);
             const auto& footprints = *map_.CompoundFootprints(cell);
+            if (plot->second.use == CompoundUse::Gate)
+            {
+                if (style == CompoundStyle::Wudang && drawGate("Wudang/Mountain_Gate", 3.25, plan, footprints, turns)) return;
+                if (style == CompoundStyle::Shaolin && drawGate("Shaolin/Temple_Gate", 3.45, plan, footprints, turns)) return;
+                if (style == CompoundStyle::Huizhou && drawGate("HuiXu/Clan_Gate_Open", 2.55, plan, footprints, turns)) return;
+            }
             for (std::size_t i = 0; i < footprints.size(); ++i)
             {
                 const auto objectStart = count();
-                DrawCompoundBuilding(footprints[i], level, plan.buildings[i], palette, draw);
+                const auto& building = plan.buildings[i];
+                if (!environmentModels_.AppendBuilding(surface, geometry.anchor, CompoundModel(style, plot->second.use, i),
+                    footprints[i], level, building.wallHeight + building.roofHeight + 0.22, turns))
+                    DrawCompoundBuilding(footprints[i], level, building, palette, draw);
                 recordOccluder(objectStart, cell, false);
             }
             return;
@@ -713,6 +740,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     level + 0.014, Shade(ground, 1.12f), draw);
             recordOccluder(groundStart, cell, true);
             const auto& footprints = *map_.CompoundFootprints(cell);
+            if (cityPlot->second.use == CityUse::SouthGate && drawGate("Common/Gate_Tower", 3.35, plan, footprints, 0)) return;
             for (std::size_t i = 0; i < footprints.size(); ++i)
             {
                 const auto objectStart = count();
@@ -720,7 +748,10 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 if (cityPlot->second.use == CityUse::SouthGate) colors.wall = {0.64f,0.62f,0.53f,1};
                 if (cityPlot->second.use == CityUse::Administration) colors.wall = {0.70f,0.31f,0.22f,1};
                 if (cityPlot->second.use == CityUse::Shops) colors.roof = {0.34f,0.39f,0.32f,1};
-                DrawCompoundBuilding(footprints[i], level, plan.buildings[i], colors, draw);
+                const auto& building = plan.buildings[i];
+                if (!environmentModels_.AppendBuilding(surface, geometry.anchor, CityModel(cityPlot->second.use, i),
+                    footprints[i], level, building.wallHeight + building.roofHeight + 0.22, 0))
+                    DrawCompoundBuilding(footprints[i], level, building, colors, draw);
                 recordOccluder(objectStart, cell, false);
             }
             return;
@@ -736,13 +767,17 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             for (const auto footprint : *map_.CompoundFootprints(cell))
             {
                 const auto objectStart = count();
-                DrawCompoundBuilding(footprint, level, CampBuilding(encounter->kind),
-                    {Shade(walls, 0.68f), walls, roof}, draw);
+                const auto building = CampBuilding(encounter->kind);
+                if (!environmentModels_.AppendBuilding(surface, geometry.anchor,
+                    river ? "Camp/River_Storehouse" : "Camp/Mountain_Hut", footprint, level,
+                    building.wallHeight + building.roofHeight + 0.22, instance.rotation))
+                    DrawCompoundBuilding(footprint, level, building, {Shade(walls, 0.68f), walls, roof}, draw);
                 recordOccluder(objectStart, cell, false);
             }
             return;
         }
         recordOccluder(groundStart, cell, true);
+        auto decoration = instance.decorationSeed;
         for (const auto obstacle : model.obstacles)
         {
             const auto objectStart = count();
@@ -750,6 +785,13 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             if (villagePlot)
             {
                 // The existing collision footprint also bounds the building.
+                constexpr std::string_view houses[]{"Village/House", "Village/House_Variant", "Village/Inn", "Village/Storehouse"};
+                const auto house = houses[decoration++ % std::size(houses)];
+                if (environmentModels_.AppendBuilding(surface, geometry.anchor, house, shape, level, 4.3, instance.rotation))
+                {
+                    recordOccluder(objectStart, cell, false);
+                    continue;
+                }
                 const double eave = level + 3.0;
                 constexpr RenderTint wall{0.63f,0.45f,0.29f,1}, roof{0.28f,0.33f,0.34f,1};
                 Box(shape, level, eave, wall, draw);
@@ -765,9 +807,13 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 recordOccluder(objectStart, cell, false);
                 continue;
             }
-            const double height = 1.6 + (instance.decorationSeed % 5) * 0.20;
+            const auto outdoorModel = model.visualStyle
+                ? (decoration++ % 3 == 0 ? "Nature/Bamboo_Grove" : "Nature/Pine") : "Nature/Rock_Cluster";
+            const double height = (model.visualStyle ? 3.1 : 1.6) + (instance.decorationSeed % 5) * 0.20;
             constexpr RenderTint rock{0.56f, 0.57f, 0.55f, 1}, wood{0.53f, 0.34f, 0.21f, 1};
-            Box(shape, level, level + height, model.visualStyle ? wood : rock, draw);
+            if (!environmentModels_.AppendBuilding(surface, geometry.anchor, outdoorModel,
+                shape, level, height, instance.rotation))
+                Box(shape, level, level + (model.visualStyle ? height - 1.5 : height), model.visualStyle ? wood : rock, draw);
             recordOccluder(objectStart, cell, false);
         }
     };

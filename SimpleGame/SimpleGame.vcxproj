@@ -203,6 +203,7 @@
     <ClInclude Include="World\EnvironmentSampleCache.h" />
     <ClInclude Include="World\TerrainCacheMath.h" />
     <ClInclude Include="World\Environment.h" />
+    <ClInclude Include="World\EnvironmentModels.h" />
     <ClInclude Include="World\EnvironmentActor.h" />
     <ClInclude Include="World\PlayerMovement.h" />
     <ClInclude Include="World\GridView.h" />
@@ -226,6 +227,7 @@
     <ClCompile Include="World\Continent.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\ContinentHydrology.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\EnvironmentActor.cpp" />
+    <ClCompile Include="World\EnvironmentModels.cpp" />
     <ClCompile Include="World\CitySiteSurvey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="World\CityRouteOverlay.cpp" />
     <ClCompile Include="World\WuyiLandscape.cpp" />
@@ -278,6 +280,7 @@
       <RuntimeAssets Include="$(ProjectDir)Assets\NationalRoadElevation.bin" />
       <RuntimeAssets Include="$(ProjectDir)Assets\ContinuousWorld.bin" />
       <RuntimeAssets Include="$(ProjectDir)Assets\WaterwayCells.bin" />
+      <RuntimeAssets Include="$(ProjectDir)Assets\EnvironmentModels.bin" />
     </ItemGroup>
     <Copy SourceFiles="@(RuntimeShaders)" DestinationFolder="$(OutDir)Shaders" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(RuntimeAssets)" DestinationFolder="$(OutDir)Assets" SkipUnchangedFiles="true" />

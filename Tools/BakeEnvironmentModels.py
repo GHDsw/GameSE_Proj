@@ -30,7 +30,8 @@ MODELS = {
 }
 VILLAGE_REFERENCES = {"Village/House": "01_House", "Village/Inn": "02_Inn",
                       "Village/House_Variant": "07_House_Variant", "Village/Storehouse": "08_Storehouse",
-                      "Village/Market_Stall": "09_Market_Stall"}
+                      "Village/Market_Stall": "09_Market_Stall", "Nature/Pine": "11_Pine",
+                      "Nature/Bamboo_Grove": "12_Bamboo_Grove"}
 LIGHT = Vector((-0.45, -0.5, 1)).normalized()
 TRIANGLE_LIMIT = 768
 
@@ -104,11 +105,10 @@ def material_color(obj, index):
     return material.diffuse_color[:3]
 
 
-def bake_mesh(path):
+def bake_mesh(path, triangle_limit):
     reset_scene()
     bpy.ops.import_scene.gltf(filepath=str(path), merge_vertices=True)
     objects = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
-    triangle_limit = 64 if path.name == "Rock_Cluster.glb" else TRIANGLE_LIMIT
     faces = []
     for obj in objects:
         obj.data.calc_loop_triangles()
@@ -160,7 +160,7 @@ def main():
     with temporary.open("wb") as pack:
         pack.write(struct.pack("<8sI", b"WXMODEL1", len(assets)))
         for key, source in assets:
-            vertices = bake_mesh(source)
+            vertices = bake_mesh(source, 64 if key.startswith("Nature/") else TRIANGLE_LIMIT)
             name = key.encode("ascii")
             pack.write(struct.pack("<II", len(name), len(vertices)))
             pack.write(name)

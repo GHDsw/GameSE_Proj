@@ -99,12 +99,14 @@ void ModulePrototype::ResetFieldActions()
     playerBurst_ = 0;
     fieldDummy_.fighter.action = {};
     fieldDummy_.burst = 0;
+    fieldDummy_.moving = false;
     if (activeEncounter_)
         for (const auto& bandit : activeEncounter_->bandits)
             if (const auto found = fieldBandits_.find(&bandit); found != fieldBandits_.end())
             {
                 found->second.fighter.action = {};
                 found->second.burst = 0;
+                found->second.moving = false;
             }
     activeEncounter_ = nullptr;
 }
@@ -122,6 +124,7 @@ void ModulePrototype::UpdateFieldCombat(double seconds, bool guard)
                 {
                     found->second.fighter.action = {};
                     found->second.burst = 0;
+                    found->second.moving = false;
                 }
         activeEncounter_ = encounter;
     }
@@ -166,6 +169,7 @@ void ModulePrototype::UpdateFieldCombat(double seconds, bool guard)
             const int slot = encounter->kind == BanditKind::Road ? 0 : encounter->kind == BanditKind::Mountain ? 4 : 9;
             auto [entry, inserted] = fieldBandits_.try_emplace(&bandit);
             auto& state = entry->second;
+            state.moving = false;
             if (inserted)
             {
                 state.fighter.health = bandit.health * FieldHealthUnit;
@@ -194,6 +198,7 @@ void ModulePrototype::UpdateFieldCombat(double seconds, bool guard)
                     });
                     if (blocked) continue;
                     bandit.position = next;
+                    state.moving = true;
                     break;
                 }
             }

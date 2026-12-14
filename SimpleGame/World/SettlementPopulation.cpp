@@ -245,6 +245,7 @@ ResidentBlocks PopulateSettlements(const ModuleMap& map, const CityLayout& citie
 void AdvanceResident(const ModuleMap& map, Resident& resident, double seconds)
 {
     auto& route = resident.route;
+    resident.walking = false;
     if (resident.health <= 0 || route.waypoints.empty() || seconds <= 0) return;
     if (route.wait > 0)
     {
@@ -270,6 +271,12 @@ void AdvanceResident(const ModuleMap& map, Resident& resident, double seconds)
     const auto position = map.Move(resident.position, {delta.x * step, delta.y * step});
     if (const auto ground = map.Sample(position))
     {
+        const Point movement{position.x - resident.position.x, position.y - resident.position.y};
+        if (std::hypot(movement.x, movement.y) > 0.001)
+        {
+            resident.facing = movement;
+            resident.walking = true;
+        }
         resident.position = position;
         resident.elevation = ground->elevation;
     }

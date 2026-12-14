@@ -45,6 +45,7 @@ public:
     void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
     void DrawSolidQuad(const world::ScreenPoint (&corners)[4], float r, float g, float b, float a);
     void DrawSurfaceQuad(const std::array<SurfaceVertex, 4>& corners);
+    void DrawSurfaceTriangles(const std::vector<SurfaceVertex>& triangles, SurfaceTransform transform);
 
 private:
     struct OccluderBatch

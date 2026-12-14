@@ -11,6 +11,7 @@
 #include "EnvironmentModels.h"
 #include "MacroTerrain.h"
 #include "MinorSchools.h"
+#include "NpcModels.h"
 #include "NationalRoads.h"
 #include "PlayerMovement.h"
 #include "SettlementPopulation.h"
@@ -99,6 +100,8 @@ private:
     bool FieldReachable(Point from, Point to) const;
     void QueueNpcLabel(const world::CameraView& camera, Point position, double height,
         NpcHeadLabel label) const;
+    bool DrawNpcModel(Renderer& renderer, const world::CameraView& camera, Point position,
+        double ground, double eyeHeight, const NpcPose& pose) const;
     bool UseSchool();
     void SchoolAction(unsigned char key);
     void LearnSchoolArt(std::size_t school);
@@ -208,6 +211,7 @@ private:
     std::optional<RegionalState> regionalState_;
     std::filesystem::path assetDirectory_;
     EnvironmentModels environmentModels_;
+    NpcModels npcModels_;
     std::optional<std::size_t> modelPreview_;
     std::wstring destinationError_;
     CompoundLayout compounds_;
@@ -226,6 +230,7 @@ private:
     int worldStride_ = 1;
     std::vector<std::optional<ModuleInstance>> worldAtlas_;
     Point player_, enemy_, facing_{1, 0};
+    double npcAnimationTime_ = 0;
     static constexpr double FieldClashDuration = 0.32;
     static constexpr float FieldHealthUnit = 12.0f;
     struct FieldEnemy
@@ -234,6 +239,7 @@ private:
         std::uint64_t playerAttack = 0;
         bool hitByPlayer = false;
         double burst = 0;
+        bool moving = false;
     };
     combat::Fighter fieldPlayer_{{}, {1, 0}, combat::Weapon::Sword, combat::Affinity::Quick};
     FieldEnemy fieldDummy_;

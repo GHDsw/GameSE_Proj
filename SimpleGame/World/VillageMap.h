@@ -24,6 +24,8 @@ struct Resident
     bool helped = false;
     const wchar_t* settlement = nullptr;
     ResidentRoute route;
+    Point facing{0, -1};
+    bool walking = false;
 };
 struct Village
 {

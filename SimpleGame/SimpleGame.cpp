@@ -592,7 +592,8 @@ bool IsHeld(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 DebugPanelData CollectDiagnostics()
 {
     auto panel = gModulePrototype ? gModulePrototype->Diagnostics() : DebugPanelData{};
-    if (gModulePrototype && (gModulePrototype->DestinationsOpen() || gModulePrototype->SchoolPanelOpen())) return panel;
+    if (gModulePrototype && (gModulePrototype->DestinationsOpen() || gModulePrototype->SchoolPanelOpen()
+        || gModulePrototype->ModelPreviewOpen())) return panel;
     const auto add = [&](const auto&... values)
     {
         std::wostringstream line;
@@ -689,7 +690,7 @@ void RenderScene()
             gGameHud->DrawNpcLabels(gModulePrototype->NpcHeadLabels(), gCamera.width, gCamera.height);
         if (!inventory && gDebugPanel && (gShowDebugPanel || (gModulePrototype
             && (gModulePrototype->EditingSeed() || gModulePrototype->DestinationsOpen()
-                || gModulePrototype->SchoolPanelOpen()))))
+                || gModulePrototype->SchoolPanelOpen() || gModulePrototype->ModelPreviewOpen()))))
         {
             if (gDebugRefresh || now - gLastDebugSample >= std::chrono::milliseconds(200))
             {
@@ -753,6 +754,11 @@ void KeyInput(unsigned char key, int, int)
     gDebugRefresh = true;
     if (gModulePrototype)
     {
+        if (gModulePrototype->ModelPreviewOpen())
+        {
+            if (key == 27) gModulePrototype->ToggleModelPreview();
+            return;
+        }
         if (key == '\t' && gGameHud)
         {
             if (gModulePrototype->InventoryOpen()) gModulePrototype->CloseInventory();
@@ -857,6 +863,19 @@ void SpecialInput(int key, int, int)
     {
         try
         {
+            if (key == GLUT_KEY_F5 && (glutGetModifiers() & GLUT_ACTIVE_CTRL))
+            {
+                gModulePrototype->ToggleModelPreview();
+                return;
+            }
+            if (gModulePrototype->ModelPreviewOpen())
+            {
+                if (key == GLUT_KEY_LEFT) gModulePrototype->BrowseModels(-1);
+                if (key == GLUT_KEY_RIGHT) gModulePrototype->BrowseModels(1);
+                if (key == GLUT_KEY_PAGE_UP) gModulePrototype->BrowseModels(-10);
+                if (key == GLUT_KEY_PAGE_DOWN) gModulePrototype->BrowseModels(10);
+                return;
+            }
             if ((key == GLUT_KEY_F1 || key == GLUT_KEY_F11) && gGameHud)
             {
                 if (key == GLUT_KEY_F1 && gModulePrototype->InventoryOpen()) gModulePrototype->CloseInventory();

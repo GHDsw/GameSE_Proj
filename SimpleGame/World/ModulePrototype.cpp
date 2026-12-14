@@ -285,6 +285,7 @@ ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain>
 void ModulePrototype::Regenerate(std::uint64_t seed)
 {
     CloseInventory();
+    modelPreview_.reset();
     inventoryMedicine_ = {2, 2};
     speakingNpc_.reset();
     speechSeconds_ = 0;
@@ -602,7 +603,6 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         const unsigned roads = approach | internal;
         constexpr RenderTint trail{0.80f, 0.62f, 0.39f, 1};
         const auto compoundRoad = Shade(palette.stone, 1.18f);
-        std::array<double, 4> roadLengths{};
         ForEachFlatTileRect(map_, cell, [&](Rect rect)
         {
             const Point mid{(rect.left + rect.right) / 2, (rect.bottom + rect.top) / 2};
@@ -637,7 +637,6 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             if (roads & Port(d))
             {
                 const auto end = map_.Edge(cell, d, seamKind == SeamKind::Ramp ? rampDepth : 0);
-                roadLengths[d] = halfModule - (seamKind == SeamKind::Ramp ? rampDepth : 0);
                 const double x = std::abs(directionY[d]) * 2, y = std::abs(directionX[d]) * 2;
                 Plate({(std::min)(center.x, end.x) - x, (std::min)(center.y, end.y) - y,
                     (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.02, roadColor, draw);
@@ -666,7 +665,19 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             const auto [a, b, c, e] = ramp;
             const double seam = c.height;
             draw(ramp, rampColor);
-            if (roads & Port(d))
+            bool stairs = false;
+            if (internalRoad || (villagePlot && (roads & Port(d))))
+            {
+                const double x = std::abs(directionY[d]) * 1.4, y = std::abs(directionX[d]) * 1.4;
+                const Point start = map_.Edge(cell, d, rampDepth), end = map_.Edge(cell, d);
+                const Rect stepBounds{(std::min)(start.x, end.x) - x, (std::min)(start.y, end.y) - y,
+                    (std::max)(start.x, end.x) + x, (std::max)(start.y, end.y) + y};
+                const auto name = villagePlot ? "Village/Stone_Stair" : style == CompoundStyle::Wudang
+                    ? "Wudang/Mountain_Stair" : "Common/Stair_Long";
+                stairs = environmentModels_.AppendBuilding(surface, geometry.anchor, name, stepBounds,
+                    (std::min)(level, seam) + 0.02, std::abs(seam - level), seam > level ? d : Opposite(d));
+            }
+            if (!stairs && (roads & Port(d)))
                 draw({{{portalPoint(cell, d, rampDepth, -2), level + 0.02},
                     {portalPoint(cell, d, rampDepth, 2), level + 0.02},
                     {portalPoint(cell, d, 0, 2), seam + 0.02},
@@ -674,7 +685,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             const auto side = Shade(rampColor, 0.68f);
             Wall(a.point, e.point, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
             Wall(b.point, c.point, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
-            for (int stripe = 1; stripe < 5; ++stripe)
+            for (int stripe = 1; !stairs && stripe < 5; ++stripe)
             {
                 const double near = rampDepth * stripe / 5;
                 const double far = near + rampDepth * 0.02;
@@ -684,7 +695,27 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     Shade(rampColor, 0.76f));
             }
         }
-        environmentModels_.AppendRoad(surface, geometry.anchor, center, level + 0.034, roadLengths, roads, inCompound || inCity);
+        const auto scenery = [&](std::string_view asset, Point position, double height, double size, unsigned turns)
+        {
+            const auto first = count();
+            if (environmentModels_.AppendScenery(surface, geometry.anchor, asset, position, height, size, turns))
+                recordOccluder(first, cell, false);
+        };
+        const auto plotProp = [&](std::string_view asset, double size, unsigned turns)
+        {
+            // Use the first free plot corner, outside the central road and ramp portals.
+            constexpr Point corners[]{{-9,-9}, {9,-9}, {-9,9}, {9,9}};
+            for (unsigned corner = 0; corner < std::size(corners); ++corner)
+            {
+                const auto& offset = corners[(corner + turns) % std::size(corners)];
+                const Point position{center.x + offset.x, center.y + offset.y};
+                if (const auto ground = map_.Sample(position, size * 0.5); ground && ground->module == cell)
+                {
+                    scenery(asset, position, ground->elevation + 0.035, size, turns);
+                    return;
+                }
+            }
+        };
         const auto drawGate = [&](std::string_view name, double modelOpening, const CompoundPlotPlan& plan,
             const std::vector<Rect>& footprints, unsigned turns)
         {
@@ -714,6 +745,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             }
             recordOccluder(groundStart, cell, true);
             const auto& footprints = *map_.CompoundFootprints(cell);
+            plotProp(CompoundProp(style, plot->second.use, instance.decorationSeed), 3.4, turns);
             if (plot->second.use == CompoundUse::Gate)
             {
                 if (style == CompoundStyle::Wudang && drawGate("Wudang/Mountain_Gate", 3.25, plan, footprints, turns)) return;
@@ -740,6 +772,8 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                     level + 0.014, Shade(ground, 1.12f), draw);
             recordOccluder(groundStart, cell, true);
             const auto& footprints = *map_.CompoundFootprints(cell);
+            if (cityPlot->second.use != CityUse::Street || instance.decorationSeed % 3 == 0)
+                plotProp(SettlementProp(cityPlot->second.use, instance.decorationSeed), 2.8, instance.rotation);
             if (cityPlot->second.use == CityUse::SouthGate && drawGate("Common/Gate_Tower", 3.35, plan, footprints, 0)) return;
             for (std::size_t i = 0; i < footprints.size(); ++i)
             {
@@ -764,6 +798,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             Plate({center.x - 11, center.y - 10, center.x + 11, center.y + 10}, level + 0.01,
                 Shade(walls, 1.32f), draw);
             recordOccluder(groundStart, cell, true);
+            plotProp(river ? "HuiXu/Mooring_Post" : "Props/Brazier", 1.7, instance.rotation);
             for (const auto footprint : *map_.CompoundFootprints(cell))
             {
                 const auto objectStart = count();
@@ -777,6 +812,19 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             return;
         }
         recordOccluder(groundStart, cell, true);
+        if (villagePlot) plotProp(SettlementProp(roads ? CityUse::Market : CityUse::Housing, instance.decorationSeed), 2.8, instance.rotation);
+        else if (continuous_ && (ContinuousWorld::Cell{instance.x, instance.y} == ContinuousWorld::ferryShore[0]
+            || ContinuousWorld::Cell{instance.x, instance.y} == ContinuousWorld::ferryShore[1]))
+            plotProp("Road/Dock", 8, instance.rotation);
+        else if (instance.decorationSeed % 11 == 0)
+        {
+            constexpr std::string_view meadow[]{"Nature/Grass", "Nature/Leaf_Litter", "Nature/Shrub", "Nature/Crop_Cluster", "Nature/Field_Furrows"};
+            const auto variant = instance.decorationSeed / 11;
+            const bool water = bandits_ && bandits_->RiverAt({instance.x, instance.y});
+            const bool rocky = instance.terrain == TerrainKind::Cliff || instance.terrain == TerrainKind::Mountain;
+            const auto asset = water ? "Nature/Reed_Cluster" : rocky ? "Nature/Cliff_Foot_Rubble" : meadow[variant % std::size(meadow)];
+            plotProp(asset, 2.4, instance.rotation);
+        }
         auto decoration = instance.decorationSeed;
         for (const auto obstacle : model.obstacles)
         {
@@ -1475,6 +1523,19 @@ bool ModulePrototype::StrikeSchoolTrial(Strike kind, int damage)
     return true;
 }
 
+void ModulePrototype::ToggleModelPreview()
+{
+    if (modelPreview_) modelPreview_.reset();
+    else if (MovementDebugAvailable() && environmentModels_.Count()) modelPreview_ = 0;
+}
+
+void ModulePrototype::BrowseModels(int step)
+{
+    if (!modelPreview_) return;
+    const auto size = static_cast<int>(environmentModels_.Count());
+    modelPreview_ = (static_cast<int>(*modelPreview_) + step % size + size) % size;
+}
+
 void ModulePrototype::CancelSeedEdit() { editingSeed_ = false; seedInput_.clear(); }
 void ModulePrototype::Key(unsigned char key)
 {
@@ -1779,6 +1840,15 @@ void ModulePrototype::Follow(world::CameraView& camera) const
 DebugPanelData ModulePrototype::Diagnostics() const
 {
     DebugPanelData panel;
+    if (modelPreview_)
+    {
+        panel.heading = L"환경 모델 검수";
+        const auto name = environmentModels_.Name(*modelPreview_);
+        panel.rows.push_back(std::wstring(name.begin(), name.end()));
+        panel.rows.push_back(std::to_wstring(*modelPreview_ + 1) + L" / " + std::to_wstring(environmentModels_.Count()));
+        panel.controls = L"← → 모델   PageUp/Down 10개   Esc 닫기";
+        return panel;
+    }
     if (manualsOpen_)
     {
         panel.heading = L"습득한 무공";
@@ -2137,6 +2207,7 @@ void ModulePrototype::DrawGeometry(Renderer& renderer, const Geometry& geometry,
 
 void ModulePrototype::Render(Renderer& renderer, const world::FloatingOrigin&, const world::CameraView& camera) const
 {
+    if (modelPreview_) { environmentModels_.DrawPreview(renderer, camera, *modelPreview_); return; }
     if (atlasMode_) { RenderAtlas(renderer, camera); return; }
     const auto height = PlayerHeight();
     if (geometry_.surface) DrawGeometry(renderer, geometry_, camera, static_cast<float>(height));
@@ -2250,6 +2321,7 @@ void ModulePrototype::RenderFieldCombat(Renderer& renderer, const world::CameraV
 }
 void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& camera, bool enemy) const
 {
+    if (modelPreview_) return;
     if (atlasMode_) return;
     if (enemy && fieldDummy_.fighter.health <= 0) return;
     const auto p = enemy ? enemy_ : player_;
@@ -2268,6 +2340,7 @@ void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& 
 
 void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraView& camera) const
 {
+    if (modelPreview_) return;
     if (atlasMode_) return;
     if (bandits_) RenderBandits(renderer, camera);
     if (schoolTrial_)

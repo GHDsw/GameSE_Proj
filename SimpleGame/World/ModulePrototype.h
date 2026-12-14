@@ -60,6 +60,9 @@ public:
     bool OpenInventory();
     void CloseInventory() { inventoryOpen_ = false; }
     bool InventoryOpen() const { return inventoryOpen_; }
+    bool ModelPreviewOpen() const { return modelPreview_.has_value(); }
+    void ToggleModelPreview();
+    void BrowseModels(int step);
     InventoryView ReadInventory() const;
     void ApplyInventory(InventoryCommand command);
     void BeginHudFrame() const { npcHeadLabels_.clear(); }
@@ -80,7 +83,7 @@ private:
     unsigned ContinuousRoads(std::size_t index) const;
     void RenderContinuousLocalAtlas(Renderer& renderer, const world::CameraView& camera) const;
     bool MovementDebugAvailable() const { return !editingSeed_ && !atlasMode_ && !destinationsOpen_
-        && !SchoolPanelOpen() && !inventoryOpen_; }
+        && !SchoolPanelOpen() && !inventoryOpen_ && !ModelPreviewOpen(); }
     double MovementSpeedMultiplier() const;
     std::optional<std::size_t> PickTile(const world::CameraView& camera, int x, int y) const;
     void RenderAtlas(Renderer& renderer, const world::CameraView& camera) const;
@@ -205,6 +208,7 @@ private:
     std::optional<RegionalState> regionalState_;
     std::filesystem::path assetDirectory_;
     EnvironmentModels environmentModels_;
+    std::optional<std::size_t> modelPreview_;
     std::wstring destinationError_;
     CompoundLayout compounds_;
     CityLayout city_;

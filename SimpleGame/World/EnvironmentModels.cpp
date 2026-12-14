@@ -22,19 +22,11 @@ Point RotateModelPoint(Point point, unsigned turns)
     }
 }
 
-struct RoadModel
+template<std::size_t N>
+std::string_view Pick(const std::string_view (&list)[N], std::uint64_t seed)
 {
-    unsigned connections;
-    std::string_view stone, dirt;
-};
-
-constexpr RoadModel roadModels[]{
-    {Port(South), "Road/Stone_End", "Road/Dirt_End"},
-    {Port(North) | Port(South), "Road/Stone_Straight", "Road/Dirt_Straight"},
-    {Port(North) | Port(East), "Road/Stone_Bend", "Road/Dirt_Bend"},
-    {Port(North) | Port(East) | Port(South), "Road/Stone_Tee", "Road/Dirt_Tee"},
-    {15, "Road/Stone_Cross", "Road/Dirt_Cross"}
-};
+    return list[seed % N];
+}
 }
 
 EnvironmentModels::EnvironmentModels(const std::filesystem::path& assets)
@@ -47,7 +39,7 @@ EnvironmentModels::EnvironmentModels(const std::filesystem::path& assets)
     std::uint32_t size = 0;
     input.read(magic, sizeof(magic));
     input.read(reinterpret_cast<char*>(&size), sizeof(size));
-    if (!input || std::string_view(magic, sizeof(magic)) != std::string_view("WXMODEL1", 8) || size > 256)
+    if (!input || std::string_view(magic, sizeof(magic)) != std::string_view("WXMODEL1", 8) || size > 512)
     {
         std::cerr << "Invalid environment model pack header\n";
         return;
@@ -137,36 +129,47 @@ bool EnvironmentModels::AppendBuilding(Renderer::RetainedSurface& surface, world
     return true;
 }
 
-void EnvironmentModels::AppendRoad(Renderer::RetainedSurface& surface, world::WorldPosition anchor, Point center,
-    double ground, const std::array<double, 4>& lengths, unsigned connections, bool stone) const
+bool EnvironmentModels::AppendScenery(Renderer::RetainedSurface& surface, world::WorldPosition anchor,
+    std::string_view name, Point center, double ground, double maxSpan, unsigned turns) const
 {
-    if (!connections || models_.empty()) return;
-    constexpr double halfPiece = 2;
-    for (const auto& shape : roadModels)
+    const auto* model = Find(name);
+    if (!model) return false;
+    const auto& lo = model->minimum;
+    const auto& hi = model->maximum;
+    const double span = (std::max)({hi.x - lo.x, hi.y - lo.y, hi.height - lo.height});
+    if (span <= 0) return false;
+    const double scale = (std::min)(1.0, maxSpan / span);
+    const Point pivot{(lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5};
+    Append(surface, anchor, *model, center, ground, pivot, {scale, scale}, scale, turns);
+    return true;
+}
+
+std::string_view EnvironmentModels::Name(std::size_t index) const
+{
+    return index < models_.size() ? std::next(models_.begin(), index)->first : std::string_view{};
+}
+
+void EnvironmentModels::DrawPreview(Renderer& renderer, const world::CameraView& camera, std::size_t index) const
+{
+    const auto* model = Find(Name(index));
+    if (!model) return;
+    const auto& lo = model->minimum;
+    const auto& hi = model->maximum;
+    const double span = (std::max)({hi.x - lo.x, hi.y - lo.y, hi.height - lo.height});
+    if (span <= 0) return;
+    if (previewIndex_ != index)
     {
-        for (unsigned turns = 0; turns < 4; ++turns)
-        {
-            if (ModuleMap::RotatePorts(shape.connections, turns) != connections) continue;
-            if (const auto* tile = Find(stone ? shape.stone : shape.dirt))
-                Append(surface, anchor, *tile, center, ground, {}, {1, 1}, 1, turns);
-            break;
-        }
+        preview_.vertices.clear();
+        const double scale = 8.0 / span;
+        const Point pivot{(lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5};
+        Append(preview_, {}, *model, {}, -0.5 * (hi.height - lo.height) * scale,
+            pivot, {scale, scale}, scale, 0);
+        preview_.uploadedVertices = 0;
+        previewIndex_ = index;
     }
-    const auto* straight = Find(stone ? roadModels[1].stone : roadModels[1].dirt);
-    if (!straight) return;
-    for (int direction = North; direction <= West; ++direction)
-    {
-        const auto remainder = lengths[direction] - halfPiece;
-        if (!(connections & Port(direction)) || remainder <= 0) continue;
-        const auto pieces = static_cast<int>(std::ceil(remainder / (2 * halfPiece)));
-        const double length = remainder / pieces;
-        for (int piece = 0; piece < pieces; ++piece)
-        {
-            const double distance = halfPiece + (piece + 0.5) * length;
-            const Point position{center.x + directionX[direction] * distance, center.y + directionY[direction] * distance};
-            Append(surface, anchor, *straight, position, ground, {}, {1, length / (2 * halfPiece)}, 1, direction);
-        }
-    }
+    const float zoom = (std::min)(camera.width, camera.height) / 15.0f;
+    const Renderer::SurfaceTransform view{2 * zoom / camera.width, 2 * zoom / camera.height, 0.2f, 0, 1.0f / 512, 0.5f};
+    renderer.DrawRetainedSurface(preview_, {0}, {static_cast<GLsizei>(preview_.vertices.size())}, view, false);
 }
 
 std::string_view CompoundModel(CompoundStyle style, CompoundUse use, std::size_t building)
@@ -233,5 +236,90 @@ std::string_view CityModel(CityUse use, std::size_t building)
     case Shops: return building % 2 ? "Village/Workshop" : "Village/Shop";
     }
     return {};
+}
+
+std::string_view CompoundProp(CompoundStyle style, CompoundUse use, std::uint64_t seed)
+{
+    using enum CompoundUse;
+    constexpr std::string_view wudangGate[]{"Wudang/Entry_Stone_Marker", "Wudang/Sect_Flag", "Wudang/Gate_Wall",
+        "Wudang/Trail_Gate", "Wudang/Rock_Trail_Marker", "Wudang/Guard_House"};
+    constexpr std::string_view wudangCourt[]{"Wudang/Herb_Drying_Area", "Wudang/Practice_Yard", "Wudang/Cliff_Stone_Rail",
+        "Wudang/Visitor_Shelter", "Wudang/Ceremony_Court"};
+    constexpr std::string_view wudangHall[]{"Wudang/Sect_Plaque", "Wudang/Crest_Panel", "Wudang/Hanging_Cloth", "Wudang/Hanging_Lantern"};
+    constexpr std::string_view wudangService[]{"Wudang/Kitchen_Dining", "Wudang/Rainwater_Store", "Wudang/Side_Hall_West", "Wudang/Storehouse"};
+    constexpr std::string_view shaolinGate[]{"Shaolin/Sect_Flag", "Shaolin/Outer_Shelter", "Shaolin/Gate_Enclosure_Wall",
+        "Shaolin/Outer_Stone_Wall", "Shaolin/Visitor_Shelter", "Shaolin/Outer_Procession_Path"};
+    constexpr std::string_view shaolinCourt[]{"Shaolin/Earth_Practice_Yard", "Shaolin/Flagstone_Practice_Yard", "Shaolin/Training_Stone",
+        "Shaolin/Main_Court", "Shaolin/Stele_Base", "Shaolin/Low_Stone_Pagoda"};
+    constexpr std::string_view shaolinHall[]{"Shaolin/Sect_Plaque", "Shaolin/Crest_Panel", "Shaolin/Hanging_Cloth", "Shaolin/Hanging_Lantern",
+        "Shaolin/Stone_Pagoda", "Shaolin/Drum_Tower"};
+    constexpr std::string_view clanGate[]{"HuiXu/Village_Paifang", "HuiXu/Village_Marker", "HuiXu/Guard_House", "HuiXu/Side_Gate",
+        "HuiXu/High_Tiled_Wall", "HuiXu/Sect_Flag"};
+    constexpr std::string_view clanCourt[]{"HuiXu/Guest_Court", "HuiXu/Ritual_Court", "HuiXu/Walled_Outdoor_Court",
+        "HuiXu/Ancestral_Gate_Shut", "HuiXu/Low_Stone_Wall", "HuiXu/Laundry_Bench"};
+    constexpr std::string_view clanHall[]{"HuiXu/Sect_Plaque", "HuiXu/Crest_Panel", "HuiXu/Hanging_Cloth", "HuiXu/Hanging_Lantern",
+        "HuiXu/House_Back_Wall", "HuiXu/House_Side_Wall"};
+    constexpr std::string_view clanService[]{"HuiXu/Granary", "HuiXu/Inn", "HuiXu/Servant_Quarters", "HuiXu/Shop", "HuiXu/Workshop"};
+    constexpr std::string_view training[]{"Props/Weapon_Rack", "Props/Training_Pillar", "Props/Training_Stone", "Props/Sandbag_Stand",
+        "Props/Wooden_Dummy", "Props/Stone_Lantern"};
+    constexpr std::string_view ritual[]{"Props/Ritual_Table", "Props/Incense_Burner", "Props/Candlestick", "Props/Stele",
+        "Props/Bell", "Props/Drum", "Props/Brazier"};
+    if (use == Gate)
+    {
+        switch (style)
+        {
+        case CompoundStyle::Wudang: return Pick(wudangGate, seed);
+        case CompoundStyle::Shaolin: return Pick(shaolinGate, seed);
+        case CompoundStyle::Huizhou: return Pick(clanGate, seed);
+        default: return "Road/Waymark_Post";
+        }
+    }
+    const bool commonProp = (seed % 3) == 0;
+    const auto variant = seed / 3;
+    if (IsCompoundCourt(use))
+    {
+        if (!commonProp)
+        {
+            switch (style)
+            {
+            case CompoundStyle::Wudang: return Pick(wudangCourt, variant);
+            case CompoundStyle::Shaolin: return Pick(shaolinCourt, variant);
+            case CompoundStyle::Huizhou: return Pick(clanCourt, variant);
+            default: break;
+            }
+        }
+        return Pick(training, variant);
+    }
+    if (use == Hall)
+    {
+        if (!commonProp)
+        {
+            switch (style)
+            {
+            case CompoundStyle::Wudang: return Pick(wudangHall, variant);
+            case CompoundStyle::Shaolin: return Pick(shaolinHall, variant);
+            case CompoundStyle::Huizhou: return Pick(clanHall, variant);
+            default: break;
+            }
+        }
+        return Pick(ritual, variant);
+    }
+    if (!commonProp && style == CompoundStyle::Wudang) return Pick(wudangService, variant);
+    if (!commonProp && style == CompoundStyle::Huizhou) return Pick(clanService, variant);
+    return SettlementProp(CityUse::Housing, variant);
+}
+
+std::string_view SettlementProp(CityUse use, std::uint64_t seed)
+{
+    constexpr std::string_view market[]{"Props/Display_Crate", "Props/Display_Shelf", "Props/Market_Scale", "Props/Sign_Stand",
+        "Props/Stall_Canopy", "Props/Wrapped_Goods", "Props/Hand_Cart", "Props/Hitching_Post", "Props/Street_Lantern"};
+    constexpr std::string_view household[]{"Props/Barrel", "Props/Basin", "Props/Basket", "Props/Crate", "Props/Firewood",
+        "Props/Grain_Drying_Rack", "Props/Herb_Drying_Rack", "Props/Jar", "Props/Sack", "Props/Stacking_Rack", "Props/Warehouse_Stack",
+        "Props/Water_Jug", "Props/Well", "Props/Wood_Stacking_Stand", "Props/Work_Table", "Village/Timber_Fence"};
+    constexpr std::string_view street[]{"Road/Beacon", "Road/Rest_Pavilion", "Road/Wayfinding_Sign", "Road/Waymark_Post",
+        "Props/Street_Lantern", "Props/Trail_Stone_Marker"};
+    if (use == CityUse::Market || use == CityUse::Shops) return Pick(market, seed);
+    if (use == CityUse::Street || use == CityUse::SouthGate) return Pick(street, seed);
+    return Pick(household, seed);
 }
 }

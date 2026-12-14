@@ -39,6 +39,7 @@ void VisitResidentBlocks(Blocks& blocks, ContinuousWorld::Cell center, int radiu
 struct Vertex { Point point; double height; };
 using Face = std::array<Vertex, 4>;
 using RenderTint = ActorColor;
+using GroundMaterial = Renderer::GroundMaterial;
 RenderTint Shade(RenderTint color, float light)
 { return {color.red * light, color.green * light, color.blue * light, color.alpha}; }
 RenderTint TerrainTint(TerrainKind kind)
@@ -546,16 +547,20 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         }
         geometry.occluders.push_back(object);
     };
-    const auto draw = [&](const Face& face, RenderTint color)
+    const auto draw = [&](const Face& face, RenderTint color, GroundMaterial ground = GroundMaterial::Solid)
     {
         for (const int i : {0, 1, 2, 0, 2, 3})
         {
             auto vertex = face[i];
             vertex.point.x -= geometry.anchor.x;
             vertex.point.y -= geometry.anchor.z;
-            surface.vertices.push_back(ToWorldVertex(vertex, color));
+            auto surfaceVertex = ToWorldVertex(vertex, color);
+            surfaceVertex.ground = ground;
+            surface.vertices.push_back(surfaceVertex);
         }
     };
+    const auto material = [&](GroundMaterial ground)
+    { return [&, ground](const Face& face, RenderTint color) { draw(face, color, ground); }; };
     const auto portalPoint = [&](std::size_t cell, int d, double inward, double along)
     { return PortalPoint(map_, cell, d, inward, along); };
     const auto drawTerrain = [&](std::size_t cell)
@@ -583,7 +588,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         const auto warmth = static_cast<float>(colorHeight / (colorHeight + 6));
         RenderTint ground{0.38f + 0.35f * warmth, 0.49f + 0.04f * warmth, 0.35f - 0.09f * warmth, 1};
         if (map_.TerrainDriven()) ground = Shade(TerrainTint(instance.terrain), 0.86f + 0.24f * warmth);
-        if (model.visualStyle) ground = Shade(ground, 0.90f);
+        if (model.visualStyle) ground = Shade(ground, 0.97f);
         const auto arena = map_.Placed(cell, model.arena);
         const auto plot = compounds_.plots.find(cell);
         const auto cityPlot = city_.plots.find(cell);
@@ -591,9 +596,16 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         const bool inCity = cityPlot != city_.plots.end();
         const auto style = inCompound ? activeSites_[plot->second.site].profile.style : CompoundStyle::Wudang;
         const auto& palette = compoundPalettes[static_cast<std::size_t>(style)];
-        constexpr CompoundPalette cityPalette{{0.57f,0.51f,0.42f,1}, {0.65f,0.39f,0.29f,1}, {0.29f,0.28f,0.27f,1}};
-        if (inCity) ground = cityPlot->second.use == CityUse::Market || cityPlot->second.use == CityUse::Street
-            ? cityPalette.stone : Shade(cityPalette.stone, 0.85f);
+        CompoundPalette cityPalette{{0.57f,0.51f,0.42f,1}, {0.65f,0.39f,0.29f,1}, {0.29f,0.28f,0.27f,1}};
+        if (inCity)
+        {
+            const auto* city = localCity_;
+            if (const auto owner = continuousCityPlots_.find(cell); owner != continuousCityPlots_.end()) city = owner->second;
+            const float south = city ? std::clamp(static_cast<float>((37.0 - city->latitude) / 12.0), 0.0f, 1.0f) : 0.5f;
+            cityPalette.stone = {std::lerp(0.61f, 0.47f, south), std::lerp(0.53f, 0.48f, south), std::lerp(0.42f, 0.44f, south), 1};
+            ground = cityPlot->second.use == CityUse::Market || cityPlot->second.use == CityUse::Street
+                ? cityPalette.stone : Shade(cityPalette.stone, 0.87f);
+        }
         const auto villageRoad = villageMap_.approach.find(cell);
         const unsigned approach = continuous_ ? ContinuousRoads(cell)
             | (inCity ? cityPlot->second.streets : 0)
@@ -601,19 +613,21 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             : cell < approach_.size() ? approach_[cell] : 0;
         const unsigned internal = inCompound ? plot->second.links : 0;
         const unsigned roads = approach | internal;
-        constexpr RenderTint trail{0.80f, 0.62f, 0.39f, 1};
-        const auto compoundRoad = Shade(palette.stone, 1.18f);
+        constexpr RenderTint trail{0.70f, 0.54f, 0.35f, 1};
+        const auto compoundRoad = Shade(palette.stone, 1.07f);
+        const auto groundMaterial = inCity ? GroundMaterial::Earth : instance.terrain == TerrainKind::Plain
+            ? GroundMaterial::Meadow : GroundMaterial::Scrub;
         ForEachFlatTileRect(map_, cell, [&](Rect rect)
         {
             const Point mid{(rect.left + rect.right) / 2, (rect.bottom + rect.top) / 2};
             const bool inArena = mid.x > arena.left && mid.x < arena.right && mid.y > arena.bottom && mid.y < arena.top;
             const auto color = villagePlot && inArena ? RenderTint{0.54f,0.48f,0.38f,1}
-                : Shade(ground, inArena && !inCompound && !inCity ? 1.10f : 1.0f);
-            Plate(rect, level, color, draw);
+                : Shade(ground, inArena && !inCompound && !inCity ? 1.025f : 1.0f);
+            Plate(rect, level, color, material(villagePlot && inArena ? GroundMaterial::Earth : groundMaterial));
         });
         if (roads)
             Plate({center.x - 2, center.y - 2, center.x + 2, center.y + 2}, level + 0.024,
-                internal ? compoundRoad : trail, draw);
+                internal ? compoundRoad : trail, material(internal ? GroundMaterial::Paving : GroundMaterial::Trail));
         if (minorSchools_.count(cell))
         {
             Plate({center.x-8, center.y-9, center.x+8, center.y-6}, level+0.07, Shade(schoolColor, 0.65f), draw);
@@ -625,6 +639,9 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             const auto seamKind = map_.Seam(cell, d);
             const bool internalRoad = (internal & Port(d)) != 0;
             const auto roadColor = internalRoad ? compoundRoad : trail;
+            const auto roadMaterial = internalRoad ? GroundMaterial::Paving : directionX[d]
+                ? GroundMaterial::TrailAlongX : GroundMaterial::TrailAlongZ;
+            const auto cliffMaterial = directionY[d] ? GroundMaterial::RockAlongX : GroundMaterial::RockAlongZ;
             if (internalRoad && seamKind == SeamKind::Flat && IsCompoundCourt(plot->second.use)
                 && IsCompoundCourt(compounds_.plots.at(*map_.Neighbor(cell, d)).use))
             {
@@ -632,14 +649,16 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 const auto end = map_.Edge(cell, d);
                 const double x = std::abs(directionY[d]) * 9, y = std::abs(directionX[d]) * 9;
                 Plate({(std::min)(center.x, end.x) - x, (std::min)(center.y, end.y) - y,
-                    (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.014, palette.stone, draw);
+                    (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.014, palette.stone,
+                    material(GroundMaterial::Paving));
             }
             if (roads & Port(d))
             {
                 const auto end = map_.Edge(cell, d, seamKind == SeamKind::Ramp ? rampDepth : 0);
                 const double x = std::abs(directionY[d]) * 2, y = std::abs(directionX[d]) * 2;
                 Plate({(std::min)(center.x, end.x) - x, (std::min)(center.y, end.y) - y,
-                    (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.02, roadColor, draw);
+                    (std::max)(center.x, end.x) + x, (std::max)(center.y, end.y) + y}, level + 0.02, roadColor,
+                    material(roadMaterial));
             }
             const auto barrier = [&](double left, double right)
             {
@@ -648,7 +667,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 const auto e = portalPoint(cell, d, boundaryWallThickness, right);
                 const Rect top{(std::min)({a.x,b.x,c.x,e.x}), (std::min)({a.y,b.y,c.y,e.y}),
                     (std::max)({a.x,b.x,c.x,e.x}), (std::max)({a.y,b.y,c.y,e.y})};
-                Box(top, (std::min)(-1.2, level - 1.2), level + 0.5, border, draw);
+                Box(top, (std::min)(-1.2, level - 1.2), level + 0.5, border, material(cliffMaterial));
             };
             if (seamKind == SeamKind::Flat) continue;
             if (seamKind == SeamKind::Closed)
@@ -657,14 +676,14 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 if (!map_.TerrainDriven() || !neighbor) barrier(-16, 16);
                 else if (const auto lower = map_.Level(*neighbor); lower < level)
                     Wall(portalPoint(cell, d, 0, -16), portalPoint(cell, d, 0, 16),
-                        lower, lower, level, level, Shade(ground, 0.62f), draw);
+                        lower, lower, level, level, Shade(ground, 0.62f), material(cliffMaterial));
                 continue;
             }
             barrier(-16, -portalHalfWidth); barrier(portalHalfWidth, 16);
             const auto ramp = TileRamp(map_, cell, d);
             const auto [a, b, c, e] = ramp;
             const double seam = c.height;
-            draw(ramp, rampColor);
+            draw(ramp, rampColor, GroundMaterial::Earth);
             bool stairs = false;
             if (internalRoad || (villagePlot && (roads & Port(d))))
             {
@@ -681,7 +700,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 draw({{{portalPoint(cell, d, rampDepth, -2), level + 0.02},
                     {portalPoint(cell, d, rampDepth, 2), level + 0.02},
                     {portalPoint(cell, d, 0, 2), seam + 0.02},
-                    {portalPoint(cell, d, 0, -2), seam + 0.02}}}, roadColor);
+                    {portalPoint(cell, d, 0, -2), seam + 0.02}}}, roadColor, roadMaterial);
             const auto side = Shade(rampColor, 0.68f);
             Wall(a.point, e.point, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
             Wall(b.point, c.point, level, (std::min)(seam, level), level + 0.13, (std::max)(seam, level) + 0.13, side, draw);
@@ -741,7 +760,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
                 // The paving lies on the flat terrace and must stop before any portal ramp.
                 Plate({center.x + (std::max)(r.left, -rampStart), center.y + (std::max)(r.bottom, -rampStart),
                     center.x + (std::min)(r.right, rampStart), center.y + (std::min)(r.top, rampStart)},
-                    level + 0.014, palette.stone, draw);
+                    level + 0.014, palette.stone, material(GroundMaterial::Paving));
             }
             recordOccluder(groundStart, cell, true);
             const auto& footprints = *map_.CompoundFootprints(cell);
@@ -766,10 +785,12 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
         if (inCity)
         {
             const auto& plan = GetCityPlotPlan(cityPlot->second.use);
+            const bool paved = cityPlot->second.use == CityUse::Market || cityPlot->second.use == CityUse::Administration
+                || cityPlot->second.use == CityUse::SouthGate;
             for (const auto r : plan.paving)
                 Plate({center.x + (std::max)(r.left, -rampStart), center.y + (std::max)(r.bottom, -rampStart),
                     center.x + (std::min)(r.right, rampStart), center.y + (std::min)(r.top, rampStart)},
-                    level + 0.014, Shade(ground, 1.12f), draw);
+                    level + 0.014, Shade(ground, 1.12f), material(paved ? GroundMaterial::Paving : GroundMaterial::Earth));
             recordOccluder(groundStart, cell, true);
             const auto& footprints = *map_.CompoundFootprints(cell);
             if (cityPlot->second.use != CityUse::Street || instance.decorationSeed % 3 == 0)
@@ -796,7 +817,7 @@ ModulePrototype::Geometry ModulePrototype::BuildGeometry(std::int64_t originX, s
             const auto walls = river ? RenderTint{0.38f,0.37f,0.27f,1} : RenderTint{0.46f,0.29f,0.20f,1};
             const auto roof = river ? RenderTint{0.18f,0.35f,0.40f,1} : RenderTint{0.37f,0.21f,0.16f,1};
             Plate({center.x - 11, center.y - 10, center.x + 11, center.y + 10}, level + 0.01,
-                Shade(walls, 1.32f), draw);
+                Shade(walls, 1.32f), material(GroundMaterial::Earth));
             recordOccluder(groundStart, cell, true);
             plotProp(river ? "HuiXu/Mooring_Post" : "Props/Brazier", 1.7, instance.rotation);
             for (const auto footprint : *map_.CompoundFootprints(cell))

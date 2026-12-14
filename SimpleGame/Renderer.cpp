@@ -79,6 +79,74 @@ GLuint Renderer::CreateProgram()
     return 0;
 }
 
+namespace
+{
+float GroundRandom(int x, int y, unsigned seed)
+{
+    unsigned bits = static_cast<unsigned>(x) * 0x9e3779b9u + static_cast<unsigned>(y) * 0x85ebca6bu + seed;
+    bits = (bits ^ (bits >> 16)) * 0x7feb352du;
+    bits = (bits ^ (bits >> 15)) * 0x846ca68bu;
+    return static_cast<float>((bits ^ (bits >> 16)) & 0xffffu) / 65535.0f;
+}
+
+float GroundNoise(float x, float y, int period, unsigned seed)
+{
+    const float px = x * period, py = y * period;
+    const int ix = static_cast<int>(px), iy = static_cast<int>(py);
+    const auto fade = [](float t) { return t * t * (3 - 2 * t); };
+    const float u = fade(px - ix), v = fade(py - iy);
+    const auto sample = [&](int dx, int dy) { return GroundRandom((ix + dx) % period, (iy + dy) % period, seed); };
+    return std::lerp(std::lerp(sample(0, 0), sample(1, 0), u), std::lerp(sample(0, 1), sample(1, 1), u), v);
+}
+
+float Flagstone(float x, float y, float grain)
+{
+    constexpr int columns = 12, rows = 16;
+    const float row = y * rows, column = x * columns + (static_cast<int>(row) % 2) * 0.5f;
+    const float columnOffset = column - std::floor(column), rowOffset = row - std::floor(row);
+    const float edge = (std::min)({columnOffset, 1 - columnOffset, rowOffset, 1 - rowOffset});
+    const float joint = std::clamp((edge + (grain - 0.5f) * 0.05f) * 27.0f, 0.0f, 1.0f);
+    const float slab = GroundRandom(static_cast<int>(column) % columns, static_cast<int>(row), 607u);
+    return std::lerp(0.21f, 0.42f + 0.33f * slab + 0.19f * grain, joint);
+}
+
+GLuint CreateGroundTexture()
+{
+    constexpr int size = 256;
+    std::vector<std::uint8_t> pixels(size * size * 4);
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x)
+        {
+            const float u = (x + 0.5f) / size, v = (y + 0.5f) / size;
+            const float grain = GroundRandom(x, y, 8191u);
+            const float leaf = GroundNoise(u, v, 17, 557u);
+            const float shortGrass = 0.46f * leaf + 0.36f * GroundNoise(u, v, 47, 911u) + 0.18f * grain;
+            const float earth = 0.58f * GroundNoise(u, v, 7, 41u) + 0.28f * GroundNoise(u, v, 29, 83u) + 0.14f * grain;
+            constexpr float tau = 6.2831853f;
+            const float stratum = 0.5f + 0.5f * std::sin(tau * (14 * v + GroundNoise(u, v, 6, 375u) * 0.55f));
+            const float rock = 0.45f * earth + 0.35f * stratum + 0.2f * leaf;
+            const auto offset = (y * size + x) * 4;
+            // Each channel is a separate grayscale material used with the plot's palette.
+            pixels[offset] = static_cast<std::uint8_t>(shortGrass * 255);
+            pixels[offset + 1] = static_cast<std::uint8_t>(earth * 255);
+            pixels[offset + 2] = static_cast<std::uint8_t>(Flagstone(u, v, grain) * 255);
+            pixels[offset + 3] = static_cast<std::uint8_t>(rock * 255);
+        }
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return texture;
+}
+}
+
 Renderer::Renderer(int width, int height)
 {
     Resize(width, height);
@@ -90,6 +158,10 @@ Renderer::Renderer(int width, int height)
     fadePassLocation_ = glGetUniformLocation(program_, "u_FadePass");
     fadeLocation_ = glGetUniformLocation(program_, "u_Fade");
     fadeCenterLocation_ = glGetUniformLocation(program_, "u_FadeCenter");
+    groundOriginLocation_ = glGetUniformLocation(program_, "u_GroundOrigin");
+    glUseProgram(program_);
+    glUniform1i(glGetUniformLocation(program_, "u_GroundTexture"), 0);
+    groundTexture_ = CreateGroundTexture();
     glGenBuffers(1, &buffer_);
     glGenVertexArrays(1, &vertexArray_);
     vertices_.reserve(24000);
@@ -101,6 +173,7 @@ Renderer::~Renderer()
     if (!wglGetCurrentContext()) return;
     if (buffer_) glDeleteBuffers(1, &buffer_);
     if (vertexArray_) glDeleteVertexArrays(1, &vertexArray_);
+    if (groundTexture_) glDeleteTextures(1, &groundTexture_);
     if (program_) glDeleteProgram(program_);
 }
 
@@ -116,6 +189,8 @@ Renderer::RetainedSurface::~RetainedSurface()
 void Renderer::BeginFrame()
 {
     glBindVertexArray(vertexArray_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, groundTexture_);
     vertices_.clear(); drawCalls_ = 0; quadCount_ = 0; terrainUploadBytes_ = 0;
     occluders_.clear();
     actorOccluders_.vertices.clear();
@@ -127,8 +202,10 @@ void Renderer::BindVertices(GLuint buffer)
 {
     glUseProgram(program_); glBindBuffer(GL_ARRAY_BUFFER, buffer);
     glEnableVertexAttribArray(0); glEnableVertexAttribArray(1);
+    glEnableVertexAttribArray(2);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), nullptr);
     glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void*>(offsetof(Vertex, r)));
+    glVertexAttribIPointer(2, 1, GL_INT, sizeof(Vertex), reinterpret_cast<const void*>(offsetof(Vertex, ground)));
 }
 void Renderer::FlushDynamic()
 {
@@ -143,6 +220,7 @@ void Renderer::EndFrame()
     FlushDynamic();
     DrawDeferredOccluders();
     glDisableVertexAttribArray(0); glDisableVertexAttribArray(1);
+    glDisableVertexAttribArray(2);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }
@@ -152,6 +230,7 @@ void Renderer::SetSurfaceTransform(SurfaceTransform transform)
     glUniform1i(retainedLocation_, 1);
     glUniform4f(viewLocation_, transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY);
     glUniform2f(depthLocation_, transform.depthScale, transform.depthOffset);
+    glUniform2f(groundOriginLocation_, transform.materialOriginX, transform.materialOriginZ);
 }
 
 void Renderer::SetTerrainFade(const TerrainFade& fade)

@@ -19,7 +19,11 @@ inline bool TerrainWindowContains(WorldPosition center, std::int64_t extent,
         : static_cast<std::uint64_t>(a) - static_cast<std::uint64_t>(b); };
     return distance(center.x, focus.x) <= margin && distance(center.z, focus.z) <= margin;
 }
-struct TerrainViewTransform { float scaleX, scaleY, offsetX, offsetY, depthScale, depthOffset; };
+struct TerrainViewTransform
+{
+    float scaleX, scaleY, offsetX, offsetY, depthScale, depthOffset;
+    float materialOriginX = 0, materialOriginZ = 0;
+};
 inline TerrainViewTransform MakeTerrainViewTransform(WorldPosition anchor, const CameraView& camera,
     float cameraHeight, float depthRange)
 {
@@ -28,6 +32,7 @@ inline TerrainViewTransform MakeTerrainViewTransform(WorldPosition anchor, const
     const auto offset = ProjectElevated(x, z, -cameraHeight, camera.pixelsPerMeter);
     return { camera.pixelsPerMeter * 2 / camera.width, camera.pixelsPerMeter * 2 / camera.height,
         offset.x * 2 / camera.width, offset.y * 2 / camera.height,
-        1 / depthRange, 0.5f + (x + z + cameraHeight) / depthRange };
+        1 / depthRange, 0.5f + (x + z + cameraHeight) / depthRange,
+        static_cast<float>(anchor.x % 512), static_cast<float>(anchor.z % 512) };
 }
 }

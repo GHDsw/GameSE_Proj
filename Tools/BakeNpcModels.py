@@ -1,4 +1,4 @@
-"""Bake the rigged NPC GLBs into compact meshes and sampled animation clips.
+"""Bake world character GLBs, sampled animation clips, and equipped weapons.
 
 Run: blender --background --factory-startup --python-exit-code 1 --python Tools/BakeNpcModels.py
 """
@@ -17,6 +17,10 @@ CLIPS = ("Idle", "Walk", "Run", "Talk", "CombatIdle", "Guard", "Attack_Slash", "
 POSITION_SCALE = 16384
 SAMPLE_FPS = 12
 TRIANGLE_LIMIT = 1160
+WEAPONS = (
+    ("Jian", 1.00, 0.15), ("Dao", 0.95, 0.17), ("Guandao", 2.00, 0.38),
+    ("Qiang", 1.98, 0.42), ("Gun", 1.73, 0.48),
+)
 
 
 def texture_reader(obj):
@@ -42,6 +46,22 @@ def bind_clip(armature, action):
     animation.action_slot = action.slots[0]
 
 
+def packed_point(point):
+    return struct.pack("<3h", *(round(value * POSITION_SCALE) for value in point))
+
+
+def hand_socket(armature, delta):
+    def joint(suffix):
+        return armature.matrix_world @ armature.pose.bones[f"mixamorig:RightHand{suffix}"].head
+
+    wrist, middle = joint(""), joint("Middle1")
+    blade = (joint("Index1") - joint("Pinky1")).normalized()
+    normal = blade.cross(middle - wrist).normalized()
+    across = normal.cross(blade)
+    grip = wrist.lerp(middle, 0.72) - delta
+    return b"".join(packed_point(point) for point in (grip, across, normal, blade))
+
+
 def pack_clip(output, mesh, armature, action):
     if action is None:
         output.write(struct.pack("<If", 0, 0.0))
@@ -54,6 +74,7 @@ def pack_clip(output, mesh, armature, action):
     output.write(struct.pack("<If", samples, seconds))
     hip = armature.pose.bones.get("mixamorig:Hips")
     reference = None
+    sockets = []
     for sample in range(samples):
         time = start + (end - start) * sample / (samples - 1)
         scene.frame_set(math.floor(time), subframe=time % 1)
@@ -64,8 +85,20 @@ def pack_clip(output, mesh, armature, action):
         delta = center - reference
         delta.z = 0
         for vertex in evaluated.data.vertices:
-            point = evaluated.matrix_world @ vertex.co - delta
-            output.write(struct.pack("<3h", *(round(value * POSITION_SCALE) for value in point)))
+            output.write(packed_point(evaluated.matrix_world @ vertex.co - delta))
+        sockets.append(hand_socket(armature, delta))
+    output.writelines(sockets)
+
+
+def reduce_mesh(mesh, limit):
+    mesh.data.calc_loop_triangles()
+    if len(mesh.data.loop_triangles) > limit:
+        bpy.context.view_layer.objects.active = mesh
+        modifier = mesh.modifiers.new("Field mesh", "DECIMATE")
+        modifier.ratio = limit / len(mesh.data.loop_triangles)
+        mesh.modifiers.move(len(mesh.modifiers) - 1, 0)
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+        mesh.data.calc_loop_triangles()
 
 
 def bake_model(output, path):
@@ -74,14 +107,7 @@ def bake_model(output, path):
     mesh = next(obj for obj in bpy.context.scene.objects if obj.type == "MESH"
                 and any(modifier.type == "ARMATURE" for modifier in obj.modifiers))
     armature = next(modifier.object for modifier in mesh.modifiers if modifier.type == "ARMATURE")
-    mesh.data.calc_loop_triangles()
-    if len(mesh.data.loop_triangles) > TRIANGLE_LIMIT:
-        bpy.context.view_layer.objects.active = mesh
-        modifier = mesh.modifiers.new("Field mesh", "DECIMATE")
-        modifier.ratio = TRIANGLE_LIMIT / len(mesh.data.loop_triangles)
-        mesh.modifiers.move(len(mesh.modifiers) - 1, 0)
-        bpy.ops.object.modifier_apply(modifier=modifier.name)
-    mesh.data.calc_loop_triangles()
+    reduce_mesh(mesh, TRIANGLE_LIMIT)
     triangles = mesh.data.loop_triangles
     output.write(struct.pack("<II", len(mesh.data.vertices), len(triangles)))
     color = texture_reader(mesh)
@@ -95,13 +121,35 @@ def bake_model(output, path):
     print(f"{path.name}: {len(mesh.data.vertices)} vertices, {len(triangles)} triangles")
 
 
+def bake_weapon(output, name, length, grip):
+    path = ASSETS / "Wuxia" / f"Wuxia_Weapon_{name}.glb"
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(path), merge_vertices=True)
+    mesh = next(obj for obj in bpy.context.scene.objects if obj.type == "MESH")
+    reduce_mesh(mesh, 280)
+    triangles = mesh.data.loop_triangles
+    output.write(struct.pack("<I", len(triangles)))
+    color = texture_reader(mesh)
+    uv_layer = mesh.data.uv_layers.active.data
+    for triangle in triangles:
+        for loop in triangle.loops:
+            point = mesh.matrix_world @ mesh.data.vertices[mesh.data.loops[loop].vertex_index].co
+            point *= length
+            point.z -= grip
+            output.write(packed_point(point))
+            output.write(color(uv_layer[loop].uv))
+    print(f"{path.name}: {len(triangles)} triangles")
+
+
 def main():
     destination = ASSETS / "NpcModels.bin"
     temporary = destination.with_suffix(".tmp")
     with temporary.open("wb") as output:
-        output.write(b"WXNPC001")
+        output.write(b"WXNPC002")
         for name in MODELS:
             bake_model(output, ASSETS / "Wuxia" / name)
+        for weapon in WEAPONS:
+            bake_weapon(output, *weapon)
     temporary.replace(destination)
 
 

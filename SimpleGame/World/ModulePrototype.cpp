@@ -280,10 +280,10 @@ bool MartialRole(NpcRole role)
         || role == NpcRole::Disciple || role == NpcRole::Elder || role == NpcRole::Leader;
 }
 
-NpcPose OpponentPose(const combat::Fighter* fighter, Point towardPlayer, bool moving,
+NpcPose FighterPose(const combat::Fighter* fighter, Point facing, NpcMotion locomotion,
     float seconds, ActorColor coat)
 {
-    NpcPose pose{NpcBody::MartialArtist, moving ? NpcMotion::Walk : NpcMotion::CombatIdle, towardPlayer, seconds, 1.88f, coat};
+    NpcPose pose{NpcBody::MartialArtist, locomotion, facing, seconds, 1.88f, coat};
     if (!fighter) return pose;
     if (fighter->action.slot >= 0)
     {
@@ -319,7 +319,7 @@ ModulePrototype::ModulePrototype(std::uint64_t seed, std::optional<MacroTerrain>
 void ModulePrototype::Regenerate(std::uint64_t seed)
 {
     CloseInventory();
-    npcAnimationTime_ = 0;
+    characterAnimationTime_ = 0;
     modelPreview_.reset();
     inventoryMedicine_ = {2, 2};
     speakingNpc_.reset();
@@ -1090,7 +1090,8 @@ void ModulePrototype::Tick(double seconds, world::MovementInput input, bool guar
     seconds = std::clamp(seconds, 0.0, 0.05);
     if (clearAim) attackLockX_ = attackLockY_ = 0;
     if (!MovementDebugAvailable()) return;
-    npcAnimationTime_ += seconds;
+    characterAnimationTime_ += seconds;
+    playerLocomotion_ = NpcMotion::Idle;
     speechSeconds_ = (std::max)(0.0, speechSeconds_ - seconds);
     const float x = static_cast<float>(input.right) - input.left, y = static_cast<float>(input.forward) - input.backward;
     const auto length = std::hypot(x, y);
@@ -1100,7 +1101,10 @@ void ModulePrototype::Tick(double seconds, world::MovementInput input, bool guar
         const double magnitude = std::hypot(step.x, step.z);
         facing_ = {step.x / magnitude, step.z / magnitude};
         const double distance = seconds * (input.running ? runSpeed : walkSpeed) * MovementSpeedMultiplier();
-        player_ = map_.Move(player_, {facing_.x * distance, facing_.y * distance});
+        const auto moved = map_.Move(player_, {facing_.x * distance, facing_.y * distance});
+        if (std::hypot(moved.x - player_.x, moved.y - player_.y) > 0.001)
+            playerLocomotion_ = input.running ? NpcMotion::Run : NpcMotion::Walk;
+        player_ = moved;
         PrepareNearby();
     }
     manualCooldown_ = (std::max)(0.0, manualCooldown_ - seconds);
@@ -2378,8 +2382,8 @@ void ModulePrototype::RenderFieldCombat(Renderer& renderer, const world::CameraV
             if (const auto found = fieldBandits_.find(&bandit); found != fieldBandits_.end())
                 effect(found->second.fighter, bandit.position, enemyWarning, MartialArtElement::None, found->second.burst);
 }
-bool ModulePrototype::DrawNpcModel(Renderer& renderer, const world::CameraView& camera, Point position,
-    double ground, double eyeHeight, const NpcPose& pose) const
+bool ModulePrototype::DrawCharacterModel(Renderer& renderer, const world::CameraView& camera, Point position,
+    double ground, double eyeHeight, const NpcPose& pose, bool canOccludePlayer) const
 {
     if (camera.pixelsPerMeter * pose.height < 9) return false;
     const auto& mesh = npcModels_.Project(camera.position, position, ground, pose);
@@ -2387,7 +2391,7 @@ bool ModulePrototype::DrawNpcModel(Renderer& renderer, const world::CameraView& 
     const auto view = world::MakeTerrainViewTransform(camera.position, camera, static_cast<float>(eyeHeight), depthRange);
     const auto center = world::ProjectElevated(static_cast<float>(position.x - player_.x),
         static_cast<float>(position.y - player_.y), static_cast<float>(ground - eyeHeight), 1);
-    if (std::abs(center.x) <= 3 && std::abs(center.y) <= 4
+    if (canOccludePlayer && std::abs(center.x) <= 3 && std::abs(center.y) <= 4
         && MeshCoversPlayer(mesh, PlayerProbes(player_, eyeHeight, camera.position)))
         renderer.DeferActorOccluder(mesh, view);
     else renderer.DrawSurfaceTriangles(mesh, view);
@@ -2408,8 +2412,33 @@ void ModulePrototype::RenderFigure(Renderer& renderer, const world::CameraView& 
             static_cast<int>(std::ceil(fieldDummy_.fighter.health)), static_cast<int>(3 * FieldHealthUnit),
             static_cast<int>(std::ceil(fieldDummy_.fighter.innerPower)), static_cast<int>(fieldDummy_.fighter.innerPowerCapacity)});
     const RenderTint color = enemy ? RenderTint{0.89f, 0.33f, 0.24f, 1} : RenderTint{0.38f, 0.89f, 0.93f, 1};
-    if (enemy && DrawNpcModel(renderer, camera, p, h, height, OpponentPose(&fieldDummy_.fighter,
-        {player_.x - p.x, player_.y - p.y}, fieldDummy_.moving, static_cast<float>(npcAnimationTime_), color))) return;
+    auto pose = enemy ? FighterPose(&fieldDummy_.fighter, {player_.x - p.x, player_.y - p.y},
+        fieldDummy_.moving ? NpcMotion::Walk : NpcMotion::CombatIdle, static_cast<float>(characterAnimationTime_), color)
+        : FighterPose(&fieldPlayer_, facing_, playerLocomotion_, static_cast<float>(characterAnimationTime_), color);
+    if (!enemy)
+    {
+        pose.weapon = fieldPlayer_.weapon;
+        if (camera.pixelsPerMeter * pose.height >= 9)
+        {
+            constexpr Point directions[]{{1, 0}, {0.707, 0.707}, {0, 1}, {-0.707, 0.707},
+                {-1, 0}, {-0.707, -0.707}, {0, -1}, {0.707, -0.707}};
+            const auto markerPoint = [&](Point direction, double radius)
+            {
+                const Point point{p.x + direction.x * radius, p.y + direction.y * radius};
+                const auto floor = map_.Sample(point, 0);
+                const double level = floor && std::abs(floor->elevation - h) < 0.6 ? floor->elevation : h;
+                return Vertex{point, level + 0.04};
+            };
+            constexpr RenderTint marker{0.35f, 0.91f, 0.88f, 0.78f};
+            for (std::size_t i = 0; i < std::size(directions); ++i)
+            {
+                const auto a = directions[i], b = directions[(i + 1) % std::size(directions)];
+                DrawFace(renderer, {{markerPoint(a, 0.56), markerPoint(a, 0.68),
+                    markerPoint(b, 0.68), markerPoint(b, 0.56)}}, marker, camera, height);
+            }
+        }
+    }
+    if (DrawCharacterModel(renderer, camera, p, h, height, pose, enemy)) return;
     DrawFigureMesh(renderer, camera, player_, height, p, h, enemy, [&](const auto& draw)
     {
         Box({p.x - 0.42, p.y - 0.42, p.x + 0.42, p.y + 0.42}, h, h + 1.4, color, draw);
@@ -2433,9 +2462,9 @@ void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraVie
                 L"", {}, trial.hits, maximum, 0, 0});
             const auto h = ground->elevation, height = PlayerHeight();
             const auto tint = trial.duel ? RenderTint{0.72f,0.35f,0.52f,1} : RenderTint{0.62f,0.46f,0.28f,1};
-            const NpcPose pose = OpponentPose(nullptr, {player_.x - position.x, player_.y - position.y}, false,
-                static_cast<float>(npcAnimationTime_), tint);
-            if (!trial.duel || !DrawNpcModel(renderer, camera, position, h, height, pose))
+            const NpcPose pose = FighterPose(nullptr, {player_.x - position.x, player_.y - position.y}, NpcMotion::CombatIdle,
+                static_cast<float>(characterAnimationTime_), tint);
+            if (!trial.duel || !DrawCharacterModel(renderer, camera, position, h, height, pose))
                 DrawFigureMesh(renderer, camera, player_, height, position, h, true, [&](const auto& draw)
             {
                 Box({position.x-0.42, position.y-0.42, position.x+0.42, position.y+0.42}, h, h+1.8, tint, draw);
@@ -2464,11 +2493,11 @@ void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraVie
             resident.health, 3, 0, 0});
         const auto tint = coats[static_cast<std::size_t>(resident.npc.role)];
         const bool martial = MartialRole(resident.npc.role);
-        const float seconds = static_cast<float>(npcAnimationTime_) + static_cast<float>(resident.npc.id % 17) * 0.137f;
+        const float seconds = static_cast<float>(characterAnimationTime_) + static_cast<float>(resident.npc.id % 17) * 0.137f;
         const NpcPose pose{martial ? NpcBody::MartialArtist : NpcBody::Villager,
             speaking && !martial ? NpcMotion::Talk : resident.walking ? NpcMotion::Walk : NpcMotion::Idle,
             speaking ? Point{player_.x - p.x, player_.y - p.y} : resident.facing, seconds, martial ? 1.87f : 1.80f, tint};
-        if (DrawNpcModel(renderer, camera, p, h, height, pose)) return;
+        if (DrawCharacterModel(renderer, camera, p, h, height, pose)) return;
         const Point left{p.x - 0.40, p.y + 0.40}, right{p.x + 0.40, p.y - 0.40};
         DrawFigureMesh(renderer, camera, player_, height, p, h, true, [&](const auto& draw)
         {
@@ -2513,10 +2542,10 @@ void ModulePrototype::RenderBandits(Renderer& renderer, const world::CameraView&
                 static_cast<int>(std::ceil(stats ? stats->health : bandit.health * FieldHealthUnit)),
                 static_cast<int>(3 * FieldHealthUnit), static_cast<int>(std::ceil(stats ? stats->innerPower : combat::MaxInnerPower)),
                 static_cast<int>(stats ? stats->innerPowerCapacity : combat::MaxInnerPower)});
-            const auto pose = OpponentPose(stats, {player_.x - p.x, player_.y - p.y},
-                fighter != fieldBandits_.end() && fighter->second.moving,
-                static_cast<float>(npcAnimationTime_) + static_cast<float>(&bandit - encounter.bandits.data()) * 0.19f, tint);
-            if (DrawNpcModel(renderer, camera, p, ground->elevation, height, pose)) continue;
+            const bool moving = fighter != fieldBandits_.end() && fighter->second.moving;
+            const auto pose = FighterPose(stats, {player_.x - p.x, player_.y - p.y}, moving ? NpcMotion::Walk : NpcMotion::CombatIdle,
+                static_cast<float>(characterAnimationTime_) + static_cast<float>(&bandit - encounter.bandits.data()) * 0.19f, tint);
+            if (DrawCharacterModel(renderer, camera, p, ground->elevation, height, pose)) continue;
             DrawFigureMesh(renderer, camera, player_, height, p, ground->elevation, true, [&](const auto& draw)
             {
                 const auto h = ground->elevation;

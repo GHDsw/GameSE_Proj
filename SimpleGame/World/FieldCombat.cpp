@@ -93,6 +93,7 @@ void ModulePrototype::StartFieldAttack(int slot, MartialArtElement element, int 
 
 void ModulePrototype::ResetFieldActions()
 {
+    playerLocomotion_ = NpcMotion::Idle;
     fieldPlayer_.action = {};
     fieldPlayer_.guarding = false;
     fieldContacts_.clear();

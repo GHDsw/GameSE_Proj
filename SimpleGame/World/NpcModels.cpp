@@ -10,6 +10,11 @@
 
 namespace wuxia
 {
+namespace
+{
+constexpr float BakedUnits = 16384.0f;
+}
+
 NpcModels::NpcModels(const std::filesystem::path& assets)
 {
     if (assets.empty()) return;
@@ -18,7 +23,10 @@ NpcModels::NpcModels(const std::filesystem::path& assets)
     const auto read = [&](auto& value)
     { return static_cast<bool>(input.read(reinterpret_cast<char*>(&value), sizeof(value))); };
     char magic[8]{};
-    if (!read(magic) || std::string_view(magic, sizeof(magic)) != "WXNPC001") return;
+    if (!read(magic)) return;
+    const std::string_view version(magic, sizeof(magic));
+    const bool hasWeapons = version == "WXNPC002";
+    if (!hasWeapons && version != "WXNPC001") return;
     const auto load = [&](Model& model)
     {
         std::uint32_t triangleCount = 0;
@@ -35,6 +43,12 @@ NpcModels::NpcModels(const std::filesystem::path& assets)
             clip.points.resize(clip.frames * model.pointsPerFrame);
             if (!clip.points.empty() && !input.read(reinterpret_cast<char*>(clip.points.data()),
                 clip.points.size() * sizeof(BakedPoint))) return false;
+            if (hasWeapons && clip.frames)
+            {
+                static_assert(sizeof(HandSocket) == 4 * sizeof(BakedPoint));
+                clip.sockets.resize(clip.frames);
+                if (!input.read(reinterpret_cast<char*>(clip.sockets.data()), clip.sockets.size() * sizeof(HandSocket))) return false;
+            }
         }
         return model.clips.front().frames > 0;
     };
@@ -44,9 +58,19 @@ NpcModels::NpcModels(const std::filesystem::path& assets)
         if (!load(loaded))
         {
             std::cerr << "Incomplete NPC model pack\n";
-            break;
+            return;
         }
         model = std::move(loaded);
+    }
+    if (!hasWeapons) return;
+    for (auto& weapon : weapons_)
+    {
+        std::uint32_t triangleCount = 0;
+        if (!read(triangleCount) || !triangleCount || triangleCount > 2000) return;
+        std::vector<WeaponCorner> corners(triangleCount * 3);
+        for (auto& corner : corners)
+            if (!read(corner.point) || !read(corner.color)) return;
+        weapon = std::move(corners);
     }
 }
 
@@ -70,18 +94,23 @@ const std::vector<Renderer::SurfaceVertex>& NpcModels::Project(world::WorldPosit
     const auto length = std::hypot(pose.facing.x, pose.facing.y);
     const Point forward = length > 0.0001 ? Point{pose.facing.x / length, pose.facing.y / length} : Point{0, -1};
     const float offsetX = static_cast<float>(position.x - origin.x), offsetZ = static_cast<float>(position.y - origin.z);
-    const float scale = pose.height / 16384.0f;
+    const float scale = pose.height / BakedUnits;
+    const auto project = [&](float lateral, float back, float elevation)
+    {
+        const float x = offsetX - static_cast<float>(back * forward.x + lateral * forward.y);
+        const float z = offsetZ + static_cast<float>(lateral * forward.x - back * forward.y);
+        const float h = static_cast<float>(ground) + elevation;
+        return Renderer::SurfaceVertex{world::ProjectElevated(x, z, h, 1), world::TerrainViewDepth(x, z, h), 0, 0, 0, 1};
+    };
+    const auto interpolate = [&](std::int16_t from, std::int16_t to)
+    { return std::lerp(static_cast<float>(from), static_cast<float>(to), blend); };
     projected_.resize(model.pointsPerFrame);
     for (std::size_t i = 0; i < projected_.size(); ++i)
     {
         const auto& from = clip.points[first * model.pointsPerFrame + i];
         const auto& to = clip.points[second * model.pointsPerFrame + i];
-        const float lateral = std::lerp(static_cast<float>(from[0]), static_cast<float>(to[0]), blend) * scale;
-        const float along = -std::lerp(static_cast<float>(from[1]), static_cast<float>(to[1]), blend) * scale;
-        const float h = static_cast<float>(ground) + std::lerp(static_cast<float>(from[2]), static_cast<float>(to[2]), blend) * scale;
-        const float x = offsetX + static_cast<float>(along * forward.x - lateral * forward.y);
-        const float z = offsetZ + static_cast<float>(along * forward.y + lateral * forward.x);
-        projected_[i] = {world::ProjectElevated(x, z, h, 1), world::TerrainViewDepth(x, z, h), 0, 0, 0, 1};
+        projected_[i] = project(interpolate(from[0], to[0]) * scale,
+            interpolate(from[1], to[1]) * scale, interpolate(from[2], to[2]) * scale);
     }
     triangles_.reserve(model.corners.size());
     for (const auto& corner : model.corners)
@@ -96,6 +125,31 @@ const std::vector<Renderer::SurfaceVertex>& NpcModels::Project(world::WorldPosit
         vertex.g = tint(g, pose.coat.green);
         vertex.b = tint(b, pose.coat.blue);
         triangles_.push_back(vertex);
+    }
+    if (pose.weapon && !clip.sockets.empty())
+    {
+        const auto& weapon = weapons_[static_cast<std::size_t>(*pose.weapon)];
+        const auto& from = clip.sockets[first];
+        const auto& to = clip.sockets[second];
+        std::array<std::array<float, 3>, 4> socket{};
+        for (std::size_t axis = 0; axis < socket.size(); ++axis)
+            for (std::size_t coordinate = 0; coordinate < socket[axis].size(); ++coordinate)
+                socket[axis][coordinate] = interpolate(from[axis][coordinate], to[axis][coordinate]) / BakedUnits;
+        for (const auto& corner : weapon)
+        {
+            auto local = socket[0];
+            for (std::size_t coordinate = 0; coordinate < local.size(); ++coordinate)
+            {
+                local[coordinate] *= pose.height;
+                for (std::size_t axis = 0; axis < corner.point.size(); ++axis)
+                    local[coordinate] += socket[axis + 1][coordinate] * corner.point[axis] / BakedUnits;
+            }
+            auto vertex = project(local[0], local[1], local[2]);
+            vertex.r = corner.color[0] / 255.0f;
+            vertex.g = corner.color[1] / 255.0f;
+            vertex.b = corner.color[2] / 255.0f;
+            triangles_.push_back(vertex);
+        }
     }
     return triangles_;
 }

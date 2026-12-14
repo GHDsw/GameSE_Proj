@@ -100,8 +100,8 @@ private:
     bool FieldReachable(Point from, Point to) const;
     void QueueNpcLabel(const world::CameraView& camera, Point position, double height,
         NpcHeadLabel label) const;
-    bool DrawNpcModel(Renderer& renderer, const world::CameraView& camera, Point position,
-        double ground, double eyeHeight, const NpcPose& pose) const;
+    bool DrawCharacterModel(Renderer& renderer, const world::CameraView& camera, Point position,
+        double ground, double eyeHeight, const NpcPose& pose, bool canOccludePlayer = true) const;
     bool UseSchool();
     void SchoolAction(unsigned char key);
     void LearnSchoolArt(std::size_t school);
@@ -230,7 +230,8 @@ private:
     int worldStride_ = 1;
     std::vector<std::optional<ModuleInstance>> worldAtlas_;
     Point player_, enemy_, facing_{1, 0};
-    double npcAnimationTime_ = 0;
+    double characterAnimationTime_ = 0;
+    NpcMotion playerLocomotion_ = NpcMotion::Idle;
     static constexpr double FieldClashDuration = 0.32;
     static constexpr float FieldHealthUnit = 12.0f;
     struct FieldEnemy

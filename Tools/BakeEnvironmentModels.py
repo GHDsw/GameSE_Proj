@@ -3,6 +3,7 @@
 Run: blender --background --factory-startup --python-exit-code 1 --python Tools/BakeEnvironmentModels.py
 """
 
+import json
 import math
 import struct
 from pathlib import Path
@@ -14,24 +15,6 @@ from mathutils import Vector
 ROOT = Path(__file__).resolve().parents[1]
 WUXIA = ROOT / "SimpleGame" / "Assets" / "Wuxia"
 ENVIRONMENT = WUXIA / "Environment"
-MODELS = {
-    "Wudang": ("Mountain_Gate", "Daoist_Main_Hall", "Side_Hall_East", "Lookout_Pavilion",
-               "Disciple_Quarters", "Guest_House", "High_Shrine", "Scripture_House"),
-    "Shaolin": ("Temple_Gate", "Main_Hall", "Side_Hall", "Monk_Quarters", "Kitchen_Dining",
-                "Guest_House", "Food_Wood_Store", "Bell_Tower", "Scripture_House"),
-    "HuiXu": ("Clan_Gate_Open", "Ancestral_Shrine", "Reception_Hall", "Alley_House", "One_Story_House",
-              "Two_Story_House", "Side_Residence", "Inner_House", "Lineage_House", "Storehouse"),
-    "Common": ("Gate_Tower",),
-    "Village": ("Headman_House", "Shop", "Workshop"),
-    "Nature": ("Rock_Cluster",),
-    "Camp": ("Mountain_Hut", "River_Storehouse"),
-    "Road": tuple(f"{surface}_{shape}" for surface in ("Dirt", "Stone")
-                  for shape in ("End", "Straight", "Bend", "Tee", "Cross")),
-}
-VILLAGE_REFERENCES = {"Village/House": "01_House", "Village/Inn": "02_Inn",
-                      "Village/House_Variant": "07_House_Variant", "Village/Storehouse": "08_Storehouse",
-                      "Village/Market_Stall": "09_Market_Stall", "Nature/Pine": "11_Pine",
-                      "Nature/Bamboo_Grove": "12_Bamboo_Grove"}
 LIGHT = Vector((-0.45, -0.5, 1)).normalized()
 TRIANGLE_LIMIT = 768
 
@@ -141,12 +124,11 @@ def bake_mesh(path, triangle_limit):
 
 
 def sources():
-    for category, names in MODELS.items():
-        for name in names:
-            asset = f"{category}/{name}"
-            yield asset, ENVIRONMENT / f"{asset}.glb"
-    for asset, source in VILLAGE_REFERENCES.items():
-        yield asset, WUXIA / "Village" / f"Wuxia_Village_{source}.glb"
+    manifest = json.loads((ENVIRONMENT / "manifest.json").read_text(encoding="utf-8-sig"))
+    for asset in manifest["assets"]:
+        yield asset["id"], (ENVIRONMENT / asset["glb"]).resolve(), asset["kind"]
+    for name in ("Mountain_Hut", "River_Storehouse"):
+        yield f"Camp/{name}", ENVIRONMENT / "Camp" / f"{name}.glb", "building"
 
 
 def main():
@@ -155,12 +137,15 @@ def main():
         if not path.exists():
             generate_camp(path, river)
     assets = list(sources())
+    if len({key for key, _, _ in assets}) != len(assets):
+        raise ValueError("Duplicate environment model ID")
     output = WUXIA.parent / "EnvironmentModels.bin"
     temporary = output.with_suffix(".tmp")
     with temporary.open("wb") as pack:
         pack.write(struct.pack("<8sI", b"WXMODEL1", len(assets)))
-        for key, source in assets:
-            vertices = bake_mesh(source, 64 if key.startswith("Nature/") else TRIANGLE_LIMIT)
+        for key, source, kind in assets:
+            limit = 64 if key.startswith("Nature/") else 144 if kind in ("prop", "attachment", "component") else TRIANGLE_LIMIT
+            vertices = bake_mesh(source, limit)
             name = key.encode("ascii")
             pack.write(struct.pack("<II", len(name), len(vertices)))
             pack.write(name)

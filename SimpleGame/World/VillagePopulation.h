@@ -7,6 +7,11 @@ namespace wuxia
 {
 enum class NpcRole { Head, Guard, Healer, Merchant, Artisan, Farmer, Townsperson, CityGuard,
     Official, Gatekeeper, Disciple, Elder, Leader };
+constexpr bool IsMartialRole(NpcRole role)
+{
+    return role == NpcRole::Guard || role == NpcRole::CityGuard || role == NpcRole::Gatekeeper
+        || role == NpcRole::Disciple || role == NpcRole::Elder || role == NpcRole::Leader;
+}
 struct NpcIdentity
 {
     NpcId id;

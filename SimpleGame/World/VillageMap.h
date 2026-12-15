@@ -26,6 +26,8 @@ struct Resident
     ResidentRoute route;
     Point facing{0, -1};
     bool walking = false;
+    bool attackedByPlayer = false;
+    std::uint64_t lastPlayerAttack = 0;
 };
 struct Village
 {

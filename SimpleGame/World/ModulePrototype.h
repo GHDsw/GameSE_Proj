@@ -111,6 +111,9 @@ private:
     bool UseFerry(ContinuousWorld::Cell cell);
     void RenderBandits(Renderer& renderer, const world::CameraView& camera) const;
     void InteractWithResident(bool help);
+    std::vector<Resident*> NearbyResidents(const Ground& ground, double range);
+    bool ResidentHostile(const Resident& resident) const;
+    void DamageResident(Resident& resident);
     Resident* FindResident(const Ground& ground, double range, const combat::Fighter* attack = nullptr);
     std::size_t DestinationCount() const;
     void MoveToDestination();
@@ -242,9 +245,16 @@ private:
         double burst = 0;
         bool moving = false;
     };
+    struct FieldResident
+    {
+        FieldEnemy enemy;
+        double cooldown = 0;
+        bool engaged = false;
+    };
     combat::Fighter fieldPlayer_{{}, {1, 0}, combat::Weapon::Sword, combat::Affinity::Quick};
     FieldEnemy fieldDummy_;
     std::map<const Bandit*, FieldEnemy> fieldBandits_;
+    std::map<NpcId, FieldResident> fieldResidents_;
     std::vector<combat::Contact> fieldContacts_;
     const BanditEncounter* activeEncounter_ = nullptr;
     combat::MartialArtElement fieldElement_{};

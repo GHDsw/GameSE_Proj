@@ -107,6 +107,11 @@ def bake_model(output, path):
     mesh = next(obj for obj in bpy.context.scene.objects if obj.type == "MESH"
                 and any(modifier.type == "ARMATURE" for modifier in obj.modifiers))
     armature = next(modifier.object for modifier in mesh.modifiers if modifier.type == "ARMATURE")
+    actions = {name: bpy.data.actions.get(name) for name in CLIPS}
+    if path.name == MODELS[0]:
+        # The rigs share Mixamo bone names. Villagers use the unarmed strike when cornered.
+        bpy.ops.import_scene.gltf(filepath=str(path.with_name(MODELS[1])), merge_vertices=True)
+        actions["Attack_Strike"] = bpy.data.actions["Attack_Strike"]
     reduce_mesh(mesh, TRIANGLE_LIMIT)
     triangles = mesh.data.loop_triangles
     output.write(struct.pack("<II", len(mesh.data.vertices), len(triangles)))
@@ -116,8 +121,8 @@ def bake_model(output, path):
         for loop in triangle.loops:
             output.write(struct.pack("<H", mesh.data.loops[loop].vertex_index))
             output.write(color(uv_layer[loop].uv))
-    for name in CLIPS:
-        pack_clip(output, mesh, armature, bpy.data.actions.get(name))
+    for action in actions.values():
+        pack_clip(output, mesh, armature, action)
     print(f"{path.name}: {len(mesh.data.vertices)} vertices, {len(triangles)} triangles")
 
 

@@ -274,12 +274,6 @@ void DrawFigureMesh(Renderer& renderer, const world::CameraView& camera, Point p
     else emit(draw);
 }
 
-bool MartialRole(NpcRole role)
-{
-    return role == NpcRole::Guard || role == NpcRole::CityGuard || role == NpcRole::Gatekeeper
-        || role == NpcRole::Disciple || role == NpcRole::Elder || role == NpcRole::Leader;
-}
-
 NpcPose FighterPose(const combat::Fighter* fighter, Point facing, NpcMotion locomotion,
     float seconds, ActorColor coat)
 {
@@ -1113,7 +1107,10 @@ void ModulePrototype::Tick(double seconds, world::MovementInput input, bool guar
     UpdateFieldCombat(seconds, guard);
     if (continuous_ && lastDrawBlock_)
         VisitResidentBlocks(settlementResidents_, *lastDrawBlock_, continuousRadius + residentRouteBlockReach,
-            [&](Resident& resident) { AdvanceResident(map_, resident, seconds); });
+            [&](Resident& resident)
+            {
+                if (!fieldResidents_.contains(resident.npc.id)) AdvanceResident(map_, resident, seconds);
+            });
 }
 
 void ModulePrototype::MoveEnemy(double seconds)
@@ -1402,20 +1399,14 @@ void ModulePrototype::MoveToDestination()
     PrepareNearby();
 }
 
-Resident* ModulePrototype::FindResident(const Ground& ground, double range, const combat::Fighter* attack)
+std::vector<Resident*> ModulePrototype::NearbyResidents(const Ground& ground, double range)
 {
-    Resident* nearby = nullptr;
+    std::vector<Resident*> nearby;
     const auto consider = [&](Resident& resident)
     {
-        if (resident.health <= 0 || std::abs(resident.elevation - ground.elevation) >= 0.25) return;
-        const auto distance = std::hypot(resident.position.x - player_.x, resident.position.y - player_.y);
-        if (distance >= range) return;
-        if (attack && (!combat::Reaches(*attack, {static_cast<float>(resident.position.x - player_.x),
-            static_cast<float>(resident.position.y - player_.y)}) || !FieldReachable(player_, resident.position))) return;
-        const auto sample = map_.Sample(resident.position);
-        if (!sample || sample->module != ground.module) return;
-        range = distance;
-        nearby = &resident;
+        if (resident.health <= 0) return;
+        const double dx = resident.position.x - player_.x, dy = resident.position.y - player_.y;
+        if (dx * dx + dy * dy <= range * range) nearby.push_back(&resident);
     };
     const auto& cell = map_.Modules()[ground.module];
     if (continuous_)
@@ -1423,6 +1414,30 @@ Resident* ModulePrototype::FindResident(const Ground& ground, double range, cons
             residentRouteBlockReach, consider);
     for (auto& village : villageMap_.villages) for (auto& resident : village.residents) consider(resident);
     return nearby;
+}
+
+Resident* ModulePrototype::FindResident(const Ground& ground, double range, const combat::Fighter* attack)
+{
+    Resident* nearest = nullptr;
+    for (auto* resident : NearbyResidents(ground, range))
+    {
+        const auto p = resident->position;
+        const auto distance = std::hypot(p.x - player_.x, p.y - player_.y);
+        if (distance >= range) continue;
+        if (attack)
+        {
+            if (fieldResidents_.contains(resident->npc.id) || !combat::Reaches(*attack,
+                {static_cast<float>(p.x - player_.x), static_cast<float>(p.y - player_.y)}) || !FieldReachable(player_, p)) continue;
+        }
+        else
+        {
+            const auto sample = map_.Sample(p);
+            if (!sample || sample->module != ground.module || std::abs(sample->elevation - ground.elevation) >= 0.25) continue;
+        }
+        range = distance;
+        nearest = resident;
+    }
+    return nearest;
 }
 
 void ModulePrototype::InteractWithResident(bool help)
@@ -1433,6 +1448,11 @@ void ModulePrototype::InteractWithResident(bool help)
     if (!nearby)
     {
         residentFeedback_ = {L"대화할 주민 가까이로 이동하세요."};
+        return;
+    }
+    if (ResidentHostile(*nearby))
+    {
+        residentFeedback_ = {std::wstring(NpcRoleName(nearby->npc.role)) + L" · 지금은 대화할 수 없습니다."};
         return;
     }
     if (help && !nearby->helped)
@@ -2381,6 +2401,12 @@ void ModulePrototype::RenderFieldCombat(Renderer& renderer, const world::CameraV
         for (const auto& bandit : activeEncounter_->bandits)
             if (const auto found = fieldBandits_.find(&bandit); found != fieldBandits_.end())
                 effect(found->second.fighter, bandit.position, enemyWarning, MartialArtElement::None, found->second.burst);
+    for (const auto& [id, resident] : fieldResidents_)
+    {
+        const auto& enemy = resident.enemy;
+        const Point position{player_.x + enemy.fighter.position.x, player_.y + enemy.fighter.position.z};
+        effect(enemy.fighter, position, enemyWarning, MartialArtElement::None, enemy.burst);
+    }
 }
 bool ModulePrototype::DrawCharacterModel(Renderer& renderer, const world::CameraView& camera, Point position,
     double ground, double eyeHeight, const NpcPose& pose, bool canOccludePlayer) const
@@ -2488,15 +2514,27 @@ void ModulePrototype::RenderResidents(Renderer& renderer, const world::CameraVie
         const auto h = resident.elevation;
         const auto affinity = villageMap_.affinity.Evaluate(resident.npc.id);
         const auto overall = static_cast<int>(std::lround(std::clamp(affinity.personal + affinity.surroundings, -100.0, 100.0)));
-        const bool speaking = speechSeconds_ > 0 && speakingNpc_ == resident.npc.id;
-        QueueNpcLabel(camera, p, h, {0, 0, 0, NpcRoleName(resident.npc.role), speaking ? npcSpeech_ : L"", overall,
-            resident.health, 3, 0, 0});
+        const auto found = fieldResidents_.find(resident.npc.id);
+        const auto* enemy = found == fieldResidents_.end() ? nullptr : &found->second.enemy;
+        const bool speaking = !enemy && speechSeconds_ > 0 && speakingNpc_ == resident.npc.id;
+        QueueNpcLabel(camera, p, h, {0, 0, 0, NpcRoleName(resident.npc.role), enemy ? L"적대 중" : speaking ? npcSpeech_ : L"", overall,
+            resident.health, 3, enemy ? static_cast<int>(std::ceil(enemy->fighter.innerPower)) : 0,
+            enemy ? static_cast<int>(enemy->fighter.innerPowerCapacity) : 0});
         const auto tint = coats[static_cast<std::size_t>(resident.npc.role)];
-        const bool martial = MartialRole(resident.npc.role);
+        const bool martial = IsMartialRole(resident.npc.role);
         const float seconds = static_cast<float>(characterAnimationTime_) + static_cast<float>(resident.npc.id % 17) * 0.137f;
-        const NpcPose pose{martial ? NpcBody::MartialArtist : NpcBody::Villager,
+        NpcPose pose{martial ? NpcBody::MartialArtist : NpcBody::Villager,
             speaking && !martial ? NpcMotion::Talk : resident.walking ? NpcMotion::Walk : NpcMotion::Idle,
             speaking ? Point{player_.x - p.x, player_.y - p.y} : resident.facing, seconds, martial ? 1.87f : 1.80f, tint};
+        if (enemy)
+        {
+            const auto idle = martial ? NpcMotion::CombatIdle : NpcMotion::Idle;
+            const auto combatPose = FighterPose(&enemy->fighter, {player_.x - p.x, player_.y - p.y},
+                enemy->moving ? NpcMotion::Walk : idle, seconds, tint);
+            pose.motion = combatPose.motion;
+            pose.facing = combatPose.facing;
+            pose.time = combatPose.time;
+        }
         if (DrawCharacterModel(renderer, camera, p, h, height, pose)) return;
         const Point left{p.x - 0.40, p.y + 0.40}, right{p.x + 0.40, p.y - 0.40};
         DrawFigureMesh(renderer, camera, player_, height, p, h, true, [&](const auto& draw)

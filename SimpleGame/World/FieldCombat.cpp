@@ -8,6 +8,8 @@ namespace wuxia
 namespace
 {
 using namespace combat;
+constexpr double ResidentAggroRange = 8.0, ResidentDisengageRange = 12.0;
+constexpr double ResidentHostileDisposition = -60.0;
 
 Vec2 Relative(Point origin, Point target)
 {
@@ -53,6 +55,27 @@ bool ModulePrototype::FieldReachable(Point from, Point to) const
     return std::hypot(reached.x - to.x, reached.y - to.y) < 0.05;
 }
 
+bool ModulePrototype::ResidentHostile(const Resident& resident) const
+{
+    if (resident.health <= 0) return false;
+    if (resident.attackedByPlayer) return true;
+    const auto disposition = villageMap_.affinity.Evaluate(resident.npc.id).disposition;
+    return disposition && *disposition <= ResidentHostileDisposition;
+}
+
+void ModulePrototype::DamageResident(Resident& resident)
+{
+    const bool firstHit = !resident.attackedByPlayer;
+    resident.attackedByPlayer = true;
+    resident.lastPlayerAttack = fieldAttack_;
+    --resident.health;
+    villageMap_.affinity.AdjustPersonal(resident.npc.id, -40);
+    if (resident.health == 0) villageMap_.affinity.RecordPlayerKill(resident.npc.id);
+    residentFeedback_ = {std::wstring(NpcRoleName(resident.npc.role)) + L" 체력 "
+        + std::to_wstring(resident.health) + L"/3"};
+    if (firstHit && resident.health > 0) residentFeedback_.push_back(L"공격받은 NPC가 반격합니다.");
+}
+
 void ModulePrototype::StartFieldAttack(int slot, MartialArtElement element, int manualDamage)
 {
     if (slot < 0 || fieldPlayer_.action.slot >= 0 || fieldPlayer_.guarding) return;
@@ -83,6 +106,12 @@ void ModulePrototype::StartFieldAttack(int slot, MartialArtElement element, int 
             if (const auto* encounter = bandits_->At(map_, ground->module))
                 for (const auto& bandit : encounter->bandits)
                     if (bandit.health > 0) consider(bandit.position);
+        if (!schoolTrial_)
+            for (const auto& [id, resident] : fieldResidents_)
+            {
+                const auto offset = resident.enemy.fighter.position;
+                consider({player_.x + offset.x, player_.y + offset.z});
+            }
     }
     if (!BeginAction(fieldPlayer_, slot, aim, static_cast<float>(manualDamage))) return;
     fieldElement_ = element;
@@ -97,6 +126,7 @@ void ModulePrototype::ResetFieldActions()
     fieldPlayer_.action = {};
     fieldPlayer_.guarding = false;
     fieldContacts_.clear();
+    fieldResidents_.clear();
     playerBurst_ = 0;
     fieldDummy_.fighter.action = {};
     fieldDummy_.burst = 0;
@@ -135,7 +165,7 @@ void ModulePrototype::UpdateFieldCombat(double seconds, bool guard)
     playerBurst_ = (std::max)(0.0, playerBurst_ - seconds);
     AdvanceAction(fieldPlayer_, static_cast<float>(seconds));
 
-    const auto advanceEnemy = [&](FieldEnemy& state, Point position, int slot, bool canAttack)
+    const auto advanceEnemy = [&](FieldEnemy& state, Point position, int slot, bool canAttack, float damageScale = 1.0f)
     {
         auto& fighter = state.fighter;
         if (state.playerAttack != fieldAttack_)
@@ -148,7 +178,7 @@ void ModulePrototype::UpdateFieldCombat(double seconds, bool guard)
         const float distance = Length(fighter.position);
         const bool reachable = distance <= 8.0f && FieldReachable(position, player_);
         const bool started = reachable && canAttack && distance <= Techniques[slot].reach
-            && BeginAction(fighter, slot, fighter.position * -1.0f);
+            && BeginAction(fighter, slot, fighter.position * -1.0f, damageScale);
         AdvanceAction(fighter, static_cast<float>(seconds));
         fieldContacts_.push_back({&fighter, &state.hitByPlayer, reachable});
         return started;
@@ -206,6 +236,58 @@ void ModulePrototype::UpdateFieldCombat(double seconds, bool guard)
             if (advanceEnemy(state, bandit.position, slot, bandit.cooldown == 0)) bandit.cooldown = 1.25;
         }
 
+    const auto firstResidentContact = fieldContacts_.size();
+    std::vector<Resident*> engaged;
+    for (auto& [id, state] : fieldResidents_) state.engaged = false;
+    if (!schoolTrial_)
+        for (auto* resident : NearbyResidents(*ground, ResidentDisengageRange))
+        {
+            const auto id = resident->npc.id;
+            const auto offset = Relative(resident->position, player_);
+            const auto distance = Length(offset);
+            const bool pursuing = fieldResidents_.contains(id);
+            if ((!pursuing && distance > ResidentAggroRange) || !ResidentHostile(*resident)) continue;
+            if (!pursuing && !FieldReachable(resident->position, player_)) continue;
+
+            auto [entry, inserted] = fieldResidents_.try_emplace(id);
+            auto& state = entry->second;
+            state.engaged = true;
+            state.cooldown = (std::max)(0.0, state.cooldown - seconds);
+            auto& enemy = state.enemy;
+            enemy.fighter.health = resident->health * FieldHealthUnit;
+            if (inserted)
+            {
+                enemy.playerAttack = fieldAttack_;
+                enemy.hitByPlayer = resident->attackedByPlayer && resident->lastPlayerAttack == fieldAttack_;
+            }
+            enemy.moving = false;
+            resident->walking = false;
+            const bool trained = IsMartialRole(resident->npc.role);
+            if (inserted && !trained)
+            {
+                enemy.fighter.innerPower = 0;
+                enemy.fighter.innerPowerCapacity = 0;
+            }
+            const int slot = trained ? 0 : 2;
+            const float attackDistance = Techniques[slot].reach - 0.25f;
+            if (distance > attackDistance && CurrentPhase(enemy.fighter) == Phase::Ready)
+            {
+                const auto step = (std::min)(seconds * (trained ? 3.1 : 2.5), static_cast<double>(distance - attackDistance));
+                const auto direction = combat::Direction(offset);
+                const auto position = map_.Move(resident->position, {direction.x * step, direction.z * step});
+                if (const auto sample = map_.Sample(position); sample && Length(Relative(resident->position, position)) > 0.001f)
+                {
+                    resident->position = position;
+                    resident->elevation = sample->elevation;
+                    resident->facing = {direction.x, direction.z};
+                    enemy.moving = true;
+                }
+            }
+            if (advanceEnemy(enemy, resident->position, slot, state.cooldown == 0, trained ? 0.85f : 0.45f))
+                state.cooldown = trained ? 1.25 : 1.6;
+            engaged.push_back(resident);
+        }
+
     ResolveContacts(fieldPlayer_, fieldContacts_);
     bool contacted = false;
     const auto report = [&](FieldEnemy& enemy, const StepResult& result)
@@ -235,6 +317,16 @@ void ModulePrototype::UpdateFieldCombat(double seconds, bool guard)
         if (encounter->Remaining() == 0 && ContinuousWorld::Cell{tile.x, tile.y} == BanditEncounters::ferryDeck)
             ferryCleared_ = true;
     }
+    for (std::size_t i = 0; i < engaged.size(); ++i)
+    {
+        auto& resident = *engaged[i];
+        auto& state = fieldResidents_.at(resident.npc.id);
+        report(state.enemy, fieldContacts_[firstResidentContact + i].result);
+        if (state.enemy.fighter.health < resident.health * FieldHealthUnit) DamageResident(resident);
+        if (resident.health == 0) state.engaged = false;
+    }
+    fieldContacts_.clear();
+    std::erase_if(fieldResidents_, [](const auto& entry) { return !entry.second.engaged; });
 
     fieldAuxHit_ |= contacted;
     if (!fieldAuxHit_ && CurrentPhase(fieldPlayer_) == Phase::Active)
@@ -245,11 +337,7 @@ void ModulePrototype::UpdateFieldCombat(double seconds, bool guard)
         else if (auto* resident = FindResident(*ground, 4.5, &fieldPlayer_))
         {
             fieldAuxHit_ = true;
-            --resident->health;
-            villageMap_.affinity.AdjustPersonal(resident->npc.id, -40);
-            if (resident->health == 0) villageMap_.affinity.RecordPlayerKill(resident->npc.id);
-            residentFeedback_ = {std::wstring(NpcRoleName(resident->npc.role)) + L" 체력 "
-                + std::to_wstring(resident->health) + L"/3"};
+            DamageResident(*resident);
         }
     }
     if (fieldPlayer_.health <= 0)

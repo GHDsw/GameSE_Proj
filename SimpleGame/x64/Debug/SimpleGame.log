@@ -1,5 +1,20 @@
-﻿  stdafx.cpp
+﻿  GameHud.cpp
+  BanditEncounters.cpp
+  ContinuousWorld.cpp
+  MinorSchools.cpp
+  SettlementPopulation.cpp
+  VillageMap.cpp
+  코드를 생성하고 있습니다...
+  EnvironmentActor.cpp
+  EnvironmentModels.cpp
+  NpcModels.cpp
+  CityRouteOverlay.cpp
+  WuyiLandscape.cpp
+  FieldCombat.cpp
+  PlayerInventory.cpp
+  ModulePrototype.cpp
   Renderer.cpp
+  RendererQuad.cpp
   SimpleGame.cpp
   코드를 생성하고 있습니다...
-  SimpleGame.vcxproj -> E:\github\BaseProject_SE\x64\Debug\SimpleGame.exe
+  SimpleGame.vcxproj -> E:\github\GameSE_Proj\x64\Debug\SimpleGame.exe

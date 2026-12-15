@@ -1,9 +1,9 @@
 {
   "Version": 1,
-  "WorkspaceRootPath": "E:\\github\\BaseProject_SE\\",
+  "WorkspaceRootPath": "E:\\github\\GameSE_Proj\\",
   "Documents": [
     {
-      "AbsoluteMoniker": "D:0:0:{25179D6C-FA85-4619-8EDB-AC241382F6CA}|SimpleGame\\SimpleGame.vcxproj|E:\\github\\BaseProject_SE\\SimpleGame\\SimpleGame.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}",
+      "AbsoluteMoniker": "D:0:0:{25179D6C-FA85-4619-8EDB-AC241382F6CA}|SimpleGame\\SimpleGame.vcxproj|E:\\github\\GameSE_Proj\\SimpleGame\\SimpleGame.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}",
       "RelativeMoniker": "D:0:0:{25179D6C-FA85-4619-8EDB-AC241382F6CA}|SimpleGame\\SimpleGame.vcxproj|solutionrelative:SimpleGame\\SimpleGame.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}"
     }
   ],
@@ -20,14 +20,15 @@
               "$type": "Document",
               "DocumentIndex": 0,
               "Title": "SimpleGame.cpp",
-              "DocumentMoniker": "E:\\github\\BaseProject_SE\\SimpleGame\\SimpleGame.cpp",
+              "DocumentMoniker": "E:\\github\\GameSE_Proj\\SimpleGame\\SimpleGame.cpp",
               "RelativeDocumentMoniker": "SimpleGame\\SimpleGame.cpp",
-              "ToolTip": "E:\\github\\BaseProject_SE\\SimpleGame\\SimpleGame.cpp",
+              "ToolTip": "E:\\github\\GameSE_Proj\\SimpleGame\\SimpleGame.cpp",
               "RelativeToolTip": "SimpleGame\\SimpleGame.cpp",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAABcAAAAjAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000677|",
-              "WhenOpened": "2026-10-12T04:50:43.319Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-12-12T13:43:42.013Z",
+              "EditorCaption": "",
+              "OwnerCaption": "%3"
             }
           ]
         }

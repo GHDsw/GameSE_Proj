@@ -1,0 +1,20 @@
+{
+  "id": "wuyi-region-glo30",
+  "conversionVersion": 2,
+  "binaryFormat": "WUY1, little-endian signed 16-bit metres",
+  "width": 257,
+  "height": 257,
+  "sampleSpacingGameMeters": 16,
+  "sampleSpacingSourceMeters": 360,
+  "minimumMeters": 113,
+  "maximumMeters": 2152,
+  "centerLatitude": 27.5,
+  "centerLongitude": 117.5,
+  "source": "Copernicus GLO-30 Public, N27 E117",
+  "sourceUrl": "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/Copernicus_DSM_COG_10_N27_00_E117_00_DEM/Copernicus_DSM_COG_10_N27_00_E117_00_DEM.tif",
+  "horizontalReference": "WGS 84 (EPSG:4326)",
+  "verticalReference": "EGM2008 (EPSG:3855), metres",
+  "rows": "north to south",
+  "noDataPolicy": "reject a crop if any contributing source sample is missing or invalid",
+  "attribution": "WuyiElevation.txt"
+}
